@@ -225,6 +225,7 @@ static void CeHookCareerSnapshotSave(CeHookSaveTarget target, CCareer *career, c
 			PortCeFlagshipDuelFilterSave(career, dest);
 		break;
 	case CE_MODE_ONLINE_MATCH:
+	case CE_MODE_TEST_BENCH:
 		CeHookApplyOnlineSnapshotImpl<CCareer>(career, dest, size, 0);
 		break;
 	default:
@@ -648,6 +649,7 @@ void PortCeMuseumTurntableDeleteDeviceObjects(void) __attribute__((weak));
 void PortCeArchivePedestalDeleteDeviceObjects(void) __attribute__((weak));
 void PortCeSanctuaryCitadelDeleteDeviceObjects(void) __attribute__((weak));
 void PortCeMuseumTexturesDeleteDeviceObjects(void) __attribute__((weak));
+void PortCeMapPreviewClear(void) __attribute__((weak));
 
 void PortCeDeleteGpuCaches(void)
 {
@@ -662,6 +664,7 @@ void PortCeDeleteGpuCaches(void)
 	if (PortCeArchivePedestalDeleteDeviceObjects) PortCeArchivePedestalDeleteDeviceObjects();
 	if (PortCeSanctuaryCitadelDeleteDeviceObjects) PortCeSanctuaryCitadelDeleteDeviceObjects();
 	if (PortCeMuseumTexturesDeleteDeviceObjects) PortCeMuseumTexturesDeleteDeviceObjects();
+	if (PortCeMapPreviewClear) PortCeMapPreviewClear();
 }
 }
 

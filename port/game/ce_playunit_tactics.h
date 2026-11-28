@@ -126,6 +126,10 @@ inline void CePlayUnitFirstPersonEyeAdjust(int classId, float span, float outOff
 		outOffset[1] = 0.22f * span;	// forward cockpit/nose vantage
 		outOffset[2] = -0.06f * span;
 		break;
+	case CE_PLAYUNIT_CLASS_MECH:
+		outOffset[1] = 0.08f * span;	// forward mech cockpit/visor vantage
+		outOffset[2] = -0.10f * span;
+		break;
 	default:
 		break;
 	}
@@ -365,6 +369,114 @@ inline bool CePlayUnitBallisticSolve(const float muzzle[3], float yaw, float pit
 	out->flightSeconds = (float(hitTicks) + hitFrac) * 0.05f;
 	out->elevationDeg = -pitch * (180.f / 3.14159265f);
 	out->azimuthDeg = CePlayUnitHeadingDegFromYaw(yaw);
+	return true;
+}
+
+// Solves a ballistic trajectory from an arbitrary initial world velocity (units/sec, BEA +Z down),
+// used for aircraft CCIP bomb-sight prediction where released munitions inherit aircraft velocity.
+inline bool CePlayUnitBallisticSolveVel(const float muzzle[3], const float velPerSec[3],
+                                        float roundGravity, float lifeSpanSec,
+                                        float waterLevel, CePlayUnitHeightFn height, void *ctx,
+                                        CePlayUnitBallisticArc *out)
+{
+	if (!out) return false;
+	memset(out, 0, sizeof(*out));
+	if (!muzzle || !velPerSec || !height || !CePlayUnitFinite3(muzzle) || !CePlayUnitFinite3(velPerSec)) return false;
+	if (!isfinite(roundGravity) || !(roundGravity > 0.f)) return false;
+	if (!isfinite(lifeSpanSec) || !(lifeSpanSec > 0.05f)) lifeSpanSec = 10.f;
+	if (!isfinite(waterLevel)) waterLevel = 1e6f;
+
+	float vx = velPerSec[0] / 20.f;
+	float vy = velPerSec[1] / 20.f;
+	float vz = velPerSec[2] / 20.f;
+	const float g = roundGravity * 0.025f;
+
+	int maxTicks = static_cast<int>(lifeSpanSec * 20.f + 0.5f);
+	if (maxTicks < 4) maxTicks = 4;
+	if (maxTicks > 400) maxTicks = 400;
+
+	CePlayUnitBallisticPoint raw[402];
+	int rawCount = 0;
+	float px = muzzle[0], py = muzzle[1], pz = muzzle[2];
+	raw[rawCount++] = {px, py, pz};
+
+	bool hit = false;
+	int hitTicks = maxTicks;
+	float hitFrac = 1.f;
+	float impact[3] = {px, py, pz};
+
+	for (int tick = 1; tick <= maxTicks; ++tick)
+	{
+		vz += g;
+		const float nx = px + vx;
+		const float ny = py + vy;
+		const float nz = pz + vz;
+		if (!isfinite(nx) || !isfinite(ny) || !isfinite(nz)) break;
+
+		const float ground = height(ctx, nx, ny);
+		const float surfZ = (isfinite(ground) && ground < waterLevel) ? ground : waterLevel;
+		if (nz >= surfZ)
+		{
+			float lo = 0.f, hi = 1.f;
+			for (int iter = 0; iter < 8; ++iter)
+			{
+				const float mid = 0.5f * (lo + hi);
+				const float mx = px + vx * mid;
+				const float my = py + vy * mid;
+				const float mz = pz + vz * mid;
+				const float mg = height(ctx, mx, my);
+				const float ms = (isfinite(mg) && mg < waterLevel) ? mg : waterLevel;
+				if (mz >= ms) hi = mid;
+				else lo = mid;
+			}
+			impact[0] = px + vx * hi;
+			impact[1] = py + vy * hi;
+			const float ig = height(ctx, impact[0], impact[1]);
+			impact[2] = (isfinite(ig) && ig < waterLevel) ? ig : waterLevel;
+			raw[rawCount++] = {impact[0], impact[1], impact[2]};
+			hit = true;
+			hitTicks = tick - 1;
+			hitFrac = hi;
+			break;
+		}
+		px = nx; py = ny; pz = nz;
+		raw[rawCount++] = {px, py, pz};
+	}
+
+	if (!hit)
+	{
+		impact[0] = px; impact[1] = py; impact[2] = pz;
+	}
+	if (rawCount < 2) return false;
+
+	if (rawCount <= kCePlayUnitArcMaxPoints)
+	{
+		out->count = rawCount;
+		for (int i = 0; i < rawCount; ++i) out->pts[i] = raw[i];
+	}
+	else
+	{
+		out->count = kCePlayUnitArcMaxPoints;
+		for (int i = 0; i < kCePlayUnitArcMaxPoints; ++i)
+		{
+			const int srcIdx = (i == kCePlayUnitArcMaxPoints - 1)
+				? (rawCount - 1)
+				: (i * (rawCount - 1)) / (kCePlayUnitArcMaxPoints - 1);
+			out->pts[i] = raw[srcIdx];
+		}
+	}
+
+	out->valid = true;
+	out->hitsGround = hit;
+	out->impact[0] = impact[0];
+	out->impact[1] = impact[1];
+	out->impact[2] = impact[2];
+	const float dx = impact[0] - muzzle[0], dy = impact[1] - muzzle[1];
+	out->rangeMeters = sqrtf(dx * dx + dy * dy);
+	out->flightSeconds = (float(hitTicks) + hitFrac) * 0.05f;
+	const float hSpeed = sqrtf(velPerSec[0] * velPerSec[0] + velPerSec[1] * velPerSec[1]);
+	out->elevationDeg = -atan2f(velPerSec[2], hSpeed > 1e-4f ? hSpeed : 1.f) * (180.f / 3.14159265f);
+	out->azimuthDeg = hSpeed > 1e-4f ? CePlayUnitHeadingDegFromYaw(atan2f(-velPerSec[0], velPerSec[1])) : 0.f;
 	return true;
 }
 
@@ -848,6 +960,54 @@ inline CePlayUnitFlightParams CePlayUnitDropshipParams()
 	return p;
 }
 
+inline CePlayUnitFlightParams CePlayUnitCarrierParams()
+{
+	const CePlayUnitFlightParams p = {10.f, 0.f, 0.35f, 1.20f, 0.55f, 0.45f, -0.22f, 0.22f, 0.14f, 18.f, true};
+	return p;
+}
+
+// Smooth depth step for CSubmarine in BEA (+Z down):
+//   surfaceZ = waterZ, maxSubmergedZ = min(waterZ + 25.0f, seabedZ - 3.0f).
+// Sets *outVzTick (units/tick) and desired native dive state (0 submerged, 1 diving, 2 surfaced, 3 surfacing).
+inline void CePlayUnitSubmarineDepthStep(float curZ, float waterZ, float seabedZ,
+                                         bool ascendHeld, bool descendHeld, float dt,
+                                         float *outVzTick, int *outDiveState)
+{
+	if (outVzTick) *outVzTick = 0.f;
+	if (outDiveState) *outDiveState = 2;
+	if (!isfinite(curZ) || !isfinite(waterZ)) return;
+	if (!isfinite(dt) || !(dt > 0.f)) dt = 0.05f;
+	if (dt > 0.1f) dt = 0.1f;
+
+	const float surfaceZ = waterZ;
+	float maxSubZ = waterZ + 25.f;
+	if (isfinite(seabedZ))
+	{
+		const float floorSafe = seabedZ - 3.0f;
+		if (floorSafe < maxSubZ) maxSubZ = floorSafe;
+	}
+	if (maxSubZ < surfaceZ) maxSubZ = surfaceZ;
+
+	const float depthRateUps = 10.0f;
+	float vz = 0.f;
+	if (descendHeld && !ascendHeld)
+		vz = depthRateUps * dt;
+	else if (ascendHeld && !descendHeld)
+		vz = -depthRateUps * dt;
+
+	if (curZ + vz < surfaceZ) vz = surfaceZ - curZ;
+	if (curZ + vz > maxSubZ) vz = maxSubZ - curZ;
+
+	if (outVzTick) *outVzTick = vz;
+	if (outDiveState)
+	{
+		if (descendHeld && !ascendHeld && vz > 0.01f) *outDiveState = 1;       // diving
+		else if (ascendHeld && !descendHeld && vz < -0.01f) *outDiveState = 3; // surfacing
+		else if (curZ > surfaceZ + 1.5f) *outDiveState = 0;                    // submerged
+		else *outDiveState = 2;                                                // surfaced
+	}
+}
+
 inline void CePlayUnitFlightReset(CePlayUnitFlightState *st, float initYaw, const CePlayUnitFlightParams &p)
 {
 	if (!st) return;
@@ -1143,6 +1303,15 @@ struct CePlayUnitHudTelemetry
 	float maxRangeMeters;	// weapon max range in meters (>0 when available)
 	int weaponSlot;			// 1-based active weapon slot (1..weaponCount for multi-weapon units)
 	int weaponCount;		// total usable weapons on unit (>1 enables manual switch cue)
+	bool isCarrier;			// true for capital airships / carriers (CCarrier, CFenrir)
+	bool isSubmarine;		// true for CSubmarine (shows depth & dive/surface cue)
+	float subDepthMeters;	// depth below water surface (>0 submerged)
+	bool barrelPipperValid;	// true when world-space barrel aim point projects inside viewport
+	bool barrelOnTarget;	// true when barrel pipper is aligned within tolerance of screen center
+	float barrelPipperX;	// screen pixel X of projected actual barrel impact/range point
+	float barrelPipperY;	// screen pixel Y of projected actual barrel impact/range point
+	bool tooNear;			// true when OUT_OF_RANGE is caused by target being closer than weapon minRange
+	float minRangeMeters;	// weapon min range in meters (>0 when available)
 };
 
 inline int CePlayUnitSafeRoundInt(float v, int lo, int hi)
@@ -1203,12 +1372,18 @@ inline void CePlayUnitFormatClassHud(const CePlayUnitHudTelemetry &t,
 		break;
 	case CE_PLAYUNIT_CLASS_AIRCRAFT:
 	{
-		const char *airHeader = t.isDropship ? "DROPSHIP"
-			: (CePlayUnitContainsCI(t.unitName, "Ground Attack") ? "GROUND ATTACK"
-				: (t.isBomber ? "BOMBER" : "AIRCRAFT"));
+		const char *airHeader = t.isCarrier ? "CARRIER"
+			: (t.isDropship ? "DROPSHIP"
+				: (CePlayUnitContainsCI(t.unitName, "Ground Attack") ? "GROUND ATTACK"
+					: (t.isBomber ? "BOMBER" : "AIRCRAFT")));
 		snprintf(headerOut, 48, "%s", airHeader);
 		snprintf(line1Out, 64, "SPD %d  ALT %dM  PIT %+d", spd, alt, pitch);
-		if (t.isDropship)
+		if (t.isCarrier)
+		{
+			snprintf(line2Out, 64, "TURRETS ONLINE  HULL %d%%", hull);
+			snprintf(actionOut, 48, "SHIFT: BOOST");
+		}
+		else if (t.isDropship)
 		{
 			snprintf(line2Out, 64, "CARGO %d  HULL %d%%", t.cargoCount, hull);
 			if (t.unloadStatus == CE_NAVAL_READY_UNLOAD)
@@ -1219,12 +1394,24 @@ inline void CePlayUnitFormatClassHud(const CePlayUnitHudTelemetry &t,
 		else
 		{
 			snprintf(line2Out, 64, "PAYLOAD %s  HULL %d%%", wpn, hull);
-			snprintf(actionOut, 48, "SHIFT: BOOST");
+			if (t.arcOn)
+				snprintf(actionOut, 48, "CCIP ACTIVE  SHIFT: BOOST");
+			else
+				snprintf(actionOut, 48, "SHIFT: BOOST");
 		}
 		break;
 	}
 	case CE_PLAYUNIT_CLASS_NAVAL:
 	{
+		if (t.isSubmarine)
+		{
+			const int dep = CePlayUnitSafeRoundInt(t.subDepthMeters > 0.f ? t.subDepthMeters : 0.f, 0, 999);
+			snprintf(headerOut, 48, "SUBMARINE");
+			snprintf(line1Out, 64, "HDG %03d  SPD %d  DEPTH %dM", hdg, spd, dep);
+			snprintf(line2Out, 64, "%s  HULL %d%%", dep > 1 ? "SUBMERGED" : "SURFACED", hull);
+			snprintf(actionOut, 48, "Q: SURFACE  Z: DIVE");
+			break;
+		}
 		const bool lander = t.cargoCount > 0 || t.unloadStatus != CE_NAVAL_NO_CARGO;
 		snprintf(headerOut, 48, lander ? "LANDING CRAFT" : "NAVAL VESSEL");
 		if (lander)
@@ -1242,6 +1429,11 @@ inline void CePlayUnitFormatClassHud(const CePlayUnitHudTelemetry &t,
 			snprintf(actionOut, 48, "APPROACH SHORE TO UNLOAD");
 		break;
 	}
+	case CE_PLAYUNIT_CLASS_MECH:
+		snprintf(headerOut, 48, "WALKER");
+		snprintf(line1Out, 64, "WPN %s  SPD %d", wpn, spd);
+		snprintf(line2Out, 64, "AZ %03d  HDG %03d  HULL %d%%", az, hdg, hull);
+		break;
 	case CE_PLAYUNIT_CLASS_ARTILLERY:
 	{
 		const int rng = CePlayUnitSafeRoundInt(t.rangeMeters > 0.f ? t.rangeMeters : 0.f, 0, 99999);
@@ -1305,6 +1497,7 @@ inline const char *CePlayUnitControlVerb(int classId)
 	case CE_PLAYUNIT_CLASS_TURRET: return "Operating";
 	case CE_PLAYUNIT_CLASS_AIRCRAFT: return "Flying";
 	case CE_PLAYUNIT_CLASS_NAVAL: return "Piloting";
+	case CE_PLAYUNIT_CLASS_MECH: return "Piloting";
 	default: return "Controlling";
 	}
 }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // port/game/ce_sanctuary_citadel.h: Open-Air Terrain-Backed Sanctuary Museum Citadel,
-// shimmering hexagonal geodesic Archive Shield Dome, impact-ripple FX ring buffer,
-// sealed north Cinema pavilion containment, and live In-World Archive Pedestal bridge.
+// shimmering hexagonal geodesic Archive Shield Dome (symmetric ceasefire repair zone),
+// open-air North Memorial Overlook, and live In-World Archive Pedestal bridge.
 // Pure C++14 header with no engine or D3D headers so host tests verify all math and state.
 #ifndef CE_SANCTUARY_CITADEL_H
 #define CE_SANCTUARY_CITADEL_H
@@ -41,7 +41,16 @@ constexpr float kPedestalY = 392.0f;
 constexpr float kPedestalTopZ = -35.05f;
 constexpr float kPedestalHeight = kFloorZ - kPedestalTopZ; // 1.05 m above floor
 
-// North Sealed Cinema Pavilion enclosure and outdoor-draw-skip volume.
+// North Memorial Overlook Wall & Stele (replaces the retired empty Cinema room;
+// set at Y = 418..422.5 so the north promenade behind it is 4.6 m wide, well clear of the 2.7 m BE).
+constexpr float kNorthMemorialMinX = 100.0f;
+constexpr float kNorthMemorialMaxX = 124.0f;
+constexpr float kNorthMemorialMinY = 418.0f;
+constexpr float kNorthMemorialMaxY = 422.5f;
+constexpr float kNorthMemorialHeight = 6.20f;
+constexpr float kNorthBalustradeY = 427.5f;
+
+// Legacy Cinema bounds kept only as inert ABI constants (outdoor-draw-skip is permanently off).
 constexpr float kCinemaWallMinX = 98.0f;
 constexpr float kCinemaWallMaxX = 126.0f;
 constexpr float kCinemaWallMinY = 410.0f;
@@ -52,11 +61,9 @@ constexpr float kCinemaMinX = 98.5f;
 constexpr float kCinemaMaxX = 125.5f;
 constexpr float kCinemaMinY = 411.5f;
 constexpr float kCinemaMaxY = 427.5f;
-constexpr float kCinemaCeilingHeight = 10.0f; // Z in [floorZ - 10.0f, floorZ + 2.0f] => [-44.0f, -32.0f]
+constexpr float kCinemaCeilingHeight = 10.0f;
 constexpr float kCinemaFloorMargin = 2.0f;
 
-// Cinema roof slab (the coffered roof with its cornice overhang). Heights are
-// metres above the terrace floor: the soffit at 9.00, the walkable top at 10.65.
 constexpr float kCinemaRoofMinX = 97.4f;
 constexpr float kCinemaRoofMaxX = 126.6f;
 constexpr float kCinemaRoofMinY = 409.4f;
@@ -150,109 +157,33 @@ inline bool IsInsideDome(float x, float y, float z, float floorZ = kFloorZ) {
     return (horiz2 + dz * dz) <= r2;
 }
 
-// Containment predicate for the North Sealed Cinema Pavilion outdoor-draw-skip volume.
+// The unfinished North Cinema room is sealed and retired: never disables outdoor world rendering.
 inline bool IsInsideCinema(float x, float y, float z, float floorZ = kFloorZ) {
-    if (!IsFinite3(x, y, z) || !std::isfinite(floorZ)) return false;
-    return x >= kCinemaMinX && x <= kCinemaMaxX &&
-           y >= kCinemaMinY && y <= kCinemaMaxY &&
-           z >= (floorZ - kCinemaCeilingHeight) && z <= (floorZ + kCinemaFloorMargin);
+    (void)x; (void)y; (void)z; (void)floorZ;
+    return false;
 }
 
-// Whether a camera inside the Cinema Pavilion can see out through the open 5 m South
-// doorway (Y = kCinemaWallMinY + 0.90, X in [109.5..114.5], height [0..5.20]). Uses
-// generous angular margins with clean hysteresis so looking south through the portal
-// always renders the real outdoor world instead of the sealed-room clear colour.
 inline bool CinemaCameraSeesSouthPortal(float eyeX, float eyeY, float eyeZ,
                                         float fwdX, float fwdY, float fwdZ,
                                         float floorZ, bool wasSeeing) {
-    if (!IsFinite3(eyeX, eyeY, eyeZ) || !IsFinite3(fwdX, fwdY, fwdZ) || !std::isfinite(floorZ))
-        return true;
-    const float flen = std::sqrt(fwdX * fwdX + fwdY * fwdY + fwdZ * fwdZ);
-    if (!(flen > 1e-5f)) return true;
-    const float fx = fwdX / flen;
-    const float fy = fwdY / flen;
-    const float fz = fwdZ / flen;
-
-    const float portalY = kCinemaWallMinY + 0.90f; // inner doorway edge (410.90)
-    if (eyeY <= portalY + 0.60f) return true;
-
-    const float minX = kCinemaDoorMinX;
-    const float maxX = kCinemaDoorMaxX;
-    const float topZ = floorZ - 5.20f; // Z points down
-    const float botZ = floorZ;
-
-    float maxCos = -1.0f;
-    auto consider = [&](float px, float py, float pz) {
-        const float dx = px - eyeX;
-        const float dy = py - eyeY;
-        const float dz = pz - eyeZ;
-        const float len = std::sqrt(dx * dx + dy * dy + dz * dz);
-        if (!(len > 1e-5f)) { maxCos = 1.0f; return; }
-        const float c = (dx * fx + dy * fy + dz * fz) / len;
-        if (c > maxCos) maxCos = c;
-    };
-
-    if (fy < -1e-4f) {
-        const float t = (portalY - eyeY) / fy;
-        if (t > 0.0f) {
-            float hx = eyeX + t * fx;
-            float hz = eyeZ + t * fz;
-            if (hx < minX) hx = minX;
-            if (hx > maxX) hx = maxX;
-            if (hz < topZ) hz = topZ;
-            if (hz > botZ) hz = botZ;
-            consider(hx, portalY, hz);
-        }
-    }
-
-    const float xs[3] = {minX, 0.5f * (minX + maxX), maxX};
-    const float zs[3] = {topZ, 0.5f * (topZ + botZ), botZ};
-    for (unsigned ix = 0; ix < 3u; ++ix)
-        for (unsigned iz = 0; iz < 3u; ++iz)
-            consider(xs[ix], portalY, zs[iz]);
-
-    constexpr float kShowPortalCos = 0.25f; // ~75.5 deg from doorway edge: start drawing outdoor world
-    constexpr float kHidePortalCos = 0.15f; // ~81.4 deg from doorway edge: safe to skip outdoor world
-    return wasSeeing ? (maxCos >= kHidePortalCos) : (maxCos >= kShowPortalCos);
+    (void)eyeX; (void)eyeY; (void)eyeZ;
+    (void)fwdX; (void)fwdY; (void)fwdZ;
+    (void)floorZ; (void)wasSeeing;
+    return true;
 }
 
-// Vertical rule for the Cinema roof. A roof is not a wall: a horizontal push-out
-// box would shove a landing Battle Engine off sideways. Instead the height is
-// clamped: a body whose feet are inside the slab (it came down onto the roof)
-// is stood on top of it, and a body under the soffit whose head has risen into
-// the slab is held just below it. `ioWorldZ` is the body's origin (Z points
-// down), `cofgHeight` its origin's height above its feet. `ioVz`, when given,
-// loses the component that was driving it into the slab.
+// Legacy roof clamp enum retained as a no-op since the Cinema roof slab is replaced by open sky.
 enum RoofClamp {
     kRoofClampNone = 0,
-    kRoofClampLanded,      // feet were inside the slab: now resting on the roof
-    kRoofClampUnderSoffit, // head was inside the slab: now just under the ceiling
+    kRoofClampLanded,
+    kRoofClampUnderSoffit,
 };
 
 inline RoofClamp ResolveCinemaRoofHeight(float x, float y, float *ioWorldZ, float floorZ,
                                          float unitHeight, float cofgHeight = 0.0f,
                                          float *ioVz = NULL) {
-    if (!ioWorldZ || !IsFinite3(x, y, *ioWorldZ) || !std::isfinite(floorZ) ||
-        !(unitHeight > 0.0f) || !std::isfinite(cofgHeight))
-        return kRoofClampNone;
-    if (x < kCinemaRoofMinX || x > kCinemaRoofMaxX || y < kCinemaRoofMinY || y > kCinemaRoofMaxY)
-        return kRoofClampNone;
-    const float cofg = cofgHeight > 0.0f ? cofgHeight : 0.0f;
-    const float feetH = (floorZ - *ioWorldZ) - cofg;
-    const float headH = feetH + unitHeight;
-    const float kEps = 0.01f;
-    if (feetH >= kCinemaRoofBottomH && feetH < kCinemaRoofTopH) {
-        *ioWorldZ = floorZ - (kCinemaRoofTopH + kEps + cofg);
-        if (ioVz && *ioVz > 0.0f) *ioVz = 0.0f;   // Z points down: positive is falling
-        return kRoofClampLanded;
-    }
-    if (feetH < kCinemaRoofBottomH && headH > kCinemaRoofBottomH) {
-        float newFeet = kCinemaRoofBottomH - unitHeight - kEps;
-        if (newFeet < 0.0f) newFeet = 0.0f;
-        if (newFeet < feetH) *ioWorldZ = floorZ - (newFeet + cofg);
-        if (ioVz && *ioVz < 0.0f) *ioVz = 0.0f;   // negative is rising
-        return kRoofClampUnderSoffit;
-    }
+    (void)x; (void)y; (void)ioWorldZ; (void)floorZ;
+    (void)unitHeight; (void)cofgHeight; (void)ioVz;
     return kRoofClampNone;
 }
 
@@ -294,11 +225,16 @@ inline float DomeRibGain(float elev01, float insideBlend) {
     return 1.0f + (interior - 1.0f) * b;
 }
 
-// The Cinema disarms weapons when either the player's machine or the camera is
-// inside it: a third-person camera trails the machine through the doorway, and
-// the machine must not fire into the hall during the frames it has not followed.
+// The Sanctuary Shield Dome is a clean ceasefire repair zone: weapons are
+// disarmed while the player's machine is inside the protective dome so nobody
+// can cheese the valley battle from inside invulnerability.
+inline bool DomeDisarmsWeapons(bool playerInsideDome) {
+    return playerInsideDome;
+}
+
 inline bool CinemaDisarmsWeapons(bool playerInside, bool cameraInside) {
-    return playerInside || cameraInside;
+    (void)playerInside; (void)cameraInside;
+    return false;
 }
 
 inline bool IsOnTerrace(float x, float y) {
@@ -405,27 +341,97 @@ inline bool SegmentEntryDome(float x0, float y0, float z0,
     return true;
 }
 
-// Ballistic / missile shield dome interception:
-// - Outgoing fire starting inside the dome passes cleanly outward (returns false).
+// Exact analytical exit intersection of line segment P0 -> P1 (t in [0, 1]) leaving
+// the closed Archive Shield Dome volume (P0 inside, P1 outside). Used to enforce a
+// symmetric shield barrier so outgoing projectiles and beams never leak outward either.
+inline bool SegmentExitDome(float x0, float y0, float z0,
+                            float x1, float y1, float z1,
+                            float floorZ,
+                            float *outT,
+                            float *outHitX, float *outHitY, float *outHitZ) {
+    if (!IsFinite3(x0, y0, z0) || !IsFinite3(x1, y1, z1) || !std::isfinite(floorZ))
+        return false;
+    if (!IsInsideDome(x0, y0, z0, floorZ) || IsInsideDome(x1, y1, z1, floorZ))
+        return false;
+
+    const double ox = double(x0) - double(kCenterX);
+    const double oy = double(y0) - double(kCenterY);
+    const double oz = double(z0) - double(floorZ);
+    const double dx = double(x1) - double(x0);
+    const double dy = double(y1) - double(y0);
+    const double dz = double(z1) - double(z0);
+    const double r2 = double(kDomeRadius) * double(kDomeRadius);
+
+    bool found = false;
+    double bestT = 0.0;
+
+    // 1. Upper hemisphere: ox^2 + oy^2 + oz^2 <= R^2 AND oz in [-R, 0].
+    {
+        double t0 = 0.0, t1 = 1.0;
+        const double a = dx * dx + dy * dy + dz * dz;
+        const double b = 2.0 * (ox * dx + oy * dy + oz * dz);
+        const double c = (ox * ox + oy * oy + oz * oz) - r2;
+        if (ClipIntervalQuadLeq0(a, b, c, &t0, &t1) &&
+            ClipIntervalSlab(oz, dz, -double(kDomeRadius), 0.0, &t0, &t1)) {
+            if (!found || t1 > bestT) {
+                found = true;
+                bestT = t1;
+            }
+        }
+    }
+
+    // 2. Cylindrical base skirt: ox^2 + oy^2 <= R^2 AND oz in [0, kDomeSkirtDepth].
+    {
+        double t0 = 0.0, t1 = 1.0;
+        const double a = dx * dx + dy * dy;
+        const double b = 2.0 * (ox * dx + oy * dy);
+        const double c = (ox * ox + oy * oy) - r2;
+        if (ClipIntervalQuadLeq0(a, b, c, &t0, &t1) &&
+            ClipIntervalSlab(oz, dz, 0.0, double(kDomeSkirtDepth), &t0, &t1)) {
+            if (!found || t1 > bestT) {
+                found = true;
+                bestT = t1;
+            }
+        }
+    }
+
+    if (!found) return false;
+    if (bestT < 0.0) bestT = 0.0;
+    if (bestT > 1.0) bestT = 1.0;
+
+    if (outT) *outT = static_cast<float>(bestT);
+    if (outHitX) *outHitX = static_cast<float>(double(x0) + bestT * dx);
+    if (outHitY) *outHitY = static_cast<float>(double(y0) + bestT * dy);
+    if (outHitZ) *outHitZ = static_cast<float>(double(z0) + bestT * dz);
+    return true;
+}
+
+// Symmetric Archive Shield Dome projectile interception (no one-way dome exploit!):
 // - All incoming fire starting outside the dome that touches or crosses the dome is
 //   stopped at the exact exterior entry point (returns true, writes hit point).
+// - All outgoing fire starting inside the dome that attempts to exit the dome is
+//   stopped at the exact interior exit point on the shell (returns true, writes hit point).
 inline bool InterceptIncomingSegment(float prevX, float prevY, float prevZ,
                                      float curX, float curY, float curZ,
                                      float floorZ,
                                      float *outHitX, float *outHitY, float *outHitZ) {
     if (!IsFinite3(prevX, prevY, prevZ) || !IsFinite3(curX, curY, curZ) || !std::isfinite(floorZ))
         return false;
-    if (IsInsideDome(prevX, prevY, prevZ, floorZ))
-        return false;
+    if (IsInsideDome(prevX, prevY, prevZ, floorZ)) {
+        if (IsInsideDome(curX, curY, curZ, floorZ))
+            return false;
+        return SegmentExitDome(prevX, prevY, prevZ, curX, curY, curZ, floorZ,
+                               NULL, outHitX, outHitY, outHitZ);
+    }
     return SegmentEntryDome(prevX, prevY, prevZ, curX, curY, curZ, floorZ,
                             NULL, outHitX, outHitY, outHitZ);
 }
 
-// Hitscan beam shield dome clamping:
-// - Outgoing beams starting inside the dome pass cleanly outward (returns false).
+// Symmetric Archive Shield Dome hitscan beam clamping (no one-way dome exploit!):
 // - All incoming beams starting outside the dome that intersect the dome are shortened
-//   so start + clampedVel stops just outside the shield surface (returns true, writes exact
-//   dome surface impact coordinates to outHitX/Y/Z for ripple FX).
+//   so start + clampedVel stops just outside the shield surface.
+// - All outgoing beams starting inside the dome that attempt to cross outward are shortened
+//   so start + clampedVel stops just inside the shield surface (returns true, writes shell hit).
 inline bool ClampIncomingBeam(float startX, float startY, float startZ,
                               float *ioVelX, float *ioVelY, float *ioVelZ,
                               float floorZ,
@@ -434,15 +440,23 @@ inline bool ClampIncomingBeam(float startX, float startY, float startZ,
     const float vx = *ioVelX, vy = *ioVelY, vz = *ioVelZ;
     if (!IsFinite3(startX, startY, startZ) || !IsFinite3(vx, vy, vz) || !std::isfinite(floorZ))
         return false;
-    if (IsInsideDome(startX, startY, startZ, floorZ))
-        return false;
 
     float tHit = 0.0f;
     float hx = 0.0f, hy = 0.0f, hz = 0.0f;
-    if (!SegmentEntryDome(startX, startY, startZ,
-                          startX + vx, startY + vy, startZ + vz,
-                          floorZ, &tHit, &hx, &hy, &hz)) {
-        return false;
+    if (IsInsideDome(startX, startY, startZ, floorZ)) {
+        if (IsInsideDome(startX + vx, startY + vy, startZ + vz, floorZ))
+            return false;
+        if (!SegmentExitDome(startX, startY, startZ,
+                             startX + vx, startY + vy, startZ + vz,
+                             floorZ, &tHit, &hx, &hy, &hz)) {
+            return false;
+        }
+    } else {
+        if (!SegmentEntryDome(startX, startY, startZ,
+                              startX + vx, startY + vy, startZ + vz,
+                              floorZ, &tHit, &hx, &hy, &hz)) {
+            return false;
+        }
     }
 
     if (outHitX) *outHitX = hx;
@@ -578,8 +592,8 @@ inline void AddSolidBox(SolidLayout *layout,
 // Builds the fixed-size AABB keep-out set matching all walkable-height interior
 // structures in BuildCitadelArchitecture(): central Archive Pedestal dais, rotunda
 // emitter pylons, colonnade & portal piers, Forseti/Muspell memorial alcoves, twin
-// reflecting pools, sealed North Cinema pavilion walls/seating/stage, and overlook
-// balustrades (split cleanly around the 17 m SE access ramp and 5 m Cinema portal).
+// reflecting pools, North Memorial Overlook Wall & Stele, and overlook
+// balustrades (split cleanly around the 17 m SE access ramp).
 inline SolidLayout MakeInteriorSolidLayout() {
     SolidLayout out = {};
 
@@ -628,17 +642,13 @@ inline SolidLayout MakeInteriorSolidLayout() {
     AddSolidBox(&out,  95.95f, 364.95f, 102.05f, 377.05f, 0.0f, 1.00f);
     AddSolidBox(&out, 121.95f, 364.95f, 128.05f, 377.05f, 0.0f, 1.00f);
 
-    // 7. North Sealed Cinema Pavilion enclosure (5 m clear South doorway [109.5..114.5],
-    //    5.2 m clear doorway height), interior seating tiers, and proscenium stage.
-    AddSolidBox(&out,  98.0f,  409.45f, 109.5f,  410.90f, 0.0f, 10.65f); // South-West wall & portal pier
-    AddSolidBox(&out, 114.5f,  409.45f, 126.0f,  410.90f, 0.0f, 10.65f); // South-East wall & portal pier
-    AddSolidBox(&out, 109.5f,  409.20f, 114.5f,  410.90f, 5.20f, 10.65f); // South doorway lintel
-    AddSolidBox(&out,  98.0f,  410.55f,  98.85f, 428.0f,  0.0f, 10.65f); // West enclosure wall
-    AddSolidBox(&out, 125.15f, 410.55f, 126.0f,  428.0f,  0.0f, 10.65f); // East enclosure wall
-    AddSolidBox(&out,  98.0f,  427.15f, 126.0f,  428.0f,  0.0f, 10.65f); // North screen wall
-    AddSolidBox(&out,  98.85f, 409.45f, 108.6f,  421.0f,  0.0f,  2.10f, kExitPosX | kExitPosY); // West seating tiers (push inward to aisle/front only)
-    AddSolidBox(&out, 115.4f,  409.45f, 125.15f, 421.0f,  0.0f,  2.10f, kExitNegX | kExitPosY); // East seating tiers (push inward to aisle/front only)
-    AddSolidBox(&out, 100.48f, 424.5f,  123.52f, 427.15f, 0.0f,  8.15f, kExitNegX | kExitPosX | kExitNegY); // Proscenium stage & screen frame
+    // 7. Finished North Memorial Overlook Wall, Archive Stele, Flanking Piers & North Balustrade
+    //    (replaces the retired empty Cinema Pavilion; leaves a 4.6 m north promenade behind the wall).
+    AddSolidBox(&out, kNorthMemorialMinX, kNorthMemorialMinY,
+                      kNorthMemorialMaxX, kNorthMemorialMaxY, 0.0f, kNorthMemorialHeight);
+    AddSolidBox(&out, 100.5f - 0.66f, 420.25f - 0.66f, 100.5f + 0.66f, 420.25f + 0.66f, 0.0f, 8.60f);
+    AddSolidBox(&out, 123.5f - 0.66f, 420.25f - 0.66f, 123.5f + 0.66f, 420.25f + 0.66f, 0.0f, 8.60f);
+    AddSolidBox(&out,  74.6f, kNorthBalustradeY - 0.4f, 149.4f, kNorthBalustradeY + 0.4f, 0.0f, 1.66f);
 
     // 8. Perimeter Overlook Balustrades (split cleanly around SE access ramp [119.5..136.5]).
     AddSolidBox(&out,  74.6f, 354.1f, 119.5f, 354.9f, 0.0f, 1.66f);
@@ -775,7 +785,7 @@ void RuntimeUpdate(float dtSeconds, bool paused,
                    float eyeX, float eyeY, float eyeZ,
                    float aimX, float aimY, float aimZ);
 // Simulation step (the game's tick, never the renderer): interior walkability
-// push-out, the Cinema roof height rule and the player's Cinema occupancy.
+// push-out, AI dome repulsion, and ceasefire repair dome occupancy.
 void RuntimeTickSim();
 void RuntimeDrawWorld();
 void RuntimeDrawDomeFx();

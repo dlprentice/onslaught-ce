@@ -45,12 +45,12 @@ def fixture(out: Path):
     end = source.index('bool EditorTrap(WORD key, int event);', start) + len('bool EditorTrap(WORD key, int event);')
     (out / 'editor-declarations.private.inc').write_text(source[start:end] + '\n')
     names = (
-        'SamePoint', 'EditorBounds', 'EditorFit', 'EditorStartView', 'SourceName', 'EditorNote', 'EditorNoticeSettle', 'EditorToolEnabled', 'EditorScrollFiles', 'Point', 'Vector', 'EditorStandAbove', 'EditorStartClearance', 'EditorPlayerStartFit', 'EditorPlayerStartSupported', 'EditorStartRefusal', 'NativePosition', 'LiveActor', 'ApplyOne', 'EditorStartStandsOn', 'EditorBeginMove',
+        'SamePoint', 'EditorBounds', 'EditorFit', 'EditorStartView', 'SourceName', 'EditorNote', 'EditorNoticeSettle', 'EditorToolEnabled', 'EditorScrollFiles', 'Point', 'Vector', 'EditorStandAbove', 'EditorStartClearance', 'EditorPlayerStartFit', 'EditorPlayerStartSupported', 'EditorStartRefusal', 'NativePosition', 'EditorPtrHash', 'EditorNameHash', 'EditorInvalidateActorMap', 'EditorRebuildActorMap', 'EditorSyncActorMap', 'EditorLookupRenderable', 'LiveActor', 'ApplyOne', 'EditorStartStandsOn', 'EditorBeginMove',
         'EditorRefuse', 'EditorExit', 'EditorLeave', 'EditorParkRefusal', 'EditorCopyCareerOptions', 'EditorRestoreCareer', 'EditorPrepareReload', 'EditorReturnToAuthoring', 'EditorUpdateRevision', 'EditorSave', 'EditorApplyDocument',
         'EditorOpenFile', 'EditorStartPlaytest', 'EditorOwnSerial', 'EditorFileBefore', 'EditorBrowse', 'EditorProjectOpens', 'EditorFileGrey', 'EditorRequestOpen', 'EditorAnswer', 'EditorUndo',
         'EditorRouteChoices', 'EditorPlaceStop', 'EditorChooseRoute', 'EditorHoldMenuRows', 'EditorHoldInspect', 'EditorOpenHold', 'EditorHoldChoice', 'EditorToolbar', 'EditorTrap', 'EditorGameScreen', 'PortCeEditorActive', 'PortCeEditorFilterSave', 'PortCeEditorWorldViewToken', 'PortCeEditorMessage',
-        'PortCeEditorPlaying', 'PortCeEditorMousePixels', 'PortCeEditorSuppressFlightHud', 'PortCeEditorResolveQuit',
-        'PortCeEditorDrawPosition', 'PortCeEditorBegin', 'PortCeEditorBeginWorld', 'PortCeEditorApplyWorldObject',
+        'PortCeEditorPlaying', 'PortCeEditorMousePixels', 'PortCeEditorSuppressFlightHud', 'PortCeEditorSkipHeavyPasses', 'PortCeEditorForceLod', 'PortCeEditorResolveQuit',
+        'PortCeEditorDrawPosition', 'EditorEntryFencesOpen', 'EditorAcquireSession', 'PortCeEditorBegin', 'PortCeEditorLevelInstalled', 'EditorParseSavedFileSortKey', 'PortCeProjectInspectSaved', 'PortCeProjectListSaved', 'PortCeProjectPlaySaved', 'PortCeProjectTakeSavedReturn', 'PortCeProjectSavedMessage', 'PortCeProjectStandaloneActive', 'PortCeEditorBeginWorld', 'PortCeEditorApplyWorldObject',
         'PortCeEditorApplyPlayerStart', 'PortCeEditorObserveWorldObject', 'PortCeEditorEndWorld', 'PortCeEditorAfterLoad', 'EditorReachEntry', 'EditorUpdateReach', 'PortCeEditorFrame',
         'PortCeEditorKey', 'PortCeEditorLevelEnd', 'PortCeEditorCancel', 'PortCeEditorTakeReturn', 'PortCeEditorMenuReturn',
     )

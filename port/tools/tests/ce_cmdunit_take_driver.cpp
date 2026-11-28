@@ -10,7 +10,7 @@ static bool owned=true,footValid=true,mapOpen=false,selectionValid=true;
 static int releases=0,selectionChecks=0;
 struct CUnit{CSquad squad;int GetThingNumber(){return 7;}CSquad* GetSquad(){return &squad;}int GetAIState(){return owned?3:9;}};
 static CPlayer player;static CBattleEngine engine;static CCONTROLLER controller;static CUnit actor;
-static bool gPathDrive=false,gDriveGuide=false,gOnFoot=false,gDeliveryAssigned=false,gRelaxedAssigned=false,gFootFirstPerson=false;
+static bool gPathDrive=false,gDriveGuide=false,gOnFoot=false,gFootNormalSquad=false,gDeliveryAssigned=false,gRelaxedAssigned=false,gFootFirstPerson=false;
 static void* gFootRenderedView=nullptr;static int gFireState=0,gLastNotedState=0,gThing=0,gPrevAI=0;
 static uint32_t gUnitHandle=0;
 static uint32_t CeEntityHandleFor(const CUnit* u){return u?1u:0u;}
@@ -18,6 +18,7 @@ static CUnit* gUnit=nullptr;static CSquad* gPreviousSquad=nullptr;static const i
 constexpr int CE_PLAYUNIT_CLASS_INFANTRY=0,CE_PLAYUNIT_FIRE_NONE=0;
 struct Law{int law=1;};static Law classes[2];static Law* CePlayUnitClasses(){return classes;}
 static bool IsOrdinaryFoot(CUnit*,CSquad*){return footValid;}
+static bool IsNormal(CSquad*){return false;}
 static bool IsRelaxed(CSquad*){return false;}
 static bool CeFactoryIsVehicle(CUnit*){return false;}static int CeCmdDeliveredSquad(){return -1;}
 static void CeCmdUnitOrderRelease(CUnit* u){Require(u==&actor,"accepted handoff releases only selected unit");++releases;owned=false;}

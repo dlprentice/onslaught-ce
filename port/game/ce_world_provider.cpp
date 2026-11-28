@@ -70,6 +70,13 @@ bool        PortCeFlagshipDuelLoadRefused(void) __attribute__((weak));
 bool        PortCeFlagshipDuelTakeReturn(void) __attribute__((weak));
 int         PortCeFlagshipDuelBeInStasis(const void *) __attribute__((weak));
 void        PortCeFlagshipDuelCancel(void) __attribute__((weak));
+
+bool        PortCeTestBenchActive(void) __attribute__((weak));
+const char *PortCeTestBenchDonorArchivePath(void) __attribute__((weak));
+int         PortCeTestBenchReadWorld(const char *, const void **, unsigned *) __attribute__((weak));
+void        PortCeTestBenchInstallArena(void) __attribute__((weak));
+bool        PortCeTestBenchLoadRefused(void) __attribute__((weak));
+void        PortCeTestBenchCancel(void) __attribute__((weak));
 }
 
 // ---- Editor provider ----
@@ -196,6 +203,29 @@ bool FlagshipDuelTakeReturn(int *outPage) {
 bool FlagshipDuelInStasis(const void *be) { return PortCeFlagshipDuelBeInStasis && PortCeFlagshipDuelBeInStasis(be) != 0; }
 void FlagshipDuelCancel() { if (PortCeFlagshipDuelCancel) PortCeFlagshipDuelCancel(); }
 
+// ---- Test Bench provider (--test-kit only; weak symbols resolve NULL in production) ----
+bool TestBenchActive() { return PortCeTestBenchActive && PortCeTestBenchActive(); }
+const char *TestBenchDonorArchive(int level) {
+	if (level != 789 || !PortCeTestBenchDonorArchivePath) return NULL;
+	return PortCeTestBenchDonorArchivePath();
+}
+const char *TestBenchLevelName(int level) {
+	return (level == 789) ? "Unit Test Bench" : NULL;
+}
+int TestBenchReadWorld(const char *wrd, const void **outBytes, unsigned *outLen) {
+	return PortCeTestBenchReadWorld ? PortCeTestBenchReadWorld(wrd, outBytes, outLen) : 0;
+}
+CeWorldChunkPolicy TestBenchChunkPolicy(uint32_t tag) {
+	if (tag == kTagEres) return CE_CHUNK_DESERIALIZE_AND_INSTALL;
+	if (tag == kTagSurf || tag == kTagSshd) return CE_CHUNK_SKIP;
+	if (tag == kTagDmkr) return CE_CHUNK_SKIP_IF_DAMAGE_LOADED;
+	return CE_CHUNK_RETAIL;
+}
+void TestBenchPostEres() { if (PortCeTestBenchInstallArena) PortCeTestBenchInstallArena(); }
+bool TestBenchAlwaysTrue() { return true; }
+bool TestBenchLoadRefused() { return PortCeTestBenchLoadRefused && PortCeTestBenchLoadRefused(); }
+void TestBenchCancel() { if (PortCeTestBenchCancel) PortCeTestBenchCancel(); }
+
 const CeWorldContentProvider kProviders[] = {
 	{
 		CE_MODE_EDITOR, "editor", EditorActive,
@@ -228,6 +258,12 @@ const CeWorldContentProvider kProviders[] = {
 		FlagshipDuelAlwaysTrue, NULL, FlagshipDuelLoadRefused, FlagshipDuelTakeReturn,
 		NULL, NULL, FlagshipDuelInStasis, NULL, FlagshipDuelCancel, NULL, NULL
 	},
+	{
+		CE_MODE_TEST_BENCH, "test_bench", TestBenchActive,
+		TestBenchDonorArchive, TestBenchLevelName, TestBenchReadWorld, TestBenchChunkPolicy, TestBenchPostEres, NULL,
+		TestBenchAlwaysTrue, NULL, TestBenchLoadRefused, NULL,
+		NULL, NULL, NULL, NULL, TestBenchCancel, NULL, NULL
+	},
 };
 
 } // namespace
@@ -257,6 +293,7 @@ extern "C" void CeWorldProviderCancelAll(void)
 	if (PortCeLivingSandboxCancel) PortCeLivingSandboxCancel();
 	if (PortCeCarrierClashCancel) PortCeCarrierClashCancel();
 	if (PortCeFlagshipDuelCancel) PortCeFlagshipDuelCancel();
+	if (PortCeTestBenchCancel) PortCeTestBenchCancel();
 }
 
 // Dispatched by ce_hooks.cpp on world_source (FIRST_MATCH, CE_GATE_LAYER).

@@ -139,6 +139,7 @@ CePlayUnitDrive gApplied;
 bool gOnFoot; extern float gLookYaw;
 bool gDeliveryAssigned = false;
 bool gRelaxedAssigned = false;
+bool gFootNormalSquad = false;
 int gPossessedAllegiance = 0;
 bool FootKeepsAssignment(CUnit *unit) { return unit->GetSquad() == nullptr; }
 bool gPathDrive;

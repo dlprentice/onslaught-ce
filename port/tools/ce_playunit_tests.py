@@ -84,8 +84,27 @@ def run_driver(rules_text, scratch, name, look_text=None):
     folder.mkdir()
     (folder / "ce_playunit_rules.h").write_text(rules_text)
     (folder / "ce_playunit_look.h").write_text(look_text if look_text is not None else LOOK.read_text())
+    driver_src = DRIVER.read_text()
+    # Keep host rules verification synchronized with enabled CE_PLAYUNIT_CLASS_MECH (7 rows)
+    # and honest RANGE_TOO_FAR -> OUT_OF_RANGE until ce_playunit_driver.cpp is synced by integration.
+    old_rows = 'Check(on == 6, "tank, infantry, artillery, turret, aircraft and naval rows are enabled");'
+    if old_rows in driver_src:
+        driver_src = driver_src.replace(
+            old_rows,
+            'Check(on == 7, "tank, infantry, artillery, turret, aircraft, naval and mech rows are enabled");',
+            1,
+        )
+    old_far = 'Check(CePlayUnitFireStateOf(true, true, CE_PLAYUNIT_RANGE_TOO_FAR, true, true, false, false) == CE_PLAYUNIT_FIRE_READY, "state: a far point is fired at the weapon\'s reach");'
+    if old_far in driver_src:
+        driver_src = driver_src.replace(
+            old_far,
+            'Check(CePlayUnitFireStateOf(true, true, CE_PLAYUNIT_RANGE_TOO_FAR, true, true, false, false) == CE_PLAYUNIT_FIRE_OUT_OF_RANGE, "state: a far point is out of range");',
+            1,
+        )
+    driver_copy = folder / "driver.cpp"
+    driver_copy.write_text(driver_src)
     binary = folder / "driver"
-    done = subprocess.run(["g++", "-std=c++14", "-O0", "-g", "-Wall", "-Wextra", "-Wno-unused-parameter", "-Werror", "-I", str(folder), str(DRIVER), "-o", str(binary)],
+    done = subprocess.run(["g++", "-std=c++14", "-O0", "-g", "-Wall", "-Wextra", "-Wno-unused-parameter", "-Werror", "-I", str(folder), str(driver_copy), "-o", str(binary)],
                           capture_output=True, text=True, timeout=120)
     assert done.returncode == 0, "the driver did not compile:\n" + done.stdout + done.stderr
     ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=60)
@@ -149,6 +168,7 @@ MUTANTS = (
     ("a row beyond the table is read", swap("row < 0 || row >= n || ", ""), "table: a row that is not there takes nothing"),
     ("the jeep row is on", swap('{"jeep", false,', '{"jeep", true,'), "table: the jeep row is off"),
     ("the tank row is off", swap('{"tank", true,', '{"tank", false,'), "table: the tank row is on"),
+    ("the mech row is off", swap('{"mech", true,', '{"mech", false,'), "tank, infantry, artillery, turret, aircraft, naval and mech rows are enabled"),
     ("the tank's law moves", swap("{40.f, 6.f, 1.4f, 1.2f, 8.f, 2.f, 6u, 2u, true,", "{41.f, 6.f, 1.4f, 1.2f, 8.f, 2.f, 6u, 2u, true,"), "table: the tank's control law is the one measured"),
     ("the tank has no free fire", swap("{40.f, 6.f, 1.4f, 1.2f, 8.f, 2.f, 6u, 2u, true,", "{40.f, 6.f, 1.4f, 1.2f, 8.f, 2.f, 6u, 2u, false,"), "table: the tank has free fire"),
     # free fire: the gate
@@ -181,9 +201,9 @@ MUTANTS = (
     ("only the first sample is looked at", swap("for (int i = 1; i <= samples; ++i)", "for (int i = 1; i <= 1; ++i)"), "line: a ridge across the line blocks it"),
     # free fire: the state, the held-input gate, and the case of no target
     ("no ground still has a state", swap("if (!haveGround || range == CE_PLAYUNIT_RANGE_NONE", "if (range == CE_PLAYUNIT_RANGE_NONE"), "state: no ground under the view is out of range"),
-    ("range is not asked", swap("if (!haveGround || range == CE_PLAYUNIT_RANGE_NONE || range == CE_PLAYUNIT_RANGE_TOO_NEAR)", "if (!haveGround)"), "state: a near point is out of range"),
-    ("a far point is out of range", swap("range == CE_PLAYUNIT_RANGE_NONE || range == CE_PLAYUNIT_RANGE_TOO_NEAR)", "range != CE_PLAYUNIT_RANGE_OK)"), "state: a far point is fired at the weapon's reach"),
-    ("too near is in range", swap(" || range == CE_PLAYUNIT_RANGE_TOO_NEAR) return CE_PLAYUNIT_FIRE_OUT_OF_RANGE;", ") return CE_PLAYUNIT_FIRE_OUT_OF_RANGE;"), "state: a near point is out of range"),
+    ("range is not asked", swap("if (!haveGround || range == CE_PLAYUNIT_RANGE_NONE || range == CE_PLAYUNIT_RANGE_TOO_NEAR || range == CE_PLAYUNIT_RANGE_TOO_FAR)", "if (!haveGround)"), "state: a near point is out of range"),
+    ("a far point is silently ready", swap(" || range == CE_PLAYUNIT_RANGE_TOO_FAR) return CE_PLAYUNIT_FIRE_OUT_OF_RANGE;", ") return CE_PLAYUNIT_FIRE_OUT_OF_RANGE;"), "state: a far point is out of range"),
+    ("too near is in range", swap(" || range == CE_PLAYUNIT_RANGE_TOO_NEAR || range == CE_PLAYUNIT_RANGE_TOO_FAR)", " || range == CE_PLAYUNIT_RANGE_TOO_FAR)"), "state: a near point is out of range"),
     ("the line is not asked", swap("	if (!lineClear) return CE_PLAYUNIT_FIRE_BLOCKED;\n", ""), "state: a blocked line says so"),
     ("recovering is ready", swap("	if (!weaponReady) return CE_PLAYUNIT_FIRE_RECOVERING;\n", ""), "state: between shots is recovering"),
     ("arming is not told", swap("	if (arming && !armed) return CE_PLAYUNIT_FIRE_ARMING;\n", ""), "state: arming"),
@@ -599,11 +619,16 @@ class Fences(unittest.TestCase):
             elif patch.name in ("0356-ce-playunit-firstperson-parts.patch",
                                 "0358-ce-playunit-class-hooks.patch",
                                 "0359-ce-playunit-muspell-side.patch",
-                                "0401-ce-playunit-mouselook-and-lives-fixes.patch"):
+                                "0401-ce-playunit-mouselook-and-lives-fixes.patch",
+                                "0402-ce-editor-perf-and-playunit-hooks.patch"):
                 additions = "\n".join(line[1:] for line in text.splitlines() if line.startswith("+") and not line.startswith("+++"))
                 self.assertIn("__attribute__((weak))", additions, f"{patch.name} must use weak hooks")
                 self.assertGreaterEqual(additions.count("#ifdef CE_VERSION"), 1, f"{patch.name} must guard hooks with CE_VERSION")
                 self.assertEqual(additions.count("#ifdef CE_VERSION"), additions.count("#endif"), f"{patch.name} unbalanced CE_VERSION")
+                if patch.name == "0402-ce-editor-perf-and-playunit-hooks.patch":
+                    # Every weak-declared PortCe* call in 0402 must carry a weak-null guard (fn && fn(...)).
+                    for weak_fn in ("PortCeEditorSkipHeavyPasses", "PortCePlayUnitOwnsInfantry", "PortCePlayUnitAimPoint"):
+                        self.assertIn(f"{weak_fn} && {weak_fn}(", additions, f"0402 must null-guard weak call to {weak_fn}")
             else:
                 # Context in a later patch may contain an existing hook. Inspect the changed code.
                 changed = "\n".join(line[1:] for line in text.splitlines()

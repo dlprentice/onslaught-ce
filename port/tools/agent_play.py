@@ -132,6 +132,9 @@ KNOWN_VERBS = frozenset({
     "nav-to", "nav-offset", "nav-explore", "nav-nearest-enemy",
     "aim-at", "aim-nearest-enemy", "engage-enemy", "morph-to", "dodge-step",
     "take-nearest-friendly", "nav-drive-offset", "f9-clip",
+    "bench-start", "bench-spawn", "bench-take", "bench-pilot-last",
+    "bench-aim", "bench-aim-at", "bench-fire-measure", "bench-clear",
+    "bench-list-units",
 })
 
 STRIPPED_ENV = frozenset({
@@ -1139,7 +1142,7 @@ shot 21_museum_cinema
 wait ticks 600
 key RETURN
 wait page fe:main within 900
-go "Onslaught CE" > "Map Editor" > "2.21"
+go "Onslaught CE" > "Map Editor" > "Episode 2" > "2.21"
 wait page ed:map within 2400
 wait ticks 60
 key TAB hold 4

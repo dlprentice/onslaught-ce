@@ -46,6 +46,7 @@
 //   A tick button value                                                                    a button action the driver received
 //   E tick what                                                                            an event: start, release and why, a squad's detach
 #ifdef CE_VERSION
+#define GROUNDATTACK_FULL
 
 #include "common.h"
 #include "game.h"
@@ -58,6 +59,7 @@
 #include "SpawnerThng.h"
 #include "squad.h"
 #include "unit.h"
+#include "component.h"
 #include "map.h"
 #include "thing.h"
 #include "mesh.h"
@@ -108,6 +110,7 @@
 extern "C" bool PortCeMuseumVisitActive(void) __attribute__((weak));
 extern "C" bool PortCeSandboxSquadCommandable(const void *squad) __attribute__((weak));
 extern "C" bool PortCeSanctuaryFire(bool release, float value) __attribute__((weak));
+extern "C" bool PortCeTestBenchActive(void) __attribute__((weak));
 bool CePlayUnitSlotsIsLeased(const CUnit *u) __attribute__((weak));
 void CePlayUnitSlotsReleaseUnit(CUnit *u) __attribute__((weak));
 
@@ -208,7 +211,23 @@ CePlayUnitHintState gHintState;
 int gDrivenClass = -1;					// active CePlayUnitClassId while driving
 bool gIsDropship;
 bool gIsBomber;
+bool gIsCarrier;
+bool gIsSubmarine;
 bool gBoostHeld;
+bool gSubAscendHeld;
+bool gSubDescendHeld;
+bool gFootNormalSquad;					// true when an infantry unit was detached from a CNormalSquad on Take
+FVector gLastMuzzlePos;
+FVector gLastBarrelWorldPt;
+bool gLastBarrelValid;
+bool gAimTooNear;
+float gAimMinRange;
+bool gDriveFireKeepWeapon;
+unsigned gHudTelFrame = ~0u;
+bool gHudTelValid;
+CePlayUnitHudTelemetry gHudTelCache;
+bool gBenchForceFire;
+float gChildMissileNextFireTime;
 bool gUnloadPending;					// player requested beach-unload / cargo drop; complete once ramp/door opens
 unsigned gUnloadWaitTicks;
 CePlayUnitFlightState gFlightState;
@@ -509,13 +528,14 @@ bool IsRelaxed(CSquad *squad) { return squad && !strcmp(squad->_GetClassName(), 
 bool IsOrdinaryFoot(CUnit *unit, CSquad *squad)
 {
 	return unit && unit->mGuide && !strcmp(unit->_GetClassName(), "CInfantryUnit")
-	    && (!squad || (!strcmp(squad->_GetClassName(), "CRelaxedSquad") && !squad->IsShuttingDown() && !squad->IsDying()));
+	    && (!squad || ((!strcmp(squad->_GetClassName(), "CRelaxedSquad") || !strcmp(squad->_GetClassName(), "CNormalSquad"))
+	                   && !squad->IsShuttingDown() && !squad->IsDying()));
 }
 
 // Keep a lone soldier independent, or keep the original relaxed-squad / delivery assignment.
 bool FootKeepsAssignment(CUnit *unit)
 {
-	if ((!gOnFoot && !gDeliveryAssigned && !gRelaxedAssigned) || !unit || unit->GetSquad() != gPreviousSquad || gLevel != GAME.GetCurrentLevel()) return false;
+	if (((!gOnFoot || gFootNormalSquad) && !gDeliveryAssigned && !gRelaxedAssigned) || !unit || unit->GetSquad() != gPreviousSquad || gLevel != GAME.GetCurrentLevel()) return false;
 	if (!gPreviousSquad) return true;
 	ListIterator<CSquad> squads(&WORLD.GetSquadNB());
 	for (CSquad *s = squads.First(); s; s = squads.Next())
@@ -576,6 +596,23 @@ int TransportCargoCount(CUnit *u)
 	return total;
 }
 
+bool HasArmedChildren(const CUnit *u)
+{
+	if (!u) return false;
+	SPtrSet<CActiveReader<CUnit> > &children = const_cast<CUnit *>(u)->mChildren;
+	ListIterator<CActiveReader<CUnit> > it(&children);
+	for (CActiveReader<CUnit> *r = it.First(); r; r = it.Next())
+	{
+		CUnit *child = r->ToRead();
+		if (!child || child->IsDying() || child->GetLife() <= 0.f) continue;
+		if (child->mCurrentWeapon && child->mCurrentWeapon->mMode) return true;
+		ListIterator<CWeapon> weapons(&child->mWeapons);
+		for (CWeapon *w = weapons.First(); w; w = weapons.Next())
+			if (w->mMode) return true;
+	}
+	return false;
+}
+
 CePlayUnitFacts Facts(CUnit *u, CBattleEngine *engine)
 {
 	CePlayUnitFacts f;
@@ -586,17 +623,21 @@ CePlayUnitFacts Facts(CUnit *u, CBattleEngine *engine)
 	const char *cls = u->_GetClassName();
 	f.friendly = u->GetAllegiance() == engine->GetAllegiance();
 	f.alive = !u->IsDying() && u->GetLife() > 0.f;
-	f.aircraft = (type & THING_TYPE_AIR_UNIT) != 0 && strcmp(cls, "CHiveBoss") != 0 && strcmp(cls, "CCarrier") != 0 && !(type & THING_TYPE_BATTLE_ENGINE);
+	f.aircraft = (type & THING_TYPE_AIR_UNIT) != 0 && strcmp(cls, "CHiveBoss") != 0 && !(type & THING_TYPE_BATTLE_ENGINE);
 	f.naval = (type & THING_TYPE_NAVAL) != 0 && !f.aircraft;
-	f.vehicle = (type & THING_TYPE_VEHICLE) != 0 && !f.aircraft && !f.naval;
-	f.groundUnit = d && d->mBehaviour == UB_GROUND_UNIT && (type & THING_TYPE_GROUND_UNIT) != 0 && !f.aircraft && !f.naval;
+	const bool isMechBehaviour = d && (d->mBehaviour == UB_MECH || d->mBehaviour == UB_WARSPITE ||
+	                                   d->mBehaviour == UB_THUNDERHEAD || d->mBehaviour == UB_GILLM);
+	f.mech = ((type & THING_TYPE_MECH) != 0 || isMechBehaviour) && !(type & THING_TYPE_BATTLE_ENGINE) && !f.aircraft && !f.naval;
+	f.vehicle = (type & THING_TYPE_VEHICLE) != 0 && !f.aircraft && !f.naval && !f.mech;
+	f.groundUnit = d && d->mBehaviour == UB_GROUND_UNIT && (type & THING_TYPE_GROUND_UNIT) != 0 && !f.aircraft && !f.naval && !f.mech;
 	f.deploys = d && (d->mUnknown108 || (d->mName && strstr(d->mName, "Artillery")));
 	const bool sandboxCommandable = squad && PortCeSandboxSquadCommandable && PortCeSandboxSquadCommandable(squad);
 	const bool aiLeased = CePlayUnitSlotsIsLeased && CePlayUnitSlotsIsLeased(u);
-	f.normalSquad = (squad && IsNormal(squad)) || (aiLeased && f.vehicle && f.groundUnit && !f.deploys);
+	// Standalone, CNormalSquad, and CRelaxedSquad ground vehicles can all be taken and returned safely.
+	f.normalSquad = !squad || IsNormal(squad) || IsRelaxed(squad) || (aiLeased && f.vehicle && f.groundUnit && !f.deploys);
 	f.ordinaryFoot = IsOrdinaryFoot(u, squad);
 	f.spawned = squad && squad->mUnknown84 && !sandboxCommandable;
-	// Armed: a current weapon, or one the unit carries with a mode (the game clears the current weapon between engagements; free fire makes the first ready one current).
+	// Armed: a current weapon, one carried with a mode, or an armed attached child component (e.g. CCarrier/CThunderHead/CWarspite).
 	f.armed = u->mCurrentWeapon != NULL;
 	if (!f.armed)
 	{
@@ -604,14 +645,16 @@ CePlayUnitFacts Facts(CUnit *u, CBattleEngine *engine)
 		for (CWeapon *w = weapons.First(); w && !f.armed; w = weapons.Next())
 			if (w->mMode) f.armed = true;
 	}
-	f.transport = TransportCargoCount(u) > 0 || f.naval || !strcmp(cls, "CDropship");
+	if (!f.armed) f.armed = HasArmedChildren(u);
+	const bool hasSpawner = u->mSpawners.First() != NULL;
+	f.transport = TransportCargoCount(u) > 0 || hasSpawner || f.naval || !strcmp(cls, "CDropship") || !strcmp(cls, "CCarrier");
 	// Stationary gun turrets & armed emplacements (CCannon, CSentinel, CWarspiteDome, armed CComponent), excluding mines & buildings.
-	f.turret = !f.aircraft && !f.naval && !f.vehicle && !f.ordinaryFoot
+	f.turret = !f.aircraft && !f.naval && !f.vehicle && !f.mech && !f.ordinaryFoot
 		&& !(type & THING_TYPE_BUILDING) && strcmp(cls, "CMine") != 0
 		&& ((type & THING_TYPE_EMPLACEMENT) != 0 || ((type & THING_TYPE_COMPONENT) != 0 && f.armed));
-	// Retail missions commonly attach patrol scripts or escort-objective markers to friendly aircraft, landing craft, and base turrets;
+	// Retail missions commonly attach patrol scripts or escort-objective markers to friendly aircraft, landing craft, mechs, and base turrets;
 	// allow player takeover of those combat/transport classes (AI & squad resume cleanly on hand-back) while keeping ground squad fences intact.
-	const bool exemptMission = f.aircraft || f.naval || f.turret;
+	const bool exemptMission = f.aircraft || f.naval || f.turret || f.mech;
 	f.spawned = !exemptMission && !sandboxCommandable && (squad && squad->mUnknown84);
 	f.scripted = !exemptMission && (u->GetMissionScript() != NULL || (squad && squad->GetMissionScript() != NULL));
 	f.objective = !exemptMission && (u->IsObjective() != FALSE);
@@ -855,6 +898,8 @@ CePlayUnitCameraRig gUnitViewRig = {};
 CePlayUnitCameraState gUnitViewState = {};
 bool gUnitViewMade = false, gUnitViewHideBody = false;
 bool gUnitViewModeChanged = false;
+float gUnitViewAimStart = 0.f;
+CePlayUnitCameraPose gUnitViewLastPose = {};
 int gUnitViewThird = kCePlayUnitCameraWide;
 unsigned long long gUnitViewFrame = 0, gUnitViewNs = 0;
 unsigned long long ViewNs();
@@ -864,6 +909,8 @@ void ResetUnitView() {
     CePlayUnitCameraReset(&gUnitViewState, 0, kCePlayUnitCameraWide);
     gUnitViewMade = gUnitViewHideBody = false;
     gUnitViewModeChanged = false;
+    gUnitViewAimStart = 0.f;
+    gUnitViewLastPose = CePlayUnitCameraPose();
     gUnitViewThird = kCePlayUnitCameraWide;
     gUnitViewFrame = gUnitViewNs = 0;
 }
@@ -884,17 +931,27 @@ bool MakeUnitView(CUnit *unit) {
         hi[i] = (origin[i] + axes[i]) * scale;
     }
     const bool haveEye = gOnFoot ? CePlayUnitCameraFootEye(lo, hi, eye) : CePlayUnitCameraVehicleEye(lo, hi, eye);
-    if (!CePlayUnitCameraBuild(&gUnitViewRig, lo, hi,
-            gOnFoot ? CePlayUnitCameraFootLaw() : CePlayUnitCameraVehicleLaw(),
-            haveEye ? eye : NULL)) return false;
+    const CePlayUnitCameraLaw &camLaw = gOnFoot ? CePlayUnitCameraFootLaw()
+#ifdef CE_VERSION
+        : (gIsCarrier ? CePlayUnitCameraCarrierLaw()
+            : (gIsBomber ? CePlayUnitCameraBomberLaw()
+                : (gDrivenClass == CE_PLAYUNIT_CLASS_AIRCRAFT ? CePlayUnitCameraAircraftLaw() : CePlayUnitCameraVehicleLaw())));
+#else
+        : CePlayUnitCameraVehicleLaw();
+#endif
+    if (!CePlayUnitCameraBuild(&gUnitViewRig, lo, hi, camLaw, haveEye ? eye : NULL)) return false;
     // every unit starts in the wide view: a soldier whole in the picture, over his right shoulder, the reticle clear beside him (Close cuts him at the knees)
     CePlayUnitCameraReset(&gUnitViewState, identity, kCePlayUnitCameraWide);
     gUnitViewMade = true;
     gUnitViewHideBody = false;
+    gUnitViewAimStart = 0.f;
+    gUnitViewLastPose = CePlayUnitCameraPose();
     gUnitViewThird = kCePlayUnitCameraWide;
     gUnitViewFrame = gUnitViewNs = 0;
     return true;
 }
+
+bool IsOwnOrAttached(const CUnit *root, const CThing *candidate);
 
 bool QueryUnitViewLimits(CUnit *unit, const float *at, const CePlayUnitCameraPose &wanted, CePlayUnitCameraLimits *limits)
 {
@@ -907,7 +964,8 @@ bool QueryUnitViewLimits(CUnit *unit, const float *at, const CePlayUnitCameraPos
 	bool any = false;
 	const ULONG ignoreTypes = THING_TYPE_AMMUNITION | THING_TYPE_EXPLOSION |
 	                          THING_TYPE_TREE | THING_TYPE_INFANTRY | THING_TYPE_ANIMAL;
-	// 1. Overhead ceiling / bridge / roof check above the unit's root toward the camera anchor.
+	// 1. Overhead ceiling / bridge / roof check above the unit's root toward the camera anchor,
+	//    skipping attached child/parent components so multi-part hulls never collapse their own headroom.
 	if (wanted.anchor[2] < at[2] - 0.25f)
 	{
 		const FVector headStart(at[0], at[1], at[2] - 0.25f);
@@ -915,19 +973,35 @@ bool QueryUnitViewLimits(CUnit *unit, const float *at, const CePlayUnitCameraPos
 		const float headLen = (headEnd - headStart).Magnitude();
 		if (headLen > 1e-3f)
 		{
-			CWorldLineColReport headHit;
-			if (WORLD.FindFirstThingToHitLine(CLine(headStart, headEnd), unit, &headHit,
-			        FALSE, TRUE, 2, ignoreTypes, FALSE) != kCollideNothing &&
-			    isfinite(headHit.mDistToImpact) && headHit.mDistToImpact >= 0.f && headHit.mDistToImpact < headLen)
+			const FVector headDir = (headEnd - headStart) * (1.f / headLen);
+			float headOff = 0.f;
+			for (int hop = 0; hop < 8 && headOff < headLen; ++hop)
 			{
-				float freeHead = (0.25f + headHit.mDistToImpact) - 0.45f;
-				if (freeHead < 0.f) freeHead = 0.f;
-				limits->headroom = freeHead;
-				any = true;
+				CWorldLineColReport headHit;
+				if (WORLD.FindFirstThingToHitLine(CLine(headStart + headDir * headOff, headEnd), unit, &headHit,
+				        FALSE, TRUE, 2, ignoreTypes, FALSE) != kCollideNothing &&
+				    isfinite(headHit.mDistToImpact) && headHit.mDistToImpact >= 0.f)
+				{
+					if (headHit.mHitThing && IsOwnOrAttached(unit, headHit.mHitThing))
+					{
+						headOff += headHit.mDistToImpact + 0.35f;
+						continue;
+					}
+					const float d = headOff + headHit.mDistToImpact;
+					if (d < headLen)
+					{
+						float freeHead = (0.25f + d) - 0.45f;
+						if (freeHead < 0.f) freeHead = 0.f;
+						limits->headroom = freeHead;
+						any = true;
+					}
+				}
+				break;
 			}
 		}
 	}
-	// 2. Third-person arm line-of-sight & terrain slope clearance from anchor toward eye.
+	// 2. Third-person arm line-of-sight & terrain slope clearance from anchor toward eye,
+	//    skipping attached child/parent components of multi-part units.
 	if (!wanted.firstPerson && wanted.arm > 1e-3f)
 	{
 		float anchorZ = wanted.anchor[2];
@@ -943,19 +1017,30 @@ bool QueryUnitViewLimits(CUnit *unit, const float *at, const CePlayUnitCameraPos
 			const FVector armDir = armVec * (1.f / armLen);
 			const float wallPad = 0.45f;
 			float maxArm = armLen;
-			CWorldLineColReport armHit;
-			if (WORLD.FindFirstThingToHitLine(CLine(anchor, anchor + armDir * (armLen + wallPad)), unit, &armHit,
-			        FALSE, TRUE, 2, ignoreTypes, FALSE) != kCollideNothing &&
-			    isfinite(armHit.mDistToImpact) && armHit.mDistToImpact >= 0.f)
+			float armOff = 0.f;
+			const float totalArm = armLen + wallPad;
+			for (int hop = 0; hop < 8 && armOff < totalArm; ++hop)
 			{
-				float safeArm = armHit.mDistToImpact - wallPad;
-				if (safeArm < 0.f) safeArm = 0.f;
-				if (safeArm < maxArm)
+				CWorldLineColReport armHit;
+				if (WORLD.FindFirstThingToHitLine(CLine(anchor + armDir * armOff, anchor + armDir * totalArm), unit, &armHit,
+				        FALSE, TRUE, 2, ignoreTypes, FALSE) != kCollideNothing &&
+				    isfinite(armHit.mDistToImpact) && armHit.mDistToImpact >= 0.f)
 				{
-					maxArm = safeArm;
-					limits->arm = maxArm;
-					any = true;
+					if (armHit.mHitThing && IsOwnOrAttached(unit, armHit.mHitThing))
+					{
+						armOff += armHit.mDistToImpact + 0.35f;
+						continue;
+					}
+					float safeArm = (armOff + armHit.mDistToImpact) - wallPad;
+					if (safeArm < 0.f) safeArm = 0.f;
+					if (safeArm < maxArm)
+					{
+						maxArm = safeArm;
+						limits->arm = maxArm;
+						any = true;
+					}
 				}
+				break;
 			}
 			const float minClear = gOnFoot ? (gUnitViewRig.span * 0.10f) : kLookClearance;
 			FVector aGround = anchor;
@@ -1003,7 +1088,11 @@ bool QueryUnitViewLimits(CUnit *unit, const float *at, const CePlayUnitCameraPos
 
 FVector ClampUnitViewGround(FVector eye) {
     FVector ground = eye;
-	const float floor = MAP.Collide(ground) - (gOnFoot ? (gUnitViewRig.span * 0.10f) : kLookClearance);
+	const float groundZ = MAP.Collide(ground);
+	const float waterZ = MAP.GetWaterLevel();
+	const bool submerged = gIsSubmarine && gUnit && gUnit->GetPos().Z > waterZ + 1.f;
+	const float surfZ = (!submerged && isfinite(waterZ) && waterZ < groundZ) ? waterZ : groundZ;
+	const float floor = surfZ - (gOnFoot ? (gUnitViewRig.span * 0.10f) : kLookClearance);
 	if (eye.Z > floor) eye.Z = floor;
 	return eye;
 }
@@ -1031,6 +1120,8 @@ bool UnitViewPose(const FVector &place, CePlayUnitCameraPose &pose) {
     }
     const FVector eye = ClampUnitViewGround(FVector(pose.eye[0], pose.eye[1], pose.eye[2]));
     pose.eye[0] = eye.X; pose.eye[1] = eye.Y; pose.eye[2] = eye.Z;
+    gUnitViewAimStart = pose.aimStart;
+    gUnitViewLastPose = pose;
 #ifdef CE_VERSION
     gUnitViewHideBody = (gSpotter.enabled && gSpotter.mode != CE_SPOTTER_OFF) ? false : pose.hideBody;
 #else
@@ -1354,7 +1445,7 @@ void WalkFoot(CUnit *unit)
 bool AnotherUnitOwner(CUnit *unit)
 {
 	return unit->GetAllegiance() != gPossessedAllegiance || unit->GetAIState() != AI_OFF ||
-		((gOnFoot || gDeliveryAssigned || gRelaxedAssigned) ? !FootKeepsAssignment(unit) : unit->GetSquad() != NULL);
+		(((gOnFoot && !gFootNormalSquad) || gDeliveryAssigned || gRelaxedAssigned) ? !FootKeepsAssignment(unit) : unit->GetSquad() != NULL);
 }
 
 class CeDriveGuide : public CGuide
@@ -1491,7 +1582,9 @@ CePlayUnitFlightParams FlightParamsFor(CUnit *u)
 {
 	if (!u) return CePlayUnitFighterParams();
 	const char *cls = u->_GetClassName();
-	if (!strcmp(cls, "CDropship") || !strcmp(cls, "CCarrier") || !strcmp(cls, "CFenrir"))
+	if (!strcmp(cls, "CCarrier") || !strcmp(cls, "CFenrir"))
+		return CePlayUnitCarrierParams();
+	if (!strcmp(cls, "CDropship"))
 		return CePlayUnitDropshipParams();
 	if (!strcmp(cls, "CBomber") || !strcmp(cls, "CDiveBomber") || !strcmp(cls, "CGroundAttackAircraft"))
 		return CePlayUnitBomberParams();
@@ -1530,6 +1623,7 @@ void DriveAircraft(CUnit *u)
 	if (!strcmp(u->_GetClassName(), "CPlane")) ((CPlane *)u)->OpenWings();
 	else if (!strcmp(u->_GetClassName(), "CCarver")) ((CCarver *)u)->OpenWings();
 	else if (!strcmp(u->_GetClassName(), "CDiveBomber")) ((CDiveBomber *)u)->OpenBay();
+	else if (!strcmp(u->_GetClassName(), "CGroundAttackAircraft")) ((CGroundAttackAircraft *)u)->OpenBay();
 	else if (!strcmp(u->_GetClassName(), "CDropship"))
 	{
 		CDropship *ship = (CDropship *)u;
@@ -1542,6 +1636,7 @@ void DriveAircraft(CUnit *u)
 void DriveNaval(CUnit *u)
 {
 	const bool isBoat = !strcmp(u->_GetClassName(), "CBoat");
+	const bool isSub = !strcmp(u->_GetClassName(), "CSubmarine");
 	CBoat *boat = isBoat ? (CBoat *)u : NULL;
 	const float yaw = u->GetCurrentOrientation().mYaw;
 	const CePlayUnitLaw &law = gLaw ? *gLaw : CePlayUnitClasses()[CE_PLAYUNIT_CLASS_NAVAL].law;
@@ -1587,17 +1682,18 @@ void DriveNaval(CUnit *u)
 	float share = m.share;
 	// Prevent driving deep inland over hills while still letting the bow nose right up onto beaches.
 	const float waterZ = MAP.GetWaterLevel();
+	const float shoreGuard = isSub ? (waterZ + 1.5f) : (waterZ - 1.4f);
 	if (share > 0.f)
 	{
 		FVector probe = pos + ahead * 6.f;
 		const float aheadGround = MAP.Collide(probe);
-		if (aheadGround < waterZ - 1.4f) share = 0.f;
+		if (aheadGround < shoreGuard) share = 0.f;
 	}
 	else if (share < 0.f)
 	{
 		FVector probe = pos - ahead * 6.f;
 		const float backGround = MAP.Collide(probe);
-		if (backGround < waterZ - 1.4f) share = 0.f;
+		if (backGround < shoreGuard) share = 0.f;
 	}
 	if (pos.X + ahead.X * share * 6.f < 10.f || pos.X + ahead.X * share * 6.f > 502.f
 		|| pos.Y + ahead.Y * share * 6.f < 10.f || pos.Y + ahead.Y * share * 6.f > 502.f)
@@ -1607,7 +1703,41 @@ void DriveNaval(CUnit *u)
 	const FVector v = u->GetVelocity();
 	const float along = v.X * ahead.X + v.Y * ahead.Y;
 	const float speed = CePlayUnitEaseToward(along, top * share, ease.speedRise, ease.speedFall, ease.settle * top);
-	const float vz = isBoat ? 0.f : (isfinite(v.Z) ? v.Z : 0.f);
+	float vz = isBoat ? 0.f : (isfinite(v.Z) ? v.Z : 0.f);
+	if (isSub)
+	{
+		CSubmarine *sub = (CSubmarine *)u;
+		const int prevState = sub->mDiveState;
+		int wantState = prevState;
+		CePlayUnitSubmarineDepthStep(pos.Z, waterZ, MAP.Collide(pos), gSubAscendHeld, gSubDescendHeld, 0.05f, &vz, &wantState);
+		if (wantState == 1 && prevState != 1 && prevState != 0)
+			sub->Dive();
+		else if (wantState == 3 && prevState != 3 && prevState != 2)
+			sub->Surface();
+		sub->mDiveState = wantState;
+		// CSubmarine::Dive() deactivates attached deck guns while CSubmarine::Surface() does not reactivate them.
+		// Reactivate only on the surfacing edge (prevState != 2) so CComponent::Activate() is never restarted
+		// mid-animation every tick while free fire is off, and keep children under AI_OFF while piloted.
+		if (wantState == 2 && prevState != 2)
+		{
+			ListIterator<CActiveReader<CUnit> > cit(&u->mChildren);
+			for (CActiveReader<CUnit> *cr = cit.First(); cr; cr = cit.Next())
+			{
+				CUnit *child = cr->ToRead();
+				if (child && !child->IsDying())
+				{
+					if (!child->Active()) child->Activate();
+					child->SetAIState(AI_OFF);
+					if (child->mUnknown168 == 1)
+					{
+						child->mUnknown168 = 0;
+						child->mUnknown1E8 = 0;
+						child->mUnknown1EC = 0;
+					}
+				}
+			}
+		}
+	}
 	u->SetVelocity(FVector(ahead.X * speed, ahead.Y * speed, vz));
 	u->SetUnknown14C(FVector(0.f, 0.f, 0.f));
 }
@@ -1664,6 +1794,62 @@ void DriveArtillery(CUnit *u)
 		u->SetUnknown14C(FVector(rx, ry, 0.f));
 	else if (m.share != 0.f)
 		u->SetUnknown14C(u->GetOrientation() * FVector(0.f, top * 4.f * m.share, 0.f));
+}
+
+void DriveMech(CUnit *u)
+{
+	// Walkers & mechs (CMech, CWarspite, CThunderHead, CGillM): direct leg-driven locomotion plus torso/pitch aim tracking.
+	const CePlayUnitLaw &law = gLaw ? *gLaw : CePlayUnitClasses()[CE_PLAYUNIT_CLASS_MECH].law;
+	const float yaw = u->GetCurrentOrientation().mYaw;
+	CePlayUnitTankMotion m = CePlayUnitTankMotionOf(yaw, gApplied.forward, gApplied.back, gApplied.turn, law.steerLead, law.reverseShare, law.turnSlow);
+	const CePlayUnitTankEase &ease = CePlayUnitTankEaseLaw();
+	const float mult = u->GetMoveMultiplier() > 1.f ? u->GetMoveMultiplier() : 1.f;
+	const float rate = u->mUnknown12C.mYaw > 0.f ? u->mUnknown12C.mYaw : 0.04f;
+	const float steer = gApplied.turn > 1.f ? 1.f : (gApplied.turn < -1.f ? -1.f : gApplied.turn);
+	const float turnStep = -steer * rate;
+	m.yaw = CePlayUnitWrap(yaw + turnStep / (0.1f * mult));
+	u->mUnknown120.mYaw = m.yaw;
+
+	const FVector ahead(-sinf(yaw), cosf(yaw), 0.f);
+	bool blocked = false;
+	if (m.share != 0.f)
+	{
+		const FVector pos = u->GetPos();
+		COccupancyGrid *grid = u->GetOccupancyGrid();
+		if (grid)
+		{
+			const float guarded = CePlayUnitTankGuard(m.share, GridOpen(grid, pos), GridOpen(grid, pos + ahead), GridOpen(grid, pos - ahead));
+			blocked = guarded != m.share;
+			m.share = guarded;
+		}
+	}
+	gMotion = m;
+	const float top = u->Unknown111() / 20.f;
+	const float friction = u->Unknown72();
+	const float cruise = CePlayUnitMoverCruise(top * 4.f, friction, top);
+	const FVector v = u->GetVelocity();
+	const float along = v.X * ahead.X + v.Y * ahead.Y;
+	const float speed = blocked ? 0.f : CePlayUnitEaseToward(along, cruise * m.share, ease.speedRise, ease.speedFall, ease.settle * top);
+	const FVector want = u->GetOrientation() * FVector(0.f, speed, 0.f);
+	const int steps = (int)mult;
+	const bool grounded = (u->IsOnGround() || u->IsInWater() || !u->ObeyGravity()) && u->Unknown76();
+	FVector from = v;
+	if (grounded) { from.X = want.X; from.Y = want.Y; u->SetVelocity(from); }
+	float rx, ry;
+	if (CePlayUnitMoverRequest(from.X, want.X, friction, steps, rx) && CePlayUnitMoverRequest(from.Y, want.Y, friction, steps, ry))
+		u->SetUnknown14C(FVector(rx, ry, 0.f));
+	else if (m.share != 0.f)
+		u->SetUnknown14C(u->GetOrientation() * FVector(0.f, top * 4.f * m.share, 0.f));
+
+	// CThunderHead tracks torso elevation toward player aim point so its child weapon mounts align cleanly.
+	if (!strcmp(u->_GetClassName(), "CThunderHead") && gAimValid)
+	{
+		CThunderHead *th = (CThunderHead *)u;
+		const FVector d = gAimPoint - u->GetPos();
+		const float horiz = sqrtf(d.X * d.X + d.Y * d.Y);
+		if (horiz > 1.f)
+			th->mTargetPitch = CePlayUnitClamp(atan2f(d.Z, horiz), -0.75f, 0.55f);
+	}
 }
 
 int EvaluateUnloadFor(CUnit *u)
@@ -1802,23 +1988,97 @@ bool HandleManualUnload(CUnit *u, bool pressed)
 	return false;
 }
 
+// Resolves a weapon's real launch emitter position and orientation (zero-seeded so CUnit::GetLaunchPosition's
+// own fallback runs cleanly; falls back to w->GetPrimaryPosition()/Orientation() and finally root + lift).
+void WeaponMuzzle(CUnit *u, CWeapon *w, float fallbackLift, bool renderPos, FVector *outPos, FMatrix *outOri)
+{
+	FVector pos(0.f, 0.f, 0.f);
+	FMatrix ori = ID_FMATRIX;
+	if (u && w)
+	{
+		u->GetLaunchPosition(w, 0, pos, ori, renderPos ? TRUE : FALSE);
+		if (pos.X == 0.f && pos.Y == 0.f && pos.Z == 0.f)
+		{
+			pos = w->GetPrimaryPosition();
+			ori = w->GetPrimaryOrientation();
+			if (renderPos && u)
+				pos = pos + (u->GetRenderPos() - u->GetPos());
+		}
+	}
+	if (!isfinite(pos.X) || !isfinite(pos.Y) || !isfinite(pos.Z) || (pos.X == 0.f && pos.Y == 0.f && pos.Z == 0.f))
+	{
+		if (u)
+		{
+			pos = (renderPos ? u->GetRenderPos() : u->GetPos()) + FVector(0.f, 0.f, -fallbackLift);
+			ori = renderPos ? u->GetRenderOrientation() : u->GetOrientation();
+		}
+	}
+	if (outPos) *outPos = pos;
+	if (outOri) *outOri = ori;
+}
+
+// Matches CWeapon::Unknown509140 (src/weapon.cpp:1090-1114): in BEA +Z-down, mMaxDeflection is the lower
+// (more negative / higher-elevation) bound and mMinDeflection is the upper bound; unless mUnknown98 is set,
+// both are relative to GetPrimaryOrientation()'s elevation. Returns false when the deflection band is empty.
+bool WeaponBallisticBounds(CWeapon *w, float speed, float *outMinPitch, float *outMaxPitch)
+{
+	float lo = -1.22f, hi = 0.35f;
+	if (w && w->mMode)
+	{
+		float loRaw = w->mMode->mMaxDeflection;
+		float hiRaw = w->mMode->mMinDeflection;
+		if (isfinite(loRaw) && isfinite(hiRaw))
+		{
+			if (!w->mUnknown98)
+			{
+				const FVector baseVel = w->GetPrimaryOrientation() * FVector(0.f, speed, 0.f);
+				const float el = baseVel.Elevation();
+				if (isfinite(el)) { loRaw += el; hiRaw += el; }
+			}
+			if (loRaw >= hiRaw) return false; // empty deflection band: native pitch is undefined
+			lo = loRaw;
+			hi = hiRaw;
+		}
+	}
+	if (lo < -1.50f) lo = -1.50f;
+	if (hi >  1.50f) hi =  1.50f;
+	if (!(lo < hi)) return false;
+	if (outMinPitch) *outMinPitch = lo;
+	if (outMaxPitch) *outMaxPitch = hi;
+	return true;
+}
+
+CWeapon *FireWeapon(CUnit *u, bool assign);
+
 bool UnitHasBallisticWeapon(CUnit *u, CWeapon **outWeapon)
 {
 	if (outWeapon) *outWeapon = NULL;
-	if (!u || (gDrivenClass != CE_PLAYUNIT_CLASS_ARTILLERY && gDrivenClass != CE_PLAYUNIT_CLASS_TURRET)) return false;
-	CWeapon *w = u->mCurrentWeapon;
-	if (!w || !w->mMode || !w->mMode->mRound)
+	if (!u || (gDrivenClass != CE_PLAYUNIT_CLASS_ARTILLERY && gDrivenClass != CE_PLAYUNIT_CLASS_TURRET && gDrivenClass != CE_PLAYUNIT_CLASS_AIRCRAFT))
+		return false;
+	CWeapon *w = u->mCurrentWeapon ? u->mCurrentWeapon : FireWeapon(u, false);
+	if (gDrivenClass == CE_PLAYUNIT_CLASS_TURRET)
+	{
+		// Only show a ballistic arc when the turret's active weapon itself fires ballistic shells
+		// (e.g. Warspite Pulse Laser is straight-line; do not fall back to its secondary Warspite Shell).
+		if (!w || !w->mMode || !w->mMode->mRound) return false;
+		if (!w->mMode->mRound->IsBallistic()) return false;
+		if (outWeapon) *outWeapon = w;
+		return true;
+	}
+	if (!w || !w->mMode || !w->mMode->mRound || (!w->mMode->mRound->IsBallistic() && !(w->mMode->mRound->mGravity > 0.01f)))
 	{
 		ListIterator<CWeapon> weapons(&u->mWeapons);
 		for (CWeapon *cand = weapons.First(); cand; cand = weapons.Next())
 			if (cand->mMode && cand->mMode->mRound)
 			{
-				w = cand;
-				if (cand->mMode->mRound->IsBallistic()) break;
+				if (cand->mMode->mRound->IsBallistic() || cand->mMode->mRound->mGravity > 0.01f) { w = cand; break; }
+				if (!w) w = cand;
 			}
 	}
 	if (!w || !w->mMode || !w->mMode->mRound) return false;
 	if (outWeapon) *outWeapon = w;
+	if (gDrivenClass == CE_PLAYUNIT_CLASS_AIRCRAFT)
+		return w->mMode->mRound->IsBallistic() != FALSE || w->mMode->mRound->mGravity > 0.01f;
 	return w->mMode->mRound->IsBallistic() != FALSE || gDrivenClass == CE_PLAYUNIT_CLASS_ARTILLERY;
 }
 
@@ -1832,29 +2092,53 @@ void UpdateBallisticAndSpotter(CUnit *u)
 		return;
 	}
 	CRoundData *rd = w->mMode->mRound;
-	FVector muzzlePos = u->GetPos() + FVector(0.f, 0.f, -(gLaw ? gLaw->muzzleLift : 2.f));
-	FMatrix muzzleOri = u->GetOrientation();
-	u->GetLaunchPosition(w, 0, muzzlePos, muzzleOri, FALSE);
-	if (muzzlePos.X == 0.f && muzzlePos.Y == 0.f && muzzlePos.Z == 0.f)
-		muzzlePos = u->GetPos() + FVector(0.f, 0.f, -2.f);
+	FVector muzzlePos;
+	FMatrix muzzleOri;
+	WeaponMuzzle(u, w, gLaw ? gLaw->muzzleLift : 2.f, false, &muzzlePos, &muzzleOri);
 
-	const float muzzle[3] = {muzzlePos.X, muzzlePos.Y, muzzlePos.Z};
 	const float speed = rd->mSpeed > 1.f ? rd->mSpeed : 60.f;
 	const float grav = rd->mGravity > 0.f ? rd->mGravity : 1.0f;
 	const float life = rd->mLifeSpan > 0.5f ? rd->mLifeSpan : 12.f;
 
-	// Compute desired launch pitch from player look aim point (or elevation angle when aiming upward).
+	if (gDrivenClass == CE_PLAYUNIT_CLASS_AIRCRAFT)
+	{
+		// CCIP bomb sight: center along the bomber fuselage belly (instead of lopsided Emitter 0)
+		// matching native SpawnRound release velocity (pos + unit->GetVelocity(), orient * (0, mSpeed/20, 0)).
+		const FVector relPos = (gIsBomber ? (u->GetPos() + FVector(0.f, 0.f, 1.0f)) : muzzlePos) + u->GetVelocity();
+		const FVector fwd = gIsBomber ? u->GetOrientation().GetColumnY() : muzzleOri.GetColumnY();
+		const float relMuzzle[3] = {relPos.X, relPos.Y, relPos.Z};
+		const float velPerSec[3] = {fwd.X * speed, fwd.Y * speed, fwd.Z * speed};
+		CePlayUnitBallisticSolveVel(relMuzzle, velPerSec, grav, life, MAP.GetWaterLevel(), TerrainHeight, NULL, &gBallisticArc);
+		CePlayUnitSpotterUpdate(&gSpotter, 0.05f, false, NULL, NULL, false, NULL);
+		return;
+	}
+
+	// Artillery / ballistic turret: solve launch pitch from GetPrimaryPosition() with native deflection bounds
+	// (matching CWeapon::Unknown509140), then integrate the visible arc from the real emitter muzzle.
+	float minPitch = -1.22f, maxPitch = 0.35f;
+	if (!WeaponBallisticBounds(w, speed, &minPitch, &maxPitch))
+	{
+		CePlayUnitSpotterUpdate(&gSpotter, 0.05f, false, NULL, NULL, false, NULL);
+		return;
+	}
+	FVector solveOrigin = w->GetPrimaryPosition();
+	if (!isfinite(solveOrigin.X) || !isfinite(solveOrigin.Y) || !isfinite(solveOrigin.Z) ||
+	    (solveOrigin.X == 0.f && solveOrigin.Y == 0.f && solveOrigin.Z == 0.f))
+		solveOrigin = muzzlePos;
+	const float solveArr[3] = {solveOrigin.X, solveOrigin.Y, solveOrigin.Z};
+	const float muzzle[3] = {muzzlePos.X, muzzlePos.Y, muzzlePos.Z};
+
 	float pitch = gLookPitch;
 	if (gAimValid)
 	{
 		const float target[3] = {gAimPoint.X, gAimPoint.Y, gAimPoint.Z};
-		CePlayUnitBallisticPitchForTarget(muzzle, target, speed, grav, -1.22f, 0.35f, false, &pitch);
+		CePlayUnitBallisticPitchForTarget(solveArr, target, speed, grav, minPitch, maxPitch, false, &pitch);
 	}
 	else
 	{
-		pitch = CePlayUnitClamp(gLookPitch - 0.35f, -1.22f, 0.15f);
+		pitch = CePlayUnitClamp(gLookPitch - 0.35f, minPitch, maxPitch);
 	}
-	const float yaw = gAimValid ? (gAimPoint - muzzlePos).Azimuth() : gLookYaw;
+	const float yaw = gAimValid ? (gAimPoint - solveOrigin).Azimuth() : gLookYaw;
 	CePlayUnitBallisticSolve(muzzle, yaw, pitch, speed, grav, life, MAP.GetWaterLevel(), TerrainHeight, NULL, &gBallisticArc);
 
 	// Track live artillery shells in flight for Aerial Spotting / Shot-Follow camera.
@@ -2066,10 +2350,26 @@ void ResumeDeliveryAssignment(CUnit *unit)
 		unit->SetAIState(unit->GetSquad()->GetAIState());
 }
 
+void RestoreChildTurrets(CUnit *unit, EAIState ai)
+{
+	if (!unit || unit->IsDying() || unit->GetLife() <= 0.f || !unit->mChildren.First()) return;
+	const EAIState targetAi = (ai == AI_OFF) ? AI_ON : ai;
+	ListIterator<CActiveReader<CUnit> > cit(&unit->mChildren);
+	for (CActiveReader<CUnit> *cr = cit.First(); cr; cr = cit.Next())
+	{
+		CUnit *child = cr->ToRead();
+		if (child && !child->IsDying() && child->GetLife() > 0.f &&
+		    child->GetAllegiance() == gPossessedAllegiance && child->GetAIState() == AI_OFF)
+			child->SetAIState(targetAi);
+	}
+}
+
 void ReturnUnitControl()
 {
 	const bool sameLevel = gLevel == GAME.GetCurrentLevel();
 	CUnit *unit = sameLevel ? Held() : NULL;
+	if (sameLevel && unit)
+		RestoreChildTurrets(unit, gPrevAI);
 	if (gDeliveryAssigned)
 	{
 		ResumeDeliveryAssignment(unit);
@@ -2077,7 +2377,7 @@ void ReturnUnitControl()
 		gDeliveryAssigned = false;
 		return;
 	}
-	if (gOnFoot)
+	if (gOnFoot && !gFootNormalSquad)
 	{
 		if (unit && CePlayUnitFootReturnsToAI(!unit->IsDying() && unit->GetLife() > 0.f,
 		    unit->GetAllegiance() == gPossessedAllegiance, unit->GetAIState() == AI_OFF,
@@ -2089,6 +2389,12 @@ void ReturnUnitControl()
 		gPreviousSquad = NULL;
 		gPreviousSquadNumber = 0;
 		return;
+	}
+	if (gOnFoot && gFootNormalSquad)
+	{
+		if (unit && !unit->IsDying() && unit->GetLife() > 0.f)
+			unit->SetUnknown14C(FVector(0.f, 0.f, 0.f));
+		gFootNormalSquad = false;
 	}
 	if (gRelaxedAssigned)
 	{
@@ -2191,11 +2497,22 @@ void Release(const char *why, const char *notice = NULL, const char *hint = NULL
 	Note("camera lifetime: made=%u destroyed=%u restored=%u pending=%d engine_up=%d", gCameraMade, gCameraDestroyed,
 		gCameraRestored, gCamera != NULL, engine && engine->GetIsPoweredUp());
 #endif
-	gOnFoot = false; gDeliveryAssigned = false; gRelaxedAssigned = false;
+	gOnFoot = false; gDeliveryAssigned = false; gRelaxedAssigned = false; gFootNormalSquad = false;
 	gDrivenClass = -1;
 	gIsDropship = false;
 	gIsBomber = false;
+	gIsCarrier = false;
+	gIsSubmarine = false;
 	gBoostHeld = false;
+	gSubAscendHeld = false;
+	gSubDescendHeld = false;
+	gLastBarrelValid = false;
+	gAimTooNear = false;
+	gAimMinRange = 0.f;
+	gHudTelFrame = ~0u;
+	gHudTelValid = false;
+	gBenchForceFire = false;
+	gChildMissileNextFireTime = 0.f;
 	gUnloadPending = false;
 	gUnloadWaitTicks = 0;
 	if (gSpotShellHandle != kCeEntityHandleInvalid) CeEntityHandleUnregisterHandle(gSpotShellHandle);
@@ -2431,6 +2748,11 @@ void UnitPromptLine(char *out, int n, const char *name)
         const size_t len = strlen(out);
         snprintf(out + len, n > (int)len ? n - (int)len : 0, " | C: Spot");
     }
+    else if (gIsSubmarine && ClassKeyFree(DIK_Q) && ClassKeyFree(DIK_Z))
+    {
+        const size_t len = strlen(out);
+        snprintf(out + len, n > (int)len ? n - (int)len : 0, " | Q/Z: Depth");
+    }
     else if ((gDrivenClass == CE_PLAYUNIT_CLASS_NAVAL || gIsDropship) && ClassKeyFree(DIK_U))
     {
         const size_t len = strlen(out);
@@ -2549,6 +2871,20 @@ CWeapon *CycleInfantryWeapon(CUnit *u, bool *changedOut)
     return u->mCurrentWeapon;
 }
 
+const char *DisplayUnitName(CUnit *u, const char *fallback)
+{
+	const char *raw = (u && u->GetUnitData() && u->GetUnitData()->mName) ? u->GetUnitData()->mName : fallback;
+	if (!raw) return "Unit";
+	const char *a = raw, *b = "aircarrier";
+	while (*a && *b)
+	{
+		unsigned char ca = (unsigned char)*a++;
+		if (ca >= 'A' && ca <= 'Z') ca = (unsigned char)(ca - 'A' + 'a');
+		if (ca != (unsigned char)*b++) return raw;
+	}
+	return (*a == '\0' && *b == '\0') ? "F.S. Venturer" : raw;
+}
+
 bool Take(CPlayer *player, CBattleEngine *engine, CCONTROLLER *controller, CUnit *u, int kind)
 {
 #ifdef CE_PLAYUNIT_TEST
@@ -2559,12 +2895,14 @@ bool Take(CPlayer *player, CBattleEngine *engine, CCONTROLLER *controller, CUnit
 	CeCmdUnitOrderRelease(u);
 	if (CePlayUnitSlotsReleaseUnit) CePlayUnitSlotsReleaseUnit(u);
 	gOnFoot = kind == CE_PLAYUNIT_CLASS_INFANTRY;
+	gFootNormalSquad = gOnFoot && u->GetSquad() && IsNormal(u->GetSquad());
 	gDeliveryAssigned = !gOnFoot && CeFactoryIsVehicle(u) && CeCmdDeliveredSquad() >= 0;
 	gRelaxedAssigned = !gOnFoot && !gDeliveryAssigned && IsRelaxed(u->GetSquad());
 	gFootFirstPerson = false;
 	gFootRenderedView = NULL;
 	gLaw = &CePlayUnitClasses()[kind].law;
 	gFireState = CE_PLAYUNIT_FIRE_NONE;
+	gChildMissileNextFireTime = 0.f;
 	gLastNotedState = -1;
 	gUnit = u;
 	gThing = u->GetThingNumber();
@@ -2578,9 +2916,18 @@ bool Take(CPlayer *player, CBattleEngine *engine, CCONTROLLER *controller, CUnit
 	gParkedEngineNumber = engine->GetThingNumber();
 	gParkedEngineHandle = CeEntityHandleFor(engine);
 	gDrivenClass = kind;
-	gIsDropship = kind == CE_PLAYUNIT_CLASS_AIRCRAFT && (!strcmp(u->_GetClassName(), "CDropship") || !strcmp(u->_GetClassName(), "CCarrier"));
+	gIsCarrier = kind == CE_PLAYUNIT_CLASS_AIRCRAFT && (!strcmp(u->_GetClassName(), "CCarrier") || !strcmp(u->_GetClassName(), "CFenrir"));
+	gIsDropship = kind == CE_PLAYUNIT_CLASS_AIRCRAFT && !strcmp(u->_GetClassName(), "CDropship");
 	gIsBomber = kind == CE_PLAYUNIT_CLASS_AIRCRAFT && (!strcmp(u->_GetClassName(), "CBomber") || !strcmp(u->_GetClassName(), "CDiveBomber") || !strcmp(u->_GetClassName(), "CGroundAttackAircraft"));
+	gIsSubmarine = kind == CE_PLAYUNIT_CLASS_NAVAL && !strcmp(u->_GetClassName(), "CSubmarine");
 	gBoostHeld = false;
+	gSubAscendHeld = false;
+	gSubDescendHeld = false;
+	gLastBarrelValid = false;
+	gAimTooNear = false;
+	gAimMinRange = 0.f;
+	gHudTelFrame = ~0u;
+	gHudTelValid = false;
 	gUnloadPending = false;
 	gUnloadWaitTicks = 0;
 	if (gSpotShellHandle != kCeEntityHandleInvalid) CeEntityHandleUnregisterHandle(gSpotShellHandle);
@@ -2602,6 +2949,7 @@ bool Take(CPlayer *player, CBattleEngine *engine, CCONTROLLER *controller, CUnit
 	else if (kind == CE_PLAYUNIT_CLASS_AIRCRAFT) { CeUnitLookExtraPitch()[0] = -0.85f; CeUnitLookExtraPitch()[1] = 0.85f; }
 	else if (kind == CE_PLAYUNIT_CLASS_ARTILLERY) { CeUnitLookExtraPitch()[0] = -0.95f; CeUnitLookExtraPitch()[1] = 0.55f; }
 	else if (kind == CE_PLAYUNIT_CLASS_NAVAL) { CeUnitLookExtraPitch()[0] = -0.55f; CeUnitLookExtraPitch()[1] = 0.45f; }
+	else if (kind == CE_PLAYUNIT_CLASS_MECH) { CeUnitLookExtraPitch()[0] = -0.85f; CeUnitLookExtraPitch()[1] = 0.55f; }
 	else { CeUnitLookExtraPitch()[0] = 0.f; CeUnitLookExtraPitch()[1] = 0.f; }
 	if (kind == CE_PLAYUNIT_CLASS_AIRCRAFT)
 	{
@@ -2631,6 +2979,30 @@ bool Take(CPlayer *player, CBattleEngine *engine, CCONTROLLER *controller, CUnit
 #endif
 	{
 		u->SetAIState(AI_OFF);
+		if (u->mUnknown168 == 1)
+		{
+			u->mUnknown168 = 0;
+			u->mUnknown1E8 = 0;
+			u->mUnknown1EC = 0;
+		}
+		if (u->mChildren.First())
+		{
+			ListIterator<CActiveReader<CUnit> > cit(&u->mChildren);
+			for (CActiveReader<CUnit> *cr = cit.First(); cr; cr = cit.Next())
+			{
+				CUnit *child = cr->ToRead();
+				if (child && !child->IsDying())
+				{
+					child->SetAIState(AI_OFF);
+					if (child->mUnknown168 == 1)
+					{
+						child->mUnknown168 = 0;
+						child->mUnknown1E8 = 0;
+						child->mUnknown1EC = 0;
+					}
+				}
+			}
+		}
 		if (CSquad *squad = (gDeliveryAssigned || gRelaxedAssigned) ? NULL : u->GetSquad())
 			if (IsNormal(squad)) ((CNormalSquad *)squad)->Unknown4e6f70(u);
 		if (!gOnFoot && kind != CE_PLAYUNIT_CLASS_TURRET && kind != CE_PLAYUNIT_CLASS_AIRCRAFT) u->GoToPoint(u->GetPos(), FALSE);
@@ -2643,6 +3015,7 @@ bool Take(CPlayer *player, CBattleEngine *engine, CCONTROLLER *controller, CUnit
 		else if (kind == CE_PLAYUNIT_CLASS_AIRCRAFT) gClassDriveFn = DriveAircraft;
 		else if (kind == CE_PLAYUNIT_CLASS_NAVAL) gClassDriveFn = DriveNaval;
 		else if (kind == CE_PLAYUNIT_CLASS_ARTILLERY) gClassDriveFn = DriveArtillery;
+		else if (kind == CE_PLAYUNIT_CLASS_MECH) gClassDriveFn = DriveMech;
 		else gClassDriveFn = NULL;
 	}
 	gEngineDeactivated = engine->GetIsPoweredUp() != FALSE;
@@ -2669,7 +3042,7 @@ bool Take(CPlayer *player, CBattleEngine *engine, CCONTROLLER *controller, CUnit
 	CePlayUnitHintOpen(&gHintState);
 	gLastWeaponViewYaw = gLookYaw;
 	gUsedGamepad = false;
-	const char *name = u->GetUnitData() && u->GetUnitData()->mName ? u->GetUnitData()->mName : (gOnFoot ? "soldier" : "tank");
+	const char *name = DisplayUnitName(u, gOnFoot ? "soldier" : "tank");
 	Log("driving unit %d, a %s", (int)gThing, name);
 #ifdef CE_PLAYUNIT_TEST
 	Note("unit stats: life %.3f full %.3f shields %.3f max %.3f regeneration %.5f energy %.3f", u->GetLife(), u->GetMaxLife(), u->mShields,
@@ -2756,7 +3129,8 @@ CePlayUnitGate FillGate(bool optionOn)
 	CePlayUnitGate g;
 	memset(&g, 0, sizeof(g));
 	g.optionOn = optionOn;
-	const bool ceRecord = (PortCeRecordFeaturesAllowed && PortCeRecordFeaturesAllowed());
+	const bool ceRecord = (PortCeRecordFeaturesAllowed && PortCeRecordFeaturesAllowed())
+		|| (PortCeTestBenchActive && PortCeTestBenchActive());
 	g.ceLayer = PortCeLayer();
 	g.recording = PortRecording() && !ceRecord;
 	g.fencedEnv = FencedEnv() && !ceRecord;
@@ -2818,11 +3192,22 @@ void Reset()
 	gSwitchWait = 0;
 	gBackPending = false;
 	gUnit = NULL;
-	gOnFoot = false; gDeliveryAssigned = false; gRelaxedAssigned = false;
+	gOnFoot = false; gDeliveryAssigned = false; gRelaxedAssigned = false; gFootNormalSquad = false;
 	gDrivenClass = -1;
 	gIsDropship = false;
 	gIsBomber = false;
+	gIsCarrier = false;
+	gIsSubmarine = false;
 	gBoostHeld = false;
+	gSubAscendHeld = false;
+	gSubDescendHeld = false;
+	gLastBarrelValid = false;
+	gAimTooNear = false;
+	gAimMinRange = 0.f;
+	gHudTelFrame = ~0u;
+	gHudTelValid = false;
+	gBenchForceFire = false;
+	gChildMissileNextFireTime = 0.f;
 	gUnloadPending = false;
 	gUnloadWaitTicks = 0;
 	if (gSpotShellHandle != kCeEntityHandleInvalid) CeEntityHandleUnregisterHandle(gSpotShellHandle);
@@ -3065,11 +3450,73 @@ void Probe(CUnit *u, CBattleEngine *engine)
 }
 #endif
 
+// Converges straight-fire non-homing, non-ballistic mounts from their actual launch emitter onto the player's
+// aimed 3D point so flat/non-mAdjustAim mounts (e.g. Broadsword MBT M44 Blaster & Twin IS2 Pulse Cannon) depress
+// cleanly onto targets instead of shooting horizontally above them, while preserving physical turret yaw slew.
+void ApplyStraightFireConvergence(CUnit *u, const FVector &aim)
+{
+	if (!u || gOnFoot) return;
+	CWeapon *w = u->mCurrentWeapon;
+	if (!w || !w->mMode || !w->mMode->mRound) return;
+	CRoundData *rd = w->mMode->mRound;
+	if (rd->IsBallistic() || rd->mGravity > 0.f || rd->mUnknown28 > 0.f) return;
+	SINT launchIndex = 1;
+	if (w->mMode->mSet4c.Size() > 0)
+	{
+		SINT nextIdx = w->mUnknown70 + 1;
+		if (nextIdx < 0 || nextIdx >= w->mMode->mSet4c.Size()) nextIdx = 0;
+		launchIndex = w->mMode->GetLaunchSequence(nextIdx);
+	}
+	FVector muzzlePos(0.f, 0.f, 0.f);
+	FMatrix muzzleOri = ID_FMATRIX;
+	u->GetLaunchPosition(w, launchIndex, muzzlePos, muzzleOri, TRUE);
+	if (muzzlePos.X == 0.f && muzzlePos.Y == 0.f && muzzlePos.Z == 0.f)
+	{
+		muzzlePos = w->GetPrimaryPosition();
+		muzzleOri = w->GetPrimaryOrientation();
+	}
+	const FVector d = aim - muzzlePos;
+	const float horiz = sqrtf(d.X * d.X + d.Y * d.Y);
+	if (!isfinite(horiz) || horiz < 1.f) return;
+	const FVector baseFwd = muzzleOri.GetColumnY();
+	const float baseYaw = baseFwd.Azimuth();
+	const float baseEl = baseFwd.Elevation();
+	const bool hasExplicitDefl = isfinite(w->mMode->mMaxDeflection) && isfinite(w->mMode->mMinDeflection) &&
+	                             w->mMode->mMaxDeflection < w->mMode->mMinDeflection;
+	float wantEl = d.Elevation();
+	float wantYaw = d.Azimuth();
+	if (w->mData && w->mData->mAdjustAim)
+	{
+		// Retail mAdjustAim=TRUE non-ballistic mounts aim unconstrained in 3D unless explicit deflection limits exist.
+		if (hasExplicitDefl)
+		{
+			const float elRef = w->mUnknown98 ? 0.f : baseEl;
+			wantEl = CePlayUnitClamp(wantEl, elRef + w->mMode->mMaxDeflection, elRef + w->mMode->mMinDeflection);
+		}
+	}
+	else
+	{
+		float lo = -0.35f, hi = 0.25f;
+		if (hasExplicitDefl)
+		{
+			if (w->mMode->mMaxDeflection < lo) lo = w->mMode->mMaxDeflection;
+			if (w->mMode->mMinDeflection > hi) hi = w->mMode->mMinDeflection;
+		}
+		const float elRef = w->mUnknown98 ? 0.f : baseEl;
+		wantEl = CePlayUnitClamp(wantEl, elRef + lo, elRef + hi);
+		const float dyaw = CePlayUnitClamp(CePlayUnitWrap(wantYaw - baseYaw), -0.09f, 0.09f);
+		wantYaw = CePlayUnitWrap(baseYaw + dyaw);
+	}
+	w->mOrientation = FMatrix(wantYaw, wantEl, 0.f);
+}
+
 // ---- free fire (begin) --------------------------------------------------------------------------------------------------------------
-// Held fire at the ground point under the middle of the view, with no enemy needed, through the unit's own weapon calls: the aim call the stock handler makes (here with no target
-// and the point), then its second phase, arm (the unit stops to shoot, as in the original), or its first, discharge once armed. The weapon's own readiness, recovery and arming
-// are the game's; the module adds no rate of fire and no damage. The range is the weapon's own: a point beyond it (or the sky) is fired at as far as the weapon reaches on the
-// same line, a point inside its minimum is not fired at; the line of fire is the terrain alone.
+// Held fire at the 3D target or surface point under the middle of the view, with no AI target needed, through the unit's own weapon calls:
+// aim, then arm (the unit stops to shoot, as in the original) or discharge once armed. The weapon's own readiness, recovery and arming are the
+// game's. The view ray starts at pose.aimStart (at/ahead of the unit plane), tests 3D entities/buildings FIRST via WORLD.FindFirstThingToHitLine
+// (ignoring self and attached child/parent components), falls back to the nearer of entity hit and terrain/water heightfield, measures range and
+// line of sight from the real emitter muzzle, pulls out-of-range targets cleanly along the camera ray, and honestly reports OUT_OF_RANGE when a
+// real hit lies beyond maxRange (while keeping open-sky shots clampable at weapon reach along the camera ray).
 
 float TerrainHeight(void *, float x, float y)
 {
@@ -3081,6 +3528,127 @@ int &LockedWeaponSlot()
 {
 	static int slot = -1;
 	return slot;
+}
+
+bool IsOwnOrAttached(const CUnit *root, const CThing *candidate)
+{
+	if (!root || !candidate) return false;
+	if ((const CThing *)root == candidate) return true;
+#ifdef CE_VERSION
+	CUnit *mutRoot = const_cast<CUnit *>(root);
+	if (mutRoot->GetThingType() & THING_TYPE_COMPONENT)
+	{
+		CUnit *parent = ((CComponent *)mutRoot)->mParent.ToRead();
+		if (parent)
+		{
+			if ((const CThing *)parent == candidate) return true;
+			ListIterator<CActiveReader<CUnit> > pit(&parent->mChildren);
+			for (CActiveReader<CUnit> *pr = pit.First(); pr; pr = pit.Next())
+				if ((const CThing *)pr->ToRead() == candidate) return true;
+		}
+	}
+#endif
+	SPtrSet<CActiveReader<CUnit> > &children = const_cast<CUnit *>(root)->mChildren;
+	ListIterator<CActiveReader<CUnit> > it(&children);
+	for (CActiveReader<CUnit> *r = it.First(); r; r = it.Next())
+	{
+		CUnit *child = r->ToRead();
+		if (!child) continue;
+		if ((const CThing *)child == candidate) return true;
+		ListIterator<CActiveReader<CUnit> > it2(&child->mChildren);
+		for (CActiveReader<CUnit> *r2 = it2.First(); r2; r2 = it2.Next())
+			if ((const CThing *)r2->ToRead() == candidate) return true;
+	}
+	return false;
+}
+
+void ResolveFireMuzzle(CUnit *u, CWeapon *w, float fallbackLift, FVector *outPos)
+{
+	FVector pos(0.f, 0.f, 0.f);
+	FMatrix ori;
+	if (u && w)
+	{
+		u->GetLaunchPosition(w, 0, pos, ori, FALSE);
+		if (pos.X == 0.f && pos.Y == 0.f && pos.Z == 0.f)
+			pos = w->GetPrimaryPosition();
+	}
+	if (!isfinite(pos.X) || !isfinite(pos.Y) || !isfinite(pos.Z) ||
+	    (pos.X == 0.f && pos.Y == 0.f && pos.Z == 0.f))
+	{
+		const FVector root = u ? u->GetPos() : FVector(0.f, 0.f, 0.f);
+		pos = FVector(root.X, root.Y, root.Z - fallbackLift);
+	}
+	*outPos = pos;
+}
+
+bool IsUtilityRepairWeapon(const CWeapon *w)
+{
+	if (!w) return false;
+	if (w->mData && w->mData->mName)
+	{
+		const char *n = w->mData->mName;
+		for (const char *p = n; *p; ++p)
+		{
+			if ((p[0] == 'R' || p[0] == 'r') && (p[1] == 'E' || p[1] == 'e') &&
+			    (p[2] == 'P' || p[2] == 'p') && (p[3] == 'A' || p[3] == 'a') &&
+			    (p[4] == 'I' || p[4] == 'i') && (p[5] == 'R' || p[5] == 'r'))
+				return true;
+		}
+	}
+	return false;
+}
+
+int FireStatePriority(int state)
+{
+	switch (state)
+	{
+	case CE_PLAYUNIT_FIRE_READY:        return 5;
+	case CE_PLAYUNIT_FIRE_ARMING:       return 4;
+	case CE_PLAYUNIT_FIRE_RECOVERING:   return 3;
+	case CE_PLAYUNIT_FIRE_BLOCKED:      return 2;
+	case CE_PLAYUNIT_FIRE_OUT_OF_RANGE: return 1;
+	default:                            return 0;
+	}
+}
+
+CWeapon *FireWeapon(CUnit *u, bool assign);
+
+CWeapon *PickBestChildWeapon(CUnit *u, CUnit **outOwner)
+{
+	if (outOwner) *outOwner = u;
+	if (!u || !u->mChildren.First()) return NULL;
+	CWeapon *bestOff = NULL;
+	CUnit *bestOffOwner = NULL;
+	bool bestOffReady = false;
+	float bestOffRange = -1.f;
+	CWeapon *fallback = NULL;
+	CUnit *fallbackOwner = NULL;
+	ListIterator<CActiveReader<CUnit> > cit(&u->mChildren);
+	for (CActiveReader<CUnit> *cr = cit.First(); cr; cr = cit.Next())
+	{
+		CUnit *child = cr->ToRead();
+		if (!child || child->IsDying() || child->GetLife() <= 0.f || !child->Active()) continue;
+		CWeapon *cw = child->mCurrentWeapon ? child->mCurrentWeapon : FireWeapon(child, false);
+		if (!cw || !cw->mMode) continue;
+		if (!fallback) { fallback = cw; fallbackOwner = child; }
+		if (IsUtilityRepairWeapon(cw)) continue;
+		const bool ready = cw->ReadyToFire() != FALSE;
+		const float r = cw->mMode->mMaxRange;
+		if (!bestOff || (ready && !bestOffReady) || (ready == bestOffReady && r > bestOffRange))
+		{
+			bestOff = cw;
+			bestOffOwner = child;
+			bestOffReady = ready;
+			bestOffRange = r;
+		}
+	}
+	if (bestOff)
+	{
+		if (outOwner) *outOwner = bestOffOwner;
+		return bestOff;
+	}
+	if (fallback && outOwner) *outOwner = fallbackOwner;
+	return fallback;
 }
 
 // The weapon that fires: honors an explicit player-selected slot (e.g., infantry manual weapon switching) when valid,
@@ -3108,40 +3676,244 @@ CWeapon *FireWeapon(CUnit *u, bool assign)
 	return u->mCurrentWeapon;
 }
 
-// What the middle of the view is on and what the unit can do about it: the state the reticle shows, and where the gun is turned (the ground point, or the weapon's range along the
-// same line) when there is such a point.
-int FireAim(CUnit *u, const FVector &eye, const FVector &look, const CePlayUnitLaw &law, FVector *aim, bool *haveAim)
+struct CePlayUnitAimRayResult
+{
+	float startPt[3];
+	float look[3];
+	float hit[3];
+	CUnit *hitUnit;
+	bool entityHit;
+	bool surfaceHit;
+	float waterZ;
+	float aimStart;
+};
+
+// Casts the view ray ONCE starting from pose.aimStart: 3D entity/building collision first (hopping past self & attached
+// components up to 16 times; hop exhaustion counts as no entity hit), then compares against terrain/water heightfield
+// and applies CePlayUnitCameraAimPoint's aimNear convergence guard.
+void CastAimWorldRay(CUnit *u, const FVector &eye, const FVector &look, const CePlayUnitLaw &law, CePlayUnitAimRayResult *out)
+{
+	memset(out, 0, sizeof(*out));
+	const float e[3] = {eye.X, eye.Y, eye.Z}, l[3] = {look.X, look.Y, look.Z};
+	out->look[0] = l[0]; out->look[1] = l[1]; out->look[2] = l[2];
+	out->waterZ = MAP.GetWaterLevel();
+	if (!CePlayUnitFinite3(e) || !CePlayUnitFinite3(l)) return;
+
+	const float aimStart = (gUnitViewMade && gUnitViewRig.valid && isfinite(gUnitViewAimStart) && gUnitViewAimStart > 0.f)
+		? gUnitViewAimStart : 0.f;
+	out->aimStart = aimStart;
+	out->startPt[0] = e[0] + l[0] * aimStart;
+	out->startPt[1] = e[1] + l[1] * aimStart;
+	out->startPt[2] = e[2] + l[2] * aimStart;
+
+	const float reach = law.viewReach > 1.f ? law.viewReach : 400.f;
+	float bestDist = reach + 1.f;
+	float entityPt[3] = {0.f, 0.f, 0.f};
+	CUnit *entityUnit = NULL;
+	bool entityHit = false;
+
+	// 1. 3D Entity / Building raycast FIRST (exact mesh collision, level = 2), hopping past self & attached components.
+	float rayOffset = 0.f;
+	const ULONG ignoreTypes = THING_TYPE_AMMUNITION | THING_TYPE_TREE | THING_TYPE_EXPLOSION;
+	for (int hop = 0; hop < 16 && rayOffset < reach; ++hop)
+	{
+		const FVector segStart(out->startPt[0] + l[0] * rayOffset, out->startPt[1] + l[1] * rayOffset, out->startPt[2] + l[2] * rayOffset);
+		const FVector segEnd(out->startPt[0] + l[0] * reach, out->startPt[1] + l[1] * reach, out->startPt[2] + l[2] * reach);
+		CWorldLineColReport wlcr;
+		const ECollisionType col = WORLD.FindFirstThingToHitLine(CLine(segStart, segEnd), u, &wlcr, FALSE, TRUE, 2, ignoreTypes, TRUE, -1);
+		if (col == kCollideThing && wlcr.mHitThing && isfinite(wlcr.mDistToImpact) && wlcr.mDistToImpact >= 0.f)
+		{
+			if (IsOwnOrAttached(u, wlcr.mHitThing))
+			{
+				rayOffset += wlcr.mDistToImpact + 0.5f;
+				continue;
+			}
+			const float d = rayOffset + wlcr.mDistToImpact;
+			if (d <= reach)
+			{
+				entityPt[0] = out->startPt[0] + l[0] * d;
+				entityPt[1] = out->startPt[1] + l[1] * d;
+				entityPt[2] = out->startPt[2] + l[2] * d;
+				if ((wlcr.mHitThing->GetThingType() & THING_TYPE_UNIT) && !wlcr.mHitThing->IsDying())
+					entityUnit = (CUnit *)wlcr.mHitThing;
+				bestDist = d;
+				entityHit = true;
+			}
+		}
+		break;
+	}
+
+	// 2. Terrain & water heightfield fallback starting at startPt; take the nearer of 3D entity hit and ground/water hit.
+	float groundPt[3] = {0.f, 0.f, 0.f};
+	const bool groundHit = CePlayUnitViewGround(out->startPt, l, reach, law.viewStep, TerrainHeight, NULL, groundPt, out->waterZ);
+	if (groundHit && CePlayUnitFinite3(groundPt))
+	{
+		const float gdx = groundPt[0] - out->startPt[0];
+		const float gdy = groundPt[1] - out->startPt[1];
+		const float gdz = groundPt[2] - out->startPt[2];
+		const float gDist = sqrtf(gdx * gdx + gdy * gdy + gdz * gdz);
+		if (!entityHit || gDist + 0.25f < bestDist)
+		{
+			out->hit[0] = groundPt[0]; out->hit[1] = groundPt[1]; out->hit[2] = groundPt[2];
+			out->hitUnit = NULL;
+			out->entityHit = false;
+			out->surfaceHit = true;
+			bestDist = gDist;
+		}
+		else
+		{
+			out->hit[0] = entityPt[0]; out->hit[1] = entityPt[1]; out->hit[2] = entityPt[2];
+			out->hitUnit = entityUnit;
+			out->entityHit = true;
+			out->surfaceHit = true;
+		}
+	}
+	else if (entityHit)
+	{
+		out->hit[0] = entityPt[0]; out->hit[1] = entityPt[1]; out->hit[2] = entityPt[2];
+		out->hitUnit = entityUnit;
+		out->entityHit = true;
+		out->surfaceHit = true;
+	}
+
+	// Wire up CePlayUnitCameraAimPoint so close hits right beside the hull respect pose.aimNear convergence.
+	if (out->surfaceHit && gUnitViewMade && gUnitViewLastPose.valid)
+	{
+		const float hitFromEye = aimStart + bestDist;
+		if (hitFromEye < gUnitViewLastPose.aimNear)
+		{
+			float conv[3] = {0.f, 0.f, 0.f};
+			if (CePlayUnitCameraAimPoint(gUnitViewLastPose, hitFromEye, conv))
+			{
+				out->hit[0] = conv[0]; out->hit[1] = conv[1]; out->hit[2] = conv[2];
+			}
+		}
+	}
+}
+
+int FireAimForWeapon(CUnit *u, CWeapon *w, const CePlayUnitAimRayResult &ray, const CePlayUnitLaw &law, FVector *aim, bool *haveAim)
 {
 	*haveAim = false;
-	CWeapon *w = FireWeapon(u, false);
-	if (!w || !w->mMode) return CE_PLAYUNIT_FIRE_NONE;
-	const float e[3] = {eye.X, eye.Y, eye.Z}, l[3] = {look.X, look.Y, look.Z};
-	const FVector pos = u->GetPos();
-	const float at[3] = {pos.X, pos.Y, pos.Z}, muzzle[3] = {pos.X, pos.Y, pos.Z - law.muzzleLift};
-	float hit[3] = {0.f, 0.f, 0.f}, shot[3] = {0.f, 0.f, 0.f};
-	int range = CE_PLAYUNIT_RANGE_NONE;
-	bool line = false;
-	const float waterZ = MAP.GetWaterLevel();
-	const bool ground = CePlayUnitViewGround(e, l, law.viewReach, law.viewStep, TerrainHeight, NULL, hit, waterZ);
+#ifdef CE_VERSION
+	gAimTooNear = false;
+	gAimMinRange = 0.f;
+#endif
+	if (!u || !w || !w->mMode) return CE_PLAYUNIT_FIRE_NONE;
+	if (!CePlayUnitFinite3(ray.startPt) || !CePlayUnitFinite3(ray.look)) return CE_PLAYUNIT_FIRE_OUT_OF_RANGE;
+
+	FVector muzzlePos;
+	ResolveFireMuzzle(u, w, law.muzzleLift, &muzzlePos);
+	const float muzzle[3] = {muzzlePos.X, muzzlePos.Y, muzzlePos.Z};
+	const float waterZ = ray.waterZ;
+
+	float hit[3] = {ray.hit[0], ray.hit[1], ray.hit[2]};
+	bool surfaceHit = ray.surfaceHit;
 #ifdef CE_PLAYUNIT_TEST
 	gProbeReticle = FVector(hit[0], hit[1], hit[2]);
-	gProbeReticleGround = ground;
+	gProbeReticleGround = surfaceHit;
 #endif
-	// a look that reaches no ground (the sky, the far horizon) has its point along the look, at the view's reach: the weapon's range brings it in on the same line
-	if (!ground)
-		for (int i = 0; i < 3; ++i) hit[i] = e[i] + l[i] * law.viewReach;
+
+	// Open sky (no entity or terrain/water hit): converge cleanly along the camera ray at weapon reach so
+	// aircraft, anti-air turrets, and lobbed shots can still fire skyward without false OUT_OF_RANGE.
+	if (!surfaceHit)
+	{
+		const float reach = law.viewReach > 1.f ? law.viewReach : 400.f;
+		const FVector farPt(ray.startPt[0] + ray.look[0] * reach,
+		                    ray.startPt[1] + ray.look[1] * reach,
+		                    ray.startPt[2] + ray.look[2] * reach);
+		const float skyMaxR = w->GetMaxRange(farPt);
+		const float skyR = (isfinite(skyMaxR) && skyMaxR > 0.f && skyMaxR < reach) ? (skyMaxR * 0.99f) : reach;
+		if (!CePlayUnitClampToCameraRay(ray.startPt, ray.look, muzzle, skyR, hit, waterZ))
+		{
+			hit[0] = ray.startPt[0] + ray.look[0] * skyR;
+			hit[1] = ray.startPt[1] + ray.look[1] * skyR;
+			hit[2] = ray.startPt[2] + ray.look[2] * skyR;
+		}
+	}
+
+	float shot[3] = {0.f, 0.f, 0.f};
+	int range = CE_PLAYUNIT_RANGE_NONE;
+	bool line = false;
 	if (CePlayUnitFinite3(hit))
 	{
 		const FVector target(hit[0], hit[1], hit[2]);
-		range = CePlayUnitRange(at, hit, w->GetMinRange(target), w->GetMaxRange(target), shot, waterZ);
-		line = CePlayUnitLineClear(muzzle, range == CE_PLAYUNIT_RANGE_TOO_FAR ? shot : hit, law.lineSamples, law.lineTolerance, TerrainHeight, NULL, waterZ);
+		const float minR = w->GetMinRange(target);
+		const float maxR = w->GetMaxRange(target);
+		const bool submerged = isfinite(waterZ) && muzzle[2] > waterZ + 0.5f;
+		const float effWaterZ = submerged ? NAN : waterZ;
+		const bool isGravityBomb = gIsBomber && !submerged && w->mMode && w->mMode->mRound &&
+		                           w->mMode->mRound->mGravity > 0.f && maxR <= 20.f;
+		if (isGravityBomb)
+		{
+			// Gravity bombs release from the underside bomb bay onto the live CCIP ground impact point:
+			// retail's tiny mMaxRange (~1m) is the AI overflight trigger radius, not a firing range limit.
+			if (gBallisticArc.valid)
+			{
+				shot[0] = gBallisticArc.impact[0];
+				shot[1] = gBallisticArc.impact[1];
+				shot[2] = gBallisticArc.impact[2];
+			}
+			else
+			{
+				shot[0] = muzzle[0];
+				shot[1] = muzzle[1];
+				shot[2] = TerrainHeight(NULL, muzzle[0], muzzle[1]);
+			}
+			range = CE_PLAYUNIT_RANGE_OK;
+			line = true;
+		}
+		else
+		{
+			range = CePlayUnitRange(muzzle, hit, minR, maxR, shot, effWaterZ);
+			if (range == CE_PLAYUNIT_RANGE_TOO_FAR)
+			{
+				float rayShot[3] = {0.f, 0.f, 0.f};
+				if (CePlayUnitClampToCameraRay(ray.startPt, ray.look, muzzle, maxR, rayShot, effWaterZ))
+				{
+					shot[0] = rayShot[0]; shot[1] = rayShot[1]; shot[2] = rayShot[2];
+				}
+			}
+			// Waterline mounts (naval guns/torpedo tubes near waterZ) must not falsely self-block against the flat water surface.
+			float losFrom[3] = {muzzle[0], muzzle[1], muzzle[2]};
+			if (!submerged && isfinite(waterZ) && losFrom[2] >= waterZ - 0.5f)
+				losFrom[2] = waterZ - 0.6f;
+			line = CePlayUnitLineClear(losFrom, range == CE_PLAYUNIT_RANGE_TOO_FAR ? shot : hit, law.lineSamples, law.lineTolerance, TerrainHeight, NULL, effWaterZ);
+#ifdef CE_VERSION
+			// Matches CWeapon::Unknown507ab0 (src/weapon.cpp:703): submerged surface-only weapons cannot fire underwater.
+			if (submerged && w->mMode && w->mMode->mRound && !w->mMode->mRound->mCanGoUnderWater)
+				line = false;
+#endif
+		}
+#ifdef CE_VERSION
+		gAimTooNear = (range == CE_PLAYUNIT_RANGE_TOO_NEAR);
+		gAimMinRange = (isfinite(minR) && minR > 0.f) ? minR : 0.f;
+#endif
 		if (range != CE_PLAYUNIT_RANGE_NONE)
 		{
 			*aim = FVector(shot[0], shot[1], shot[2]);
 			*haveAim = true;
 		}
 	}
-	return CePlayUnitFireStateOf(true, *haveAim, range, line, w->ReadyToFire() != FALSE, u->Unknown84() != FALSE, u->mUnknown168 != 0);
+#ifdef CE_VERSION
+	gLastMuzzlePos = muzzlePos;
+#endif
+	// mUnknown168: 1 = arming/pre-fire delay; 2/3 = post-fire recovery/stow cooldown (not arming).
+	const bool weaponReady = (w->ReadyToFire() != FALSE) && (u->mUnknown168 != 2) && (u->mUnknown168 != 3);
+	const bool weaponArming = (u->mUnknown168 == 1);
+	return CePlayUnitFireStateOf(true, *haveAim, range, line, weaponReady, u->Unknown84() != FALSE, weaponArming);
+}
+
+int FireAimForRay(CUnit *u, const CePlayUnitAimRayResult &ray, const CePlayUnitLaw &law, FVector *aim, bool *haveAim)
+{
+	return FireAimForWeapon(u, u ? FireWeapon(u, false) : NULL, ray, law, aim, haveAim);
+}
+
+// What the middle of the view is on and what the unit can do about it: the state the reticle shows, and where the gun is turned when there is such a point.
+int FireAim(CUnit *u, const FVector &eye, const FVector &look, const CePlayUnitLaw &law, FVector *aim, bool *haveAim)
+{
+	CePlayUnitAimRayResult ray;
+	CastAimWorldRay(u, eye, look, law, &ray);
+	return FireAimForRay(u, ray, law, aim, haveAim);
 }
 
 // The native calls of one held tick, in the stock handler's order: aim, then discharge if the unit stands armed, otherwise arm.
@@ -3150,16 +3922,147 @@ void DriveFire(CUnit *u, const FVector &aim, bool haveAim, int state, bool held)
     gAimValid = haveAim;
     if (haveAim) gAimPoint = aim;
 	if (!haveAim || !CePlayUnitFireAims(held, state)) return;
+#ifdef CE_VERSION
+	if (gDriveFireKeepWeapon) { if (!u->mCurrentWeapon || !u->mCurrentWeapon->mMode) return; }
+	else
+#endif
 	if (!FireWeapon(u, true)) return;
 	gAimPoint = aim;
 	u->WeaponUnknown509140(0, (SINT)&gAimPoint);
 	if (!CePlayUnitFireActs(held, state)) return;
+#ifdef CE_VERSION
+	ApplyStraightFireConvergence(u, gAimPoint);
+#endif
 	if (u->Unknown84()) u->Unknown74();
 	else u->Unknown86();
 }
 // ---- free fire (end) ----------------------------------------------------------------------------------------------------------------
 
-// One tick of fire. A class with free fire, where the option's gate allows it, aims at the view's ground point; otherwise (and for the fallback a test build can force) the held
+// For homing missiles (CRoundData::mUnknown28 > 0, e.g. Super Sub vertical VLS missiles), CWeapon::SpawnRound reads
+// GetAttachedTo()->GetCurrentTarget() (u->mAI->mTarget) to guide the missile onto a live hostile unit.
+// CRound::Move() immediately calls ReleaseTarget() if !target->CanBeLocked(), and several capital/boss hulls
+// (e.g. Manticore BB, Super Sub) have Lockable=FALSE while their mounted weapon components are lockable.
+bool IsLockableHomingHostile(CUnit *cand, int ownSide)
+{
+	return cand && !cand->IsDying() && !cand->IsShuttingDown() &&
+	       cand->GetLife() > 0.f && (int)cand->GetAllegiance() != ownSide &&
+	       cand->CanBeLocked() != FALSE;
+}
+
+CUnit *PickNearestLockableChild(CUnit *parent, int ownSide, const FVector &aim, const FVector &origin, float maxR)
+{
+	if (!parent || !parent->mChildren.First()) return NULL;
+	CUnit *best = NULL;
+	float bestD2 = 1e30f;
+	ListIterator<CActiveReader<CUnit> > cit(&parent->mChildren);
+	for (CActiveReader<CUnit> *cr = cit.First(); cr; cr = cit.Next())
+	{
+		CUnit *child = cr->ToRead();
+		if (!IsLockableHomingHostile(child, ownSide)) continue;
+		const FVector p = child->GetPos();
+		const float rdx = p.X - origin.X, rdy = p.Y - origin.Y, rdz = p.Z - origin.Z;
+		if (isfinite(maxR) && maxR > 0.f && (rdx * rdx + rdy * rdy + rdz * rdz) > maxR * maxR) continue;
+		const float dx = p.X - aim.X, dy = p.Y - aim.Y, dz = p.Z - aim.Z;
+		const float d2 = dx * dx + dy * dy + dz * dz;
+		if (d2 < bestD2) { bestD2 = d2; best = child; }
+	}
+	return best;
+}
+
+CUnit *ResolveHomingTarget(CUnit *u, const CePlayUnitAimRayResult &ray, const FVector &aim, CWeapon *w)
+{
+	if (!u || !w || !w->mMode || !w->mMode->mRound || !(w->mMode->mRound->mUnknown28 > 0.f)) return NULL;
+	const int ownSide = (int)u->GetAllegiance();
+	const float maxR = w->GetMaxRange(aim);
+	const FVector origin = u->GetPos();
+	if (ray.hitUnit && !ray.hitUnit->IsDying() && !ray.hitUnit->IsShuttingDown() &&
+	    ray.hitUnit->GetLife() > 0.f && (int)ray.hitUnit->GetAllegiance() != ownSide)
+	{
+		CUnit *hit = ray.hitUnit;
+#ifdef CE_VERSION
+		if (hit->GetThingType() & THING_TYPE_COMPONENT)
+		{
+			CUnit *parent = ((CComponent *)hit)->mParent.ToRead();
+			if (IsLockableHomingHostile(parent, ownSide))
+				return parent;
+			if (IsLockableHomingHostile(hit, ownSide))
+				return hit;
+			if (CUnit *sib = PickNearestLockableChild(parent, ownSide, aim, origin, maxR))
+				return sib;
+		}
+		else
+#endif
+		{
+			if (IsLockableHomingHostile(hit, ownSide))
+				return hit;
+			if (CUnit *child = PickNearestLockableChild(hit, ownSide, aim, origin, maxR))
+				return child;
+		}
+	}
+	CUnit *bestHull = NULL;
+	float bestHullD2 = 40.f * 40.f;
+	CUnit *bestComp = NULL;
+	float bestCompD2 = 40.f * 40.f;
+	ListIterator<CUnit> it(&WORLD.GetUnitNB());
+	for (CUnit *cand = it.First(); cand; cand = it.Next())
+	{
+		if (cand == u || !IsLockableHomingHostile(cand, ownSide)) continue;
+		const FVector p = cand->GetPos();
+		const float rdx = p.X - origin.X, rdy = p.Y - origin.Y, rdz = p.Z - origin.Z;
+		if (isfinite(maxR) && maxR > 0.f && (rdx * rdx + rdy * rdy + rdz * rdz) > maxR * maxR) continue;
+		const float dx = p.X - aim.X, dy = p.Y - aim.Y, dz = p.Z - aim.Z;
+		const float d2 = dx * dx + dy * dy + dz * dz;
+		if (cand->GetThingType() & THING_TYPE_COMPONENT)
+		{
+			if (d2 < bestCompD2) { bestCompD2 = d2; bestComp = cand; }
+		}
+		else
+		{
+			if (d2 < bestHullD2) { bestHullD2 = d2; bestHull = cand; }
+		}
+	}
+	return bestHull ? bestHull : bestComp;
+}
+
+void UpdateHomingTarget(CUnit *u, CWeapon *w, const CePlayUnitAimRayResult &ray, const FVector &aim)
+{
+	if (!u || !u->mAI || !w || !w->mMode || !w->mMode->mRound || !(w->mMode->mRound->mUnknown28 > 0.f)) return;
+	u->mAI->mTarget = ResolveHomingTarget(u, ray, aim, w);
+}
+
+void KeepPilotedComponentOpen(CUnit *unit, bool allowSubSurfaceReactivate)
+{
+	if (!unit || unit->IsDying() || unit->GetLife() <= 0.f) return;
+	if (!(unit->GetThingType() & THING_TYPE_COMPONENT)) return;
+	CComponent *comp = (CComponent *)unit;
+	// Respect mission-script Deactivate() (which leaves mActive == FALSE with mUnknown264 == FALSE)
+	// except when a surfaced CSubmarine is recovering from CSubmarine::Dive().
+	const bool selfClosed = (comp->mUnknown264 != 0);
+	if (!comp->Active() && !selfClosed && !allowSubSurfaceReactivate) return;
+	// CComponent::Move() auto-closes & deactivates pop-up mounts 2.0s after mAI->mTarget becomes NULL
+	// (which happens while piloted under AI_OFF). Keep the dwell clock fresh and the mount deployed.
+	comp->mUnknown268 = EVENT_MANAGER.GetTime();
+	if (!comp->Active() || selfClosed)
+	{
+		comp->mUnknown264 = FALSE;
+		comp->CUnit::Activate();
+		if (comp->GetRenderThing() && comp->GetRenderThing()->GetRTMesh())
+		{
+			EAnimMode anim = comp->GetRenderThing()->GetRTMesh()->GetAnimModeByName("Activated");
+			if (anim != AM_INVALID && comp->GetRenderAnimation() != anim)
+				comp->SetAnimMode(anim, TRUE, TRUE);
+		}
+		comp->SetAIState(AI_OFF);
+		if (comp->mUnknown168 == 1)
+		{
+			comp->mUnknown168 = 0;
+			comp->mUnknown1E8 = 0;
+			comp->mUnknown1EC = 0;
+		}
+	}
+}
+
+// One tick of fire. A class with free fire, where the option's gate allows it, aims at the view's target/ground point; otherwise (and for the fallback a test build can force) the held
 // fire is what the first experiment did, the stock ground vehicle handler on the unit's own target.
 void FireTick(CUnit *u, bool held)
 {
@@ -3173,73 +4076,249 @@ void FireTick(CUnit *u, bool held)
 #endif
 	if (!stockOnly && gCamera && CePlayUnitFreeFireAllowed(FillGate(true), gLaw->freeFire, PortCeCmdMapOpen()))
 	{
+		if (u->GetThingType() & THING_TYPE_COMPONENT)
+			KeepPilotedComponentOpen(u, false);
+		if (u->mChildren.First())
+		{
+			const bool allowChildOpen = !gIsSubmarine ||
+			                            (u->GetPos().Z <= MAP.GetWaterLevel() + 1.5f && ((CSubmarine *)u)->mDiveState != 1);
+			if (allowChildOpen)
+			{
+				ListIterator<CActiveReader<CUnit> > cit(&u->mChildren);
+				for (CActiveReader<CUnit> *cr = cit.First(); cr; cr = cit.Next())
+					KeepPilotedComponentOpen(cr->ToRead(), gIsSubmarine);
+			}
+		}
 		if (gOnFoot)
 			SelectInfantryWeapon(u, u->mUnknown168 == 0);
 		const FVector eye = (gOnFoot && gViewMode != kViewLook) ? FootAimEye(u->GetPos()) : gCamera->GetPos();
 		const FVector look = gCamera->GetOrientation().GetColumnY();
+		CePlayUnitAimRayResult ray;
+		CastAimWorldRay(u, eye, look, *gLaw, &ray);
 		FVector aim;
-		bool haveAim;
-		gFireState = FireAim(u, eye, look, *gLaw, &aim, &haveAim);
-		// For artillery parabolic shots, check actual ballistic arc clearance over ridges instead of blindly overriding straight-line blocks.
+		bool haveAim = false;
+		const bool multiMount = (gDrivenClass == CE_PLAYUNIT_CLASS_TURRET || gDrivenClass == CE_PLAYUNIT_CLASS_AIRCRAFT ||
+		                         gDrivenClass == CE_PLAYUNIT_CLASS_NAVAL || gDrivenClass == CE_PLAYUNIT_CLASS_TANK ||
+		                         gDrivenClass == CE_PLAYUNIT_CLASS_MECH);
+		const bool armingOrArmed = (u->mUnknown168 == 1 || u->Unknown84() != FALSE);
+		CWeapon *promotedWeapon = NULL;
+
+		if (multiMount && !gOnFoot && !armingOrArmed && u->mWeapons.First())
+		{
+			// Multi-mount vehicles/turrets/ships/aircraft/mechs: evaluate every mount individually via
+			// FireAimForWeapon so a ready-but-out-of-range secondary (e.g. Warspite Main Gun min 205m)
+			// never masks an in-range primary (e.g. Warspite Pulse Laser), keeping reticle, HUD label, and fire aligned.
+			CWeapon *bestW = NULL;
+			int bestState = CE_PLAYUNIT_FIRE_NONE;
+			FVector bestAim(0.f, 0.f, 0.f);
+			bool bestHave = false;
+#ifdef CE_VERSION
+			FVector winMuzzle(0.f, 0.f, 0.f);
+			bool winTooNear = false;
+			float winMinRange = 0.f;
+#endif
+			// Seed with current weapon first so ties stay sticky on the active mount.
+			if (u->mCurrentWeapon && u->mCurrentWeapon->mMode)
+			{
+				bestW = u->mCurrentWeapon;
+				bestState = FireAimForWeapon(u, bestW, ray, *gLaw, &bestAim, &bestHave);
+#ifdef CE_VERSION
+				winMuzzle = gLastMuzzlePos;
+				winTooNear = gAimTooNear;
+				winMinRange = gAimMinRange;
+#endif
+			}
+			ListIterator<CWeapon> wit(&u->mWeapons);
+			for (CWeapon *cw = wit.First(); cw; cw = wit.Next())
+			{
+				if (!cw->mMode || cw == bestW) continue;
+				FVector cAim(0.f, 0.f, 0.f);
+				bool cHave = false;
+				const int cs = FireAimForWeapon(u, cw, ray, *gLaw, &cAim, &cHave);
+				if (!bestW || FireStatePriority(cs) > FireStatePriority(bestState))
+				{
+					bestW = cw;
+					bestState = cs;
+					bestAim = cAim;
+					bestHave = cHave;
+#ifdef CE_VERSION
+					winMuzzle = gLastMuzzlePos;
+					winTooNear = gAimTooNear;
+					winMinRange = gAimMinRange;
+#endif
+				}
+			}
+			if (bestW)
+			{
+				promotedWeapon = bestW;
+				u->mCurrentWeapon = bestW;
+				gFireState = bestState;
+				aim = bestAim;
+				haveAim = bestHave;
+#ifdef CE_VERSION
+				gLastMuzzlePos = winMuzzle;
+				gAimTooNear = winTooNear;
+				gAimMinRange = winMinRange;
+#endif
+			}
+		}
+		else
+		{
+			CWeapon *evalW = (armingOrArmed && u->mCurrentWeapon && u->mCurrentWeapon->mMode)
+				? u->mCurrentWeapon : FireWeapon(u, false);
+			promotedWeapon = evalW;
+			gFireState = FireAimForWeapon(u, evalW, ray, *gLaw, &aim, &haveAim);
+		}
+
+		// Child-only armed hulls (e.g. CBoat / FSV Marshall / CCarrier / CSubmarine whose guns live on attached mChildren):
+		// scan ALL live active children, skipping utility repair pads whenever offensive turrets exist, and pick the
+		// best fire state (READY > ARMING > RECOVERING > BLOCKED > OUT_OF_RANGE) with longest offensive reach.
+		if (gFireState == CE_PLAYUNIT_FIRE_NONE && u->mChildren.First())
+		{
+			bool anyOffensive = false;
+			int bestPrio = -1;
+			float bestRange = -1.f;
+			int bestState = CE_PLAYUNIT_FIRE_NONE;
+			FVector bestAim(0.f, 0.f, 0.f);
+			bool bestHaveAim = false;
+#ifdef CE_VERSION
+			FVector bestMuzzle(0.f, 0.f, 0.f);
+			bool bestTooNear = false;
+			float bestMinRange = 0.f;
+#endif
+			ListIterator<CActiveReader<CUnit> > cit(&u->mChildren);
+			for (CActiveReader<CUnit> *cr = cit.First(); cr; cr = cit.Next())
+			{
+				CUnit *child = cr->ToRead();
+				if (!child || child->IsDying() || child->GetLife() <= 0.f || !child->Active()) continue;
+				CWeapon *cw = FireWeapon(child, false);
+				if (!cw || !cw->mMode) continue;
+				const bool utility = IsUtilityRepairWeapon(cw);
+				if (utility && anyOffensive) continue;
+				FVector cAim(0.f, 0.f, 0.f);
+				bool cHaveAim = false;
+				const int cs = FireAimForWeapon(child, cw, ray, *gLaw, &cAim, &cHaveAim);
+				if (cs == CE_PLAYUNIT_FIRE_NONE) continue;
+				const int prio = FireStatePriority(cs);
+				const float range = cw->mMode->mMaxRange;
+				const bool upgradeFromUtility = (!utility && !anyOffensive);
+				if (upgradeFromUtility || prio > bestPrio || (prio == bestPrio && range > bestRange))
+				{
+					if (!utility) anyOffensive = true;
+					bestPrio = prio;
+					bestRange = range;
+					bestState = cs;
+					bestAim = cAim;
+					bestHaveAim = cHaveAim;
+#ifdef CE_VERSION
+					bestMuzzle = gLastMuzzlePos;
+					bestTooNear = gAimTooNear;
+					bestMinRange = gAimMinRange;
+#endif
+				}
+			}
+			if (bestState != CE_PLAYUNIT_FIRE_NONE)
+			{
+				gFireState = bestState;
+				aim = bestAim;
+				haveAim = bestHaveAim;
+#ifdef CE_VERSION
+				gLastMuzzlePos = bestMuzzle;
+				gAimTooNear = bestTooNear;
+				gAimMinRange = bestMinRange;
+#endif
+			}
+		}
+
+		// For artillery parabolic shots, check actual ballistic arc clearance over ridges using native weapon deflection bounds.
 		if (gDrivenClass == CE_PLAYUNIT_CLASS_ARTILLERY && gFireState == CE_PLAYUNIT_FIRE_BLOCKED && haveAim)
 		{
 			CWeapon *bw = FireWeapon(u, false);
 			if (bw && bw->mMode && bw->mMode->mRound)
 			{
 				CRoundData *rd = bw->mMode->mRound;
-				FVector muzzlePos = u->GetPos() + FVector(0.f, 0.f, -(gLaw ? gLaw->muzzleLift : 2.f));
-				FMatrix muzzleOri = u->GetOrientation();
-				u->GetLaunchPosition(bw, 0, muzzlePos, muzzleOri, FALSE);
-				if (muzzlePos.X == 0.f && muzzlePos.Y == 0.f && muzzlePos.Z == 0.f)
-					muzzlePos = u->GetPos() + FVector(0.f, 0.f, -2.f);
+				FVector muzzlePos;
+				WeaponMuzzle(u, bw, gLaw ? gLaw->muzzleLift : 2.f, false, &muzzlePos, NULL);
 				const float mArr[3] = {muzzlePos.X, muzzlePos.Y, muzzlePos.Z};
 				const float tArr[3] = {aim.X, aim.Y, aim.Z};
 				const float speed = rd->mSpeed > 1.f ? rd->mSpeed : 60.f;
 				const float grav = rd->mGravity > 0.f ? rd->mGravity : 1.0f;
 				const float life = rd->mLifeSpan > 0.5f ? rd->mLifeSpan : 12.f;
-				if (CePlayUnitBallisticArcClearsRidge(mArr, tArr, speed, grav, life, MAP.GetWaterLevel(), TerrainHeight, NULL, -1.22f, 0.35f, false))
-					gFireState = CePlayUnitFireStateOf(true, haveAim, CE_PLAYUNIT_RANGE_OK, true, bw->ReadyToFire() != FALSE, u->Unknown84() != FALSE, u->mUnknown168 != 0);
+				float minPitch = -1.22f, maxPitch = 0.35f;
+				if (WeaponBallisticBounds(bw, speed, &minPitch, &maxPitch) &&
+				    CePlayUnitBallisticArcClearsRidge(mArr, tArr, speed, grav, life, MAP.GetWaterLevel(), TerrainHeight, NULL, minPitch, maxPitch, false))
+				{
+					const bool bwReady = (bw->ReadyToFire() != FALSE) && (u->mUnknown168 != 2) && (u->mUnknown168 != 3);
+					gFireState = CePlayUnitFireStateOf(true, haveAim, CE_PLAYUNIT_RANGE_OK, true, bwReady, u->Unknown84() != FALSE, u->mUnknown168 == 1);
+				}
 			}
 		}
-		if (held && (gDrivenClass == CE_PLAYUNIT_CLASS_TURRET || gDrivenClass == CE_PLAYUNIT_CLASS_AIRCRAFT) && haveAim)
+
+		if (held && multiMount && haveAim && u->mWeapons.First())
 		{
-			// Multi-mount turrets & aircraft: fire every ready mount cleanly without letting a recovering secondary
-			// lock out or clobber a ready primary weapon (or an in-progress arming cycle).
-			CWeapon *savedWeapon = FireWeapon(u, false);
-			if (u->mUnknown168 == 1 && u->mCurrentWeapon && u->mCurrentWeapon->mMode)
+			// Multi-mount turrets, aircraft, naval ships, tanks, and mechs: honor an active arming/armed mount
+			// (mUnknown168 == 1 or Unknown84() != 0) without discharge theft; otherwise fire every ready,
+			// in-range mount individually via FireAimForWeapon while preserving the winning HUD mount telemetry.
+			if ((u->mUnknown168 == 1 || u->Unknown84()) && u->mCurrentWeapon && u->mCurrentWeapon->mMode)
 			{
+				UpdateHomingTarget(u, u->mCurrentWeapon, ray, aim);
+				gDriveFireKeepWeapon = true;
 				DriveFire(u, aim, haveAim, gFireState, true);
+				gDriveFireKeepWeapon = false;
 			}
 			else
 			{
+#ifdef CE_VERSION
+				const FVector keepMuzzle = gLastMuzzlePos;
+				const bool keepTooNear = gAimTooNear;
+				const float keepMinRange = gAimMinRange;
+#endif
 				bool firedAny = false;
 				ListIterator<CWeapon> weapons(&u->mWeapons);
 				for (CWeapon *w = weapons.First(); w; w = weapons.Next())
 				{
 					if (!w->mMode || !w->ReadyToFire()) continue;
-					u->mCurrentWeapon = w;
 					FVector wAim = aim;
 					bool wHaveAim = false;
-					const int wState = FireAim(u, eye, look, *gLaw, &wAim, &wHaveAim);
-					if (!wHaveAim) continue;
+					const int wState = FireAimForWeapon(u, w, ray, *gLaw, &wAim, &wHaveAim);
+					if (!wHaveAim || !CePlayUnitFireActs(true, wState)) continue;
+					u->mCurrentWeapon = w;
+					UpdateHomingTarget(u, w, ray, wAim);
+					gDriveFireKeepWeapon = true;
 					DriveFire(u, wAim, wHaveAim, wState, true);
+					gDriveFireKeepWeapon = false;
+					if (FireStatePriority(wState) > FireStatePriority(gFireState))
+						gFireState = wState;
 					firedAny = true;
-					if (u->mUnknown168 == 1) break;
+					if (u->mUnknown168 == 1 || u->Unknown84()) break;
 				}
 				if (!firedAny)
 				{
-					if (savedWeapon) u->mCurrentWeapon = savedWeapon;
-					DriveFire(u, aim, haveAim, gFireState, true);
+					if (promotedWeapon) u->mCurrentWeapon = promotedWeapon;
+					// Aim without discharging any out-of-range mount (if promotedWeapon is recovering, keep it locked).
+					const int aimOnlyState = (gFireState == CE_PLAYUNIT_FIRE_RECOVERING) ? CE_PLAYUNIT_FIRE_OUT_OF_RANGE : gFireState;
+					gDriveFireKeepWeapon = true;
+					DriveFire(u, aim, haveAim, aimOnlyState, true);
+					gDriveFireKeepWeapon = false;
 				}
-				else if (u->mUnknown168 != 1)
+				else if (!(u->mUnknown168 == 1 || u->Unknown84()))
 				{
-					CWeapon *nextReady = FireWeapon(u, false);
-					u->mCurrentWeapon = nextReady ? nextReady : savedWeapon;
+					if (promotedWeapon) u->mCurrentWeapon = promotedWeapon;
 				}
+#ifdef CE_VERSION
+				if (!(u->mUnknown168 == 1 || u->Unknown84()))
+				{
+					gLastMuzzlePos = keepMuzzle;
+					gAimTooNear = keepTooNear;
+					gAimMinRange = keepMinRange;
+				}
+#endif
 			}
 		}
 		else
 		{
+			if (held && haveAim)
+				UpdateHomingTarget(u, (armingOrArmed && u->mCurrentWeapon) ? u->mCurrentWeapon : FireWeapon(u, false), ray, aim);
 			CWeapon *preW = gOnFoot ? u->mCurrentWeapon : NULL;
 			const bool preReady = preW && preW->mMode && preW->ReadyToFire() != FALSE;
 			const bool preArmed = u->Unknown84() != FALSE;
@@ -3249,6 +4328,81 @@ void FireTick(CUnit *u, bool held)
 			const bool shotDischarged = (preReady && !postReady) || (preArmed && !postArmed);
 			if (held && (shotDischarged || (gFireState == CE_PLAYUNIT_FIRE_READY && gWeaponView.recoil < 0.25f)))
 				CePlayUnitWeaponViewStep(&gWeaponView, 0.f, 0.f, 0.f, true);
+		}
+
+		// Aim and fire live armed child components (CCarrier defense guns, CSubmarine VLS, CThunderHead weapon arms, CWarspite/CGillM).
+		if (haveAim && u->mChildren.First())
+		{
+			const FVector savedAim = gAimPoint;
+			const bool savedValid = gAimValid;
+#ifdef CE_VERSION
+			const FVector savedMuzzle = gLastMuzzlePos;
+			const bool savedTooNear = gAimTooNear;
+			const float savedMinRange = gAimMinRange;
+#endif
+			// Retail CMissile (mUnknown70, e.g. Super Sub Polaris VLS) collides with other meshes including sibling
+			// missiles; ripple-fire one missile tube every 0.85s so simultaneous salvoes never self-collide mid-air.
+			const float nowTime = EVENT_MANAGER.GetTime();
+			bool missileTubeBusy = false;
+			{
+				ListIterator<CActiveReader<CUnit> > mit(&u->mChildren);
+				for (CActiveReader<CUnit> *cr = mit.First(); cr; cr = mit.Next())
+				{
+					CUnit *ch = cr->ToRead();
+					if (!ch || ch->IsDying() || ch->GetLife() <= 0.f || !ch->Active()) continue;
+					CWeapon *mw = FireWeapon(ch, false);
+					if (mw && mw->mMode && mw->mMode->mRound && mw->mMode->mRound->mUnknown70 &&
+					    (ch->Unknown84() || ch->mUnknown168 == 1))
+					{
+						missileTubeBusy = true;
+						break;
+					}
+				}
+			}
+			bool startedNewMissileTube = false;
+			ListIterator<CActiveReader<CUnit> > cit(&u->mChildren);
+			for (CActiveReader<CUnit> *cr = cit.First(); cr; cr = cit.Next())
+			{
+				CUnit *child = cr->ToRead();
+				if (!child || child->IsDying() || child->GetLife() <= 0.f || !child->Active()) continue;
+				CWeapon *cw = FireWeapon(child, false);
+				if (!cw || IsUtilityRepairWeapon(cw)) continue;
+				const bool isMissileTube = cw->mMode && cw->mMode->mRound && cw->mMode->mRound->mUnknown70 != FALSE;
+				const bool childAlreadyArmed = child->Unknown84() != FALSE || child->mUnknown168 == 1;
+				bool childHeld = held;
+				if (isMissileTube && held && !childAlreadyArmed)
+				{
+					if (missileTubeBusy || startedNewMissileTube || nowTime < gChildMissileNextFireTime)
+						childHeld = false;
+				}
+				FVector cAim = aim;
+				bool cHaveAim = false;
+				const int cState = FireAimForWeapon(child, cw, ray, *gLaw, &cAim, &cHaveAim);
+				if (cHaveAim)
+				{
+					if (childHeld)
+						UpdateHomingTarget(child, cw, ray, cAim);
+					const bool preReady = cw->ReadyToFire() != FALSE;
+					const bool preArmed = child->Unknown84() != FALSE;
+					DriveFire(child, cAim, cHaveAim, cState, childHeld);
+					if (isMissileTube && childHeld)
+					{
+						const bool postReady = cw->ReadyToFire() != FALSE;
+						const bool postArmed = child->Unknown84() != FALSE;
+						if (preReady && !postReady)
+							gChildMissileNextFireTime = nowTime + 0.85f;
+						else if (!preArmed && (postArmed || child->mUnknown168 == 1))
+							startedNewMissileTube = true;
+					}
+				}
+			}
+			gAimPoint = savedAim;
+			gAimValid = savedValid;
+#ifdef CE_VERSION
+			gLastMuzzlePos = savedMuzzle;
+			gAimTooNear = savedTooNear;
+			gAimMinRange = savedMinRange;
+#endif
 		}
 		if (held && !gOnFoot && gFireState == CE_PLAYUNIT_FIRE_READY)
 			CePlayUnitWeaponViewStep(&gWeaponView, 0.f, 0.f, 0.f, true);
@@ -3308,6 +4462,9 @@ void Drive(CUnit *u, CPlayer *player, CBattleEngine *engine)
 		&& (PortKeyHeldNow(DIK_LSHIFT) > 0 || PortKeyHeldNow(DIK_RSHIFT) > 0
 		    || GamepadActionActive(BUTTON_MECH_JET_AFTERBURNER)
 		    || GamepadActionActive(BUTTON_MECH_LANDING_JETS));
+	const bool subKeysOk = !LT.GetKeytrap() && !PortCeCmdMapOpen() && !GAME.IsPaused() && !gOnFoot && gIsSubmarine;
+	gSubAscendHeld = subKeysOk && ClassKeyFree(DIK_Q) && PortKeyHeldNow(DIK_Q) > 0;
+	gSubDescendHeld = subKeysOk && ClassKeyFree(DIK_Z) && PortKeyHeldNow(DIK_Z) > 0;
 	const bool padToggle = gViewMode == kViewLook && GamepadViewToggleEdge();
 	const bool keyToggle = gViewTogglePressed;
 	const bool toggleView = keyToggle || padToggle;
@@ -3492,6 +4649,7 @@ void Drive(CUnit *u, CPlayer *player, CBattleEngine *engine)
 #ifdef CE_PLAYUNIT_TEST
 	if (gFireFrom && gTick >= gFireFrom && gTick < gFireTo) in.fire = true;
 #endif
+	if (gBenchForceFire && PortCeTestBenchActive && PortCeTestBenchActive()) in.fire = true;
 	gApplied.fire = in.fire;
 	FireTick(u, in.fire);
 }
@@ -3705,16 +4863,29 @@ bool CePlayUnitHudTelemetryOf(CePlayUnitHudTelemetry *out)
 	CUnit *u = Held();
 	if (!u || u != gUnit || u->IsDying() || !(u->GetMaxLife() > 0.0001f)) return false;
 
+	// Cache per rendered frame: CePlayUnitHudRender queries telemetry from ClassPanel, Reticle, and caption helpers.
+	const unsigned frame = PortPresentCount();
+	if (gHudTelValid && gHudTelFrame == frame)
+	{
+		*out = gHudTelCache;
+		return true;
+	}
+
 	out->valid = true;
 	out->classId = gDrivenClass >= 0 ? gDrivenClass : CE_PLAYUNIT_CLASS_TANK;
 	out->allegiance = (int)u->GetAllegiance();
 	out->firstPerson = UnitViewHidesBody();
 	out->isDropship = gIsDropship;
 	out->isBomber = gIsBomber;
-	const char *uname = u->GetUnitData() && u->GetUnitData()->mName ? u->GetUnitData()->mName : "Unit";
+	out->isCarrier = gIsCarrier;
+	out->isSubmarine = gIsSubmarine;
+	const char *uname = DisplayUnitName(u, "Unit");
 	CePlayUnitSanitizeHudText(uname, out->unitName, sizeof(out->unitName));
+	CUnit *wpnOwner = u;
 	CWeapon *w = gOnFoot ? SelectInfantryWeapon(u, false) : (u->mCurrentWeapon ? u->mCurrentWeapon : FireWeapon(u, false));
 	if (!w) w = u->mCurrentWeapon ? u->mCurrentWeapon : FireWeapon(u, false);
+	if (!w && u->mChildren.First())
+		w = PickBestChildWeapon(u, &wpnOwner);
 	const char *wname = (w && w->mData && w->mData->mName) ? w->mData->mName : "PRIMARY";
 	CePlayUnitSanitizeHudText(wname, out->weaponName, sizeof(out->weaponName));
 	if (gOnFoot)
@@ -3737,12 +4908,15 @@ bool CePlayUnitHudTelemetryOf(CePlayUnitHudTelemetry *out)
 	const float surfZ = groundZ < waterZ ? groundZ : waterZ;
 	out->altitude = surfZ - pos.Z;
 	if (out->altitude < 0.f) out->altitude = 0.f;
+	out->subDepthMeters = gIsSubmarine && isfinite(waterZ) && pos.Z > waterZ ? (pos.Z - waterZ) : 0.f;
 	out->pitchDeg = -(gDrivenClass == CE_PLAYUNIT_CLASS_AIRCRAFT ? gFlightState.pitch : gLookPitch) * (180.f / 3.14159265f);
 	out->azDeg = CePlayUnitHeadingDegFromYaw(CePlayUnitWrap(u->Unknown92() + u->mUnknownE0));
 	out->elDeg = gBallisticArc.valid ? gBallisticArc.elevationDeg : (-gLookPitch * (180.f / 3.14159265f));
 	out->rangeMeters = gBallisticArc.valid ? gBallisticArc.rangeMeters : 0.f;
 #ifdef CE_PLAYUNIT_HUD_HAS_MAX_RANGE
 	out->maxRangeMeters = (w && w->mMode) ? w->GetMaxRange(gAimValid ? gAimPoint : u->GetPos()) : 0.f;
+	out->tooNear = gAimTooNear;
+	out->minRangeMeters = gAimMinRange;
 #endif
 	out->arcOn = gBallisticArc.valid;
 	out->spotterMode = gSpotter.mode;
@@ -3751,6 +4925,129 @@ bool CePlayUnitHudTelemetryOf(CePlayUnitHudTelemetry *out)
 	out->unloadStatus = EvaluateUnloadFor(u);
 	out->fireState = gFireState;
 	out->stance = gApplied.fire ? 2 : (out->speedUps > 0.35f ? 1 : 0);
+
+	// World-space barrel-true aim pipper: cast along the weapon's real rendered barrel/nose orientation
+	// and project into viewport pixels (cached once per frame; hidden when behind camera, on gravity bombs, or vertical-VLS submarines).
+	gLastBarrelValid = false;
+	const bool isGravityBombHud = gIsBomber && w && w->mMode && w->mMode->mRound &&
+	                              w->mMode->mRound->mGravity > 0.f && w->GetMaxRange(u->GetPos()) <= 20.f;
+	if (!gOnFoot && !gIsSubmarine && !isGravityBombHud && w && w->mMode)
+	{
+		FVector muzzlePos;
+		FMatrix muzzleOri;
+		WeaponMuzzle(wpnOwner, w, gLaw ? gLaw->muzzleLift : 1.5f, true, &muzzlePos, &muzzleOri);
+		FVector bDir = muzzleOri.GetColumnY();
+		if (gAimValid && w->mMode && w->mMode->mRound &&
+		    !w->mMode->mRound->IsBallistic() && !(w->mMode->mRound->mGravity > 0.f) && !(w->mMode->mRound->mUnknown28 > 0.f))
+		{
+			const FVector d = gAimPoint - muzzlePos;
+			const float horiz = sqrtf(d.X * d.X + d.Y * d.Y);
+			if (isfinite(horiz) && horiz >= 1.f)
+			{
+				const float baseYaw = bDir.Azimuth();
+				const float baseEl = bDir.Elevation();
+				const bool hasExplicitDefl = isfinite(w->mMode->mMaxDeflection) && isfinite(w->mMode->mMinDeflection) &&
+				                             w->mMode->mMaxDeflection < w->mMode->mMinDeflection;
+				float wantEl = d.Elevation();
+				float wantYaw = d.Azimuth();
+				if (w->mData && w->mData->mAdjustAim)
+				{
+					if (hasExplicitDefl)
+					{
+						const float elRef = w->mUnknown98 ? 0.f : baseEl;
+						wantEl = CePlayUnitClamp(wantEl, elRef + w->mMode->mMaxDeflection, elRef + w->mMode->mMinDeflection);
+					}
+				}
+				else
+				{
+					float lo = -0.35f, hi = 0.25f;
+					if (hasExplicitDefl)
+					{
+						if (w->mMode->mMaxDeflection < lo) lo = w->mMode->mMaxDeflection;
+						if (w->mMode->mMinDeflection > hi) hi = w->mMode->mMinDeflection;
+					}
+					const float elRef = w->mUnknown98 ? 0.f : baseEl;
+					wantEl = CePlayUnitClamp(wantEl, elRef + lo, elRef + hi);
+					const float dyaw = CePlayUnitClamp(CePlayUnitWrap(wantYaw - baseYaw), -0.09f, 0.09f);
+					wantYaw = CePlayUnitWrap(baseYaw + dyaw);
+				}
+				bDir = FMatrix(wantYaw, wantEl, 0.f).GetColumnY();
+			}
+		}
+		const float bLen = sqrtf(bDir.X * bDir.X + bDir.Y * bDir.Y + bDir.Z * bDir.Z);
+		if (isfinite(bLen) && bLen > 1e-4f)
+		{
+			bDir = bDir * (1.f / bLen);
+			float projDist = gAimValid ? (gAimPoint - muzzlePos).Magnitude() : 120.f;
+			const float maxR = w->GetMaxRange(gAimValid ? gAimPoint : (muzzlePos + bDir * 100.f));
+			if (!isfinite(projDist) || projDist < 12.f) projDist = 12.f;
+			if (isfinite(maxR) && maxR > 12.f && projDist > maxR) projDist = maxR;
+
+			FVector barrelPt = muzzlePos + bDir * projDist;
+			const ULONG ignoreTypes = THING_TYPE_AMMUNITION | THING_TYPE_TREE | THING_TYPE_EXPLOSION;
+			float bOff = 0.f;
+			bool bHit = false;
+			for (int hop = 0; hop < 8 && bOff < projDist; ++hop)
+			{
+				const FVector s0 = muzzlePos + bDir * bOff;
+				const FVector s1 = muzzlePos + bDir * projDist;
+				CWorldLineColReport wlcr;
+				const ECollisionType col = WORLD.FindFirstThingToHitLine(CLine(s0, s1), wpnOwner, &wlcr, FALSE, TRUE, 2, ignoreTypes, TRUE, -1);
+				if (col == kCollideThing && wlcr.mHitThing && isfinite(wlcr.mDistToImpact) && wlcr.mDistToImpact >= 0.f)
+				{
+					if (IsOwnOrAttached(u, wlcr.mHitThing))
+					{
+						bOff += wlcr.mDistToImpact + 0.5f;
+						continue;
+					}
+					barrelPt = s0 + bDir * wlcr.mDistToImpact;
+					bHit = true;
+				}
+				break;
+			}
+			if (!bHit)
+			{
+				const float mArr[3] = {muzzlePos.X, muzzlePos.Y, muzzlePos.Z};
+				const float dArr[3] = {bDir.X, bDir.Y, bDir.Z};
+				float gHit[3] = {0.f, 0.f, 0.f};
+				if (CePlayUnitViewGround(mArr, dArr, projDist, 2.5f, TerrainHeight, NULL, gHit, waterZ))
+					barrelPt = FVector(gHit[0], gHit[1], gHit[2]);
+			}
+			gLastBarrelWorldPt = barrelPt;
+			gLastBarrelValid = true;
+
+			const CViewport *vp = ENGINE.GetViewportForViewpoint(0);
+			if (vp && vp->Width && vp->Height)
+			{
+				const D3DXMATRIX *worldM = (const D3DXMATRIX *)&ENGINE.mWorldMatrices[0];
+				const D3DXMATRIX *viewM = (const D3DXMATRIX *)&ENGINE.mViewMatrices[0];
+				const D3DXMATRIX *projM = (const D3DXMATRIX *)&ENGINE.mProjectionMatrices[0];
+				D3DXVECTOR3 wvPt(barrelPt.X, barrelPt.Y, barrelPt.Z), vPt(0.f, 0.f, 0.f);
+				D3DXMATRIX wv;
+				D3DXMatrixMultiply(&wv, worldM, viewM);
+				D3DXVec3TransformCoord(&vPt, &wvPt, &wv);
+				if (isfinite(vPt.z) && vPt.z > 0.5f)
+				{
+					D3DVIEWPORT9 dvp = {DWORD(vp->X), DWORD(vp->Y), DWORD(vp->Width), DWORD(vp->Height), 0.f, 1.f};
+					D3DXVECTOR3 scr(0.f, 0.f, 0.f);
+					D3DXVec3Project(&scr, &wvPt, &dvp, projM, viewM, worldM);
+					if (isfinite(scr.x) && isfinite(scr.y) && isfinite(scr.z) && scr.z >= 0.f && scr.z <= 1.f)
+					{
+						out->barrelPipperValid = true;
+						out->barrelPipperX = scr.x;
+						out->barrelPipperY = scr.y;
+						const float cx = float(vp->X) + float(vp->Width) * 0.5f;
+						const float cy = float(vp->Y) + float(vp->Height) * 0.5f;
+						out->barrelOnTarget = hypotf(scr.x - cx, scr.y - cy) <= 12.f;
+					}
+				}
+			}
+		}
+	}
+
+	gHudTelFrame = frame;
+	gHudTelValid = true;
+	gHudTelCache = *out;
 	return true;
 }
 
@@ -3861,6 +5158,13 @@ extern "C" int PortCePlayUnitIsDriven(const void *unit)
 {
 	if (!gDriving || !unit || unit != (const void *)gUnit || GAME.GetCurrentLevel() != gLevel) return 0;
 	return 1;
+}
+
+extern "C" void *PortCePlayUnitControlled(void)
+{
+	if (!gDriving || !gUnit || GAME.GetCurrentLevel() != gLevel) return NULL;
+	CUnit *unit = Held();
+	return (unit && unit == gUnit && !unit->IsDying()) ? (void *)unit : NULL;
 }
 
 extern "C" int PortCePlayUnitInvertSides(void)
@@ -5015,12 +6319,13 @@ void DrawBallisticArcWorld(CUnit *u, LPDIRECT3DDEVICE9 dev, int viewpoint)
 		             tang.X * toCam.Y - tang.Y * toCam.X);
 		const float sl = sqrtf(side.X * side.X + side.Y * side.Y + side.Z * side.Z);
 		const float dist = sqrtf(toCam.X * toCam.X + toCam.Y * toCam.Y + toCam.Z * toCam.Z);
-		const float halfW = 0.24f + (dist > 20.f ? (dist - 20.f) * 0.0045f : 0.f);
+		const float frac = float(i) / float(n - 1);
+		const float muzzleTaper = 0.38f + 0.62f * (frac < 0.25f ? (frac / 0.25f) : 1.0f);
+		const float halfW = (0.19f + (dist > 22.f ? (dist - 22.f) * 0.0038f : 0.f)) * muzzleTaper;
 		if (sl > 1e-4f) side = side * (halfW / sl);
 		else side = FVector(halfW, 0.f, 0.f);
-		const float frac = float(i) / float(n - 1);
 		const DWORD baseRgb = (frac > 0.80f) ? (pal.arcImpact & 0x00ffffffu) : (pal.arcMain & 0x00ffffffu);
-		const DWORD alpha = (i == 0) ? 0x60u : (frac > 0.85f ? 0xe8u : 0xc8u);
+		const DWORD alpha = (frac < 0.12f) ? 0x38u : (frac < 0.28f ? 0x7cu : (frac > 0.85f ? 0xdcu : 0xb4u));
 		const DWORD col = (alpha << 24) | baseRgb;
 		ribbon[i * 2 + 0] = {pt.x - side.X, pt.y - side.Y, pt.z - side.Z, col};
 		ribbon[i * 2 + 1] = {pt.x + side.X, pt.y + side.Y, pt.z + side.Z, col};
@@ -5307,12 +6612,56 @@ bool CePlayUnitTakeDelivery() {
     return false;
 }
 
+// Compensates vertical parallax in CWeapon::CalculateDesiredPitch (which computes elevation from ground/root
+// origin rather than the elevated gun barrel emitter) so straight-fire weapons (e.g. Broadsword MBT, Warspite
+// Pulse Laser) pitch down from their actual muzzle height onto the exact aimed point. Azimuth is XY-only.
+FVector CompensateStraightFireAim(const CUnit *unit, const FVector &aim)
+{
+	CUnit *u = const_cast<CUnit *>(unit);
+	CWeapon *w = u ? (u->mCurrentWeapon ? u->mCurrentWeapon : FireWeapon(u, false)) : NULL;
+	if (!w || !w->mMode || !w->mMode->mRound || w->mMode->mRound->IsBallistic())
+		return aim;
+	FVector pitchOrigin = u->GetPos();
+	if (w->mUnknown98)
+		u->Unknown113(&pitchOrigin);
+	FVector muzzlePos;
+	WeaponMuzzle(u, w, gLaw ? gLaw->muzzleLift : 1.5f, false, &muzzlePos, NULL);
+	const float dxo = aim.X - pitchOrigin.X, dyo = aim.Y - pitchOrigin.Y;
+	const float dxm = aim.X - muzzlePos.X,   dym = aim.Y - muzzlePos.Y;
+	const float distO = sqrtf(dxo * dxo + dyo * dyo);
+	const float distM = sqrtf(dxm * dxm + dym * dym);
+	if (!isfinite(distO) || !isfinite(distM) || distO < 1.f || distM < 1.f)
+		return aim;
+	const float compZ = pitchOrigin.Z + (aim.Z - muzzlePos.Z) * (distO / distM);
+	if (!isfinite(compZ) || fabsf(compZ - aim.Z) > 32.f)
+		return aim;
+	return FVector(aim.X, aim.Y, compZ);
+}
+
 // Native turret motion and weapon pitch share the possessed player's fire point.
 // Keep the unit's own turn limits, interpolation and ballistic pitch calculation.
 bool PortCePlayUnitAimPoint(const CUnit* unit, FVector& point) {
-    if (!gDriving || gOnFoot || !gAimValid || !unit || unit != Held() || !Allowed(true)) return false;
-    point = gAimPoint;
+    CUnit *held = Held();
+    if (!gDriving || gOnFoot || !gAimValid || !unit || !held || (unit != held && !IsOwnOrAttached(held, unit)) || !Allowed(true)) return false;
+    point = CompensateStraightFireAim(unit, gAimPoint);
     return true;
+}
+
+// C-linkage hook for CInfantryUnit::Move() strafe guard: true while the local player drives this soldier.
+extern "C" bool PortCePlayUnitOwnsInfantry(const CUnit *u)
+{
+	if (!gDriving || !gOnFoot || !u || u != gUnit) return false;
+	return u == Held() && Allowed(true);
+}
+
+// C-linkage pointer hook for CWarspiteDome::UpdatePitch() and attached child turrets: true for Held() or its attached children.
+extern "C" bool PortCePlayUnitAimPoint(const CUnit *u, FVector *out)
+{
+	if (!out || !gDriving || gOnFoot || !gAimValid || !u || !Allowed(true)) return false;
+	CUnit *held = Held();
+	if (!held || (u != held && !IsOwnOrAttached(held, u))) return false;
+	*out = CompensateStraightFireAim(u, gAimPoint);
+	return true;
 }
 
 bool CePlayUnitOwnsPilot()
@@ -5692,6 +7041,101 @@ void CePlayUnitLevelEnd()
 		fflush(gOut);
 	}
 #endif
+}
+
+bool CePlayUnitTestBenchTake(CUnit *unit, const char **outReason)
+{
+	if (!(PortCeTestBenchActive && PortCeTestBenchActive())) { if (outReason) *outReason = "bench inactive"; return false; }
+	if (!unit) { if (outReason) *outReason = "null unit"; return false; }
+	if (!gConfigured) ReadConfiguration();
+	gWanted = true;
+	return CePlayUnitTakeSelection(CePlayUnitSelectionWorld(), unit, unit->GetThingNumber(), outReason);
+}
+
+bool CePlayUnitTestBenchSetLook(float yawRad, float pitchRad)
+{
+	if (!(PortCeTestBenchActive && PortCeTestBenchActive())) return false;
+	if (!gDriving || !gCamera || !isfinite(yawRad) || !isfinite(pitchRad)) return false;
+	const CePlayUnitLookLaw law = UnitLookLaw();
+	const bool clamped = pitchRad < law.pitchUp || pitchRad > law.pitchDown;
+	gLookYaw = CePlayUnitLookWrap(yawRad);
+	gLookPitch = CePlayUnitClamp(pitchRad, law.pitchUp, law.pitchDown);
+	gMouseQuiet = 0;
+	gHudTelValid = false;
+	return !clamped;
+}
+
+bool CePlayUnitTestBenchAimAnchor(float outAnchor[3])
+{
+	if (!outAnchor || !(PortCeTestBenchActive && PortCeTestBenchActive())) return false;
+	CUnit *u = gDriving ? Held() : NULL;
+	if (!u || !gCamera) return false;
+	CePlayUnitCameraPose pose;
+	if (UnitViewPose(u->GetPos(), pose) && pose.valid)
+	{
+		outAnchor[0] = pose.anchor[0];
+		outAnchor[1] = pose.anchor[1];
+		outAnchor[2] = pose.anchor[2];
+		return true;
+	}
+	return false;
+}
+
+void CePlayUnitTestBenchSetForceFire(bool hold)
+{
+	if (!(PortCeTestBenchActive && PortCeTestBenchActive())) { gBenchForceFire = false; return; }
+	gBenchForceFire = hold;
+}
+
+bool CePlayUnitTestBenchSnapshot(CePlayUnitBenchSnapshot *out)
+{
+	if (!out) return false;
+	memset(out, 0, sizeof(*out));
+	CUnit *u = gDriving ? Held() : NULL;
+	out->driving = gDriving && u != NULL;
+	out->aimValid = gDriving && gAimValid;
+	out->fireState = gFireState;
+	if (!u) return false;
+	const char *uname = (u->GetUnitData() && u->GetUnitData()->mName) ? u->GetUnitData()->mName : u->_GetClassName();
+	snprintf(out->unitName, sizeof(out->unitName), "%s", uname ? uname : "-");
+	CWeapon *w = u->mCurrentWeapon ? u->mCurrentWeapon : FireWeapon(u, false);
+	if (!w && u->mChildren.First())
+		w = PickBestChildWeapon(u, NULL);
+	const char *wname = (w && w->mData && w->mData->mName) ? w->mData->mName : "-";
+	snprintf(out->weaponName, sizeof(out->weaponName), "%s", wname);
+	out->reticlePt[0] = gAimPoint.X; out->reticlePt[1] = gAimPoint.Y; out->reticlePt[2] = gAimPoint.Z;
+	out->muzzlePt[0] = gLastMuzzlePos.X; out->muzzlePt[1] = gLastMuzzlePos.Y; out->muzzlePt[2] = gLastMuzzlePos.Z;
+	if (gLastBarrelValid)
+	{
+		out->barrelPt[0] = gLastBarrelWorldPt.X; out->barrelPt[1] = gLastBarrelWorldPt.Y; out->barrelPt[2] = gLastBarrelWorldPt.Z;
+	}
+	else
+	{
+		out->barrelPt[0] = NAN; out->barrelPt[1] = NAN; out->barrelPt[2] = NAN;
+	}
+	return true;
+}
+
+int CePlayUnitTestBenchUnitVerdict(CUnit *unit, char *outClass, unsigned classCap, char *outReason, unsigned reasonCap)
+{
+	if (outClass && classCap) outClass[0] = 0;
+	if (outReason && reasonCap) outReason[0] = 0;
+	CPlayer *player = GAME.GetPlayer(0);
+	CBattleEngine *engine = player ? player->GetBattleEngine() : NULL;
+	if (!unit || !engine)
+	{
+		if (outClass && classCap) snprintf(outClass, classCap, "-");
+		if (outReason && reasonCap) snprintf(outReason, reasonCap, "no_engine");
+		return 0;
+	}
+	const CePlayUnitFacts f = Facts(unit, engine);
+	const int refusal = CePlayUnitRefusalFor(f);
+	const int kind = CePlayUnitClassFor(f);
+	if (outClass && classCap)
+		snprintf(outClass, classCap, "%s", kind >= 0 ? CePlayUnitClasses()[kind].name : "-");
+	if (outReason && reasonCap)
+		snprintf(outReason, reasonCap, "%s", CePlayUnitRefusalName(refusal));
+	return kind >= 0 ? 1 : 0;
 }
 
 #endif

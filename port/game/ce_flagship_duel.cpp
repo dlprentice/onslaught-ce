@@ -22,6 +22,7 @@
 #include "renderinfo.h"
 #include "squad.h"
 #include "unit.h"
+#include "weapon.h"
 #include "WorldPhysicsManager.h"
 #include "world.h"
 #include "../platform/common/portlog.h"
@@ -70,6 +71,235 @@ bool gCareerSnapshotHeld = false;
 bool gP0StasisApplied = false;
 uint32_t gWaveSerial = 0u;
 
+// Retail "Fenrir Multiplayer" and "Aircarrier" both use 10,000 HP; campaign
+// "Fenrir" has Life=10 behind its nexus gate, so restoring 10,000 HP and
+// clearing mUnknown228 matches Level 888's authentic flagship durability.
+// Because Level 888's flagships patrol ~212-240m apart across the open strait
+// while campaign turret defaults cap at ~100m (and Fenrir's Beam Laser only
+// pitches downward +5 deg), CeFdPhysicsRestore temporarily grants standoff
+// engagement parity and restores every shared physics record cleanly on exit.
+constexpr float kCeFdFenrirHullLife = 10000.0f;
+
+// Saves and restores every shared physics record modified during Flagship Duel
+// so retail campaign and multiplayer levels keep exact stock parameters on exit.
+struct CeFdPhysicsRestore {
+	bool applied;
+	bool hasFenrirLife;
+	float fenrirLife;
+
+	bool hasBeamTurret;
+	float beamMaxTargetRange;
+	float beamTurnRate;
+	float beamTurretTurnRate;
+
+	bool hasBeamMode;
+	float beamMaxTargetHeight;
+	float beamMaxRange;
+
+	bool hasBlasterTurret;
+	float blasterMaxTargetRange;
+	float blasterTurnRate;
+	float blasterTurretTurnRate;
+
+	bool hasBlasterMode;
+	float blasterMaxRange;
+
+	bool hasBlasterRound;
+	float blasterLifeSpan;
+
+	bool hasFenrirGunTurret;
+	float fenrirGunMaxTargetRange;
+
+	bool hasFenrirGunMode;
+	float fenrirGunMaxRange;
+
+	bool hasBullet20Round;
+	float bullet20LifeSpan;
+
+	bool hasFenrirBeamMode;
+	float fenrirBeamMaxRange;
+	float fenrirBeamMaxDeflection;
+
+	void Apply() {
+		CUnitData *fenrir = UPhysicsManager::GetUnitData(const_cast<char *>("Fenrir"));
+		CUnitData *beamTurret = UPhysicsManager::GetComponentData(const_cast<char *>("Carrier Beam Turret"));
+		CWeaponModeData *beamMode = UPhysicsManager::GetWeaponModeData(const_cast<char *>("Carrier Beam Laser"));
+		CUnitData *blasterTurret = UPhysicsManager::GetComponentData(const_cast<char *>("Carrier Blaster Turret"));
+		CWeaponModeData *blasterMode = UPhysicsManager::GetWeaponModeData(const_cast<char *>("Carrier Blaster"));
+		CRoundData *blasterRound = UPhysicsManager::GetRoundData(const_cast<char *>("Blaster"));
+		CUnitData *fenrirGunTurret = UPhysicsManager::GetComponentData(const_cast<char *>("Fenrir Gun Turret"));
+		CWeaponModeData *fenrirGunMode = UPhysicsManager::GetWeaponModeData(const_cast<char *>("Turret Vulcan Cannon Fenrir"));
+		CRoundData *bullet20Round = UPhysicsManager::GetRoundData(const_cast<char *>("Bullet 20mm"));
+		CWeaponModeData *fenrirBeamMode = UPhysicsManager::GetWeaponModeData(const_cast<char *>("Fenrir Beam Laser"));
+
+		if (!applied) {
+			if (fenrir) { hasFenrirLife = true; fenrirLife = fenrir->mUnknownC0; }
+			if (beamTurret) {
+				hasBeamTurret = true;
+				beamMaxTargetRange = beamTurret->mMaxTargetRange;
+				beamTurnRate = beamTurret->mTurnRate;
+				beamTurretTurnRate = beamTurret->mUnknownBC;
+			}
+			if (beamMode) {
+				hasBeamMode = true;
+				beamMaxTargetHeight = beamMode->mUnknown70;
+				beamMaxRange = beamMode->mMaxRange;
+			}
+			if (blasterTurret) {
+				hasBlasterTurret = true;
+				blasterMaxTargetRange = blasterTurret->mMaxTargetRange;
+				blasterTurnRate = blasterTurret->mTurnRate;
+				blasterTurretTurnRate = blasterTurret->mUnknownBC;
+			}
+			if (blasterMode) { hasBlasterMode = true; blasterMaxRange = blasterMode->mMaxRange; }
+			if (blasterRound) { hasBlasterRound = true; blasterLifeSpan = blasterRound->mLifeSpan; }
+			if (fenrirGunTurret) {
+				hasFenrirGunTurret = true;
+				fenrirGunMaxTargetRange = fenrirGunTurret->mMaxTargetRange;
+			}
+			if (fenrirGunMode) { hasFenrirGunMode = true; fenrirGunMaxRange = fenrirGunMode->mMaxRange; }
+			if (bullet20Round) { hasBullet20Round = true; bullet20LifeSpan = bullet20Round->mLifeSpan; }
+			if (fenrirBeamMode) {
+				hasFenrirBeamMode = true;
+				fenrirBeamMaxRange = fenrirBeamMode->mMaxRange;
+				fenrirBeamMaxDeflection = fenrirBeamMode->mMaxDeflection;
+			}
+			applied = true;
+		}
+
+		if (fenrir) fenrir->mUnknownC0 = kCeFdFenrirHullLife;
+		if (beamTurret) {
+			beamTurret->mMaxTargetRange = 280.0f;
+			beamTurret->mTurnRate = 0.05f;
+			beamTurret->mUnknownBC = 0.06f;
+		}
+		if (beamMode) {
+			beamMode->mUnknown70 = 200.0f;
+			beamMode->mMaxRange = 285.0f;
+		}
+		if (blasterTurret) {
+			blasterTurret->mMaxTargetRange = 260.0f;
+			blasterTurret->mTurnRate = 0.06f;
+			blasterTurret->mUnknownBC = 0.08f;
+		}
+		if (blasterMode) blasterMode->mMaxRange = 255.0f;
+		if (blasterRound) blasterRound->mLifeSpan = 5.8f;
+		if (fenrirGunTurret) fenrirGunTurret->mMaxTargetRange = 265.0f;
+		if (fenrirGunMode) fenrirGunMode->mMaxRange = 255.0f;
+		if (bullet20Round) bullet20Round->mLifeSpan = 5.3f;
+		if (fenrirBeamMode) {
+			fenrirBeamMode->mMaxRange = 265.0f;
+			fenrirBeamMode->mMaxDeflection = -0.55f;
+		}
+	}
+
+	void Restore() {
+		if (!applied) return;
+		if (hasFenrirLife) {
+			if (CUnitData *d = UPhysicsManager::GetUnitData(const_cast<char *>("Fenrir")))
+				d->mUnknownC0 = fenrirLife;
+		}
+		if (hasBeamTurret) {
+			if (CUnitData *d = UPhysicsManager::GetComponentData(const_cast<char *>("Carrier Beam Turret"))) {
+				d->mMaxTargetRange = beamMaxTargetRange;
+				d->mTurnRate = beamTurnRate;
+				d->mUnknownBC = beamTurretTurnRate;
+			}
+		}
+		if (hasBeamMode) {
+			if (CWeaponModeData *m = UPhysicsManager::GetWeaponModeData(const_cast<char *>("Carrier Beam Laser"))) {
+				m->mUnknown70 = beamMaxTargetHeight;
+				m->mMaxRange = beamMaxRange;
+			}
+		}
+		if (hasBlasterTurret) {
+			if (CUnitData *d = UPhysicsManager::GetComponentData(const_cast<char *>("Carrier Blaster Turret"))) {
+				d->mMaxTargetRange = blasterMaxTargetRange;
+				d->mTurnRate = blasterTurnRate;
+				d->mUnknownBC = blasterTurretTurnRate;
+			}
+		}
+		if (hasBlasterMode) {
+			if (CWeaponModeData *m = UPhysicsManager::GetWeaponModeData(const_cast<char *>("Carrier Blaster")))
+				m->mMaxRange = blasterMaxRange;
+		}
+		if (hasBlasterRound) {
+			if (CRoundData *r = UPhysicsManager::GetRoundData(const_cast<char *>("Blaster")))
+				r->mLifeSpan = blasterLifeSpan;
+		}
+		if (hasFenrirGunTurret) {
+			if (CUnitData *d = UPhysicsManager::GetComponentData(const_cast<char *>("Fenrir Gun Turret")))
+				d->mMaxTargetRange = fenrirGunMaxTargetRange;
+		}
+		if (hasFenrirGunMode) {
+			if (CWeaponModeData *m = UPhysicsManager::GetWeaponModeData(const_cast<char *>("Turret Vulcan Cannon Fenrir")))
+				m->mMaxRange = fenrirGunMaxRange;
+		}
+		if (hasBullet20Round) {
+			if (CRoundData *r = UPhysicsManager::GetRoundData(const_cast<char *>("Bullet 20mm")))
+				r->mLifeSpan = bullet20LifeSpan;
+		}
+		if (hasFenrirBeamMode) {
+			if (CWeaponModeData *m = UPhysicsManager::GetWeaponModeData(const_cast<char *>("Fenrir Beam Laser"))) {
+				m->mMaxRange = fenrirBeamMaxRange;
+				m->mMaxDeflection = fenrirBeamMaxDeflection;
+			}
+		}
+		std::memset(this, 0, sizeof(*this));
+	}
+};
+
+CeFdPhysicsRestore gPhysicsRestore = {};
+
+void ConfigureVenturerForDuel(CUnit *venturer) {
+	if (!venturer) return;
+	venturer->SetAIState(AI_OFF);
+	venturer->ClearSpawners();
+
+	ListIterator<CActiveReader<CUnit> > children(&venturer->mChildren);
+	for (CActiveReader<CUnit> *child = children.First(); child; child = children.Next()) {
+		CUnit *comp = child->ToRead();
+		if (!comp) continue;
+		comp->ClearSpawners();
+		if (!comp->GetUnitData() || !comp->GetUnitData()->mName) continue;
+		const char *cname = comp->GetUnitData()->mName;
+		if (CeFlagshipDuelWorld::StrEqualsIgnoreCase(cname, "Carrier Beam Turret")) {
+			ListIterator<CWeapon> weapons(&comp->mWeapons);
+			for (CWeapon *w = weapons.First(); w; w = weapons.Next()) {
+				w->mTargetTypes |= THING_TYPE_AIR_UNIT | THING_TYPE_COMPONENT | THING_TYPE_UNKNOWN_04000000;
+			}
+		} else if (CeFlagshipDuelWorld::StrEqualsIgnoreCase(cname, "Carrier Blaster Turret")) {
+			ListIterator<CWeapon> weapons(&comp->mWeapons);
+			for (CWeapon *w = weapons.First(); w; w = weapons.Next()) {
+				w->mTargetTypes |= THING_TYPE_COMPONENT;
+			}
+		}
+	}
+}
+
+void ConfigureFenrirForDuel(CUnit *fenrir) {
+	if (!fenrir) return;
+	fenrir->mUnknown228 = FALSE;
+	fenrir->mLife = kCeFdFenrirHullLife;
+	fenrir->SetAIState(AI_OFF);
+	fenrir->ClearSpawners();
+
+	ListIterator<CActiveReader<CUnit> > children(&fenrir->mChildren);
+	for (CActiveReader<CUnit> *child = children.First(); child; child = children.Next()) {
+		CUnit *comp = child->ToRead();
+		if (!comp) continue;
+		comp->ClearSpawners();
+		if (!comp->GetUnitData() || !comp->GetUnitData()->mName) continue;
+		const char *cname = comp->GetUnitData()->mName;
+		if (CeFlagshipDuelWorld::StrEqualsIgnoreCase(cname, "Fenrir Gun Turret")) {
+			ListIterator<CWeapon> weapons(&comp->mWeapons);
+			for (CWeapon *w = weapons.First(); w; w = weapons.Next()) {
+				w->mTargetTypes |= THING_TYPE_COMPONENT;
+			}
+		}
+	}
+}
+
 struct CeFdQuadVertex {
 	float x, y, z, rhw;
 	unsigned color;
@@ -80,7 +310,8 @@ unsigned LerpArgb(unsigned c0, unsigned c1, float t) {
 	if (t >= 1.0f) return c1;
 	auto ch = [t](unsigned a, unsigned b) -> unsigned {
 		const float v = float(a) + (float(b) - float(a)) * t;
-		return v <= 0.0f ? 0u : (v >= 255.0f ? 255u : unsigned(v + 0.5f));
+		const int iv = int(v + 0.5f);
+		return iv <= 0 ? 0u : (iv >= 255 ? 255u : unsigned(iv));
 	};
 	return (ch((c0 >> 24) & 0xffu, (c1 >> 24) & 0xffu) << 24) |
 	       (ch((c0 >> 16) & 0xffu, (c1 >> 16) & 0xffu) << 16) |
@@ -447,8 +678,10 @@ void ApplyOutcomeHoldProtection() {
 }
 
 void EnforceFlagshipSeparation(CUnit *venturer, CUnit *fenrir) {
-	if (!venturer || !fenrir || venturer->IsDying() || fenrir->IsDying())
+	if (!venturer || !fenrir || venturer->IsDying() || fenrir->IsDying()) {
+		gDirector.ClearFlagshipPositions();
 		return;
+	}
 
 	const FVector vp = venturer->GetPos();
 	const FVector fp = fenrir->GetPos();
@@ -651,6 +884,7 @@ extern "C" int PortCeFlagshipDuelActiveLevel(void) {
 }
 
 extern "C" void PortCeFlagshipDuelCancel(void) {
+	gPhysicsRestore.Restore();
 	gArmed = false;
 	gLoadRefused = false;
 	gPendingReturn = false;
@@ -709,6 +943,8 @@ extern "C" void PortCeFlagshipDuelLevelBegin(int level) {
 		return;
 
 	gP0StasisApplied = false;
+	const bool splitScreen2P = (gMode == CeFlagshipDuelMode::kSplitScreen2P);
+	gPhysicsRestore.Apply();
 
 	// Apply crisp maritime visibility and symmetric perpendicular West sun so
 	// both flagships silhouette cleanly at spawn and neither 2P player faces sun glare.
@@ -720,10 +956,10 @@ extern "C" void PortCeFlagshipDuelLevelBegin(int level) {
 
 	CeFlagshipDuelConfig cfg{};
 	cfg.mode = gMode;
-	cfg.maxAliveEscortsPerSide = (gMode == CeFlagshipDuelMode::kSplitScreen2P) ? 3u : 4u;
+	cfg.maxAliveEscortsPerSide = splitScreen2P ? 3u : 4u;
 	gDirector.Reset(cfg);
 
-	if (gMode == CeFlagshipDuelMode::kSplitScreen2P) {
+	if (splitScreen2P) {
 		GAME.SetPlayerLives(1, cfg.initialLives2P);
 		GAME.SetPlayerLives(2, cfg.initialLives2P);
 		gDirector.UpdatePlayerLives(cfg.initialLives2P, cfg.initialLives2P);
@@ -741,9 +977,11 @@ extern "C" void PortCeFlagshipDuelLevelBegin(int level) {
 		if (h == kCeEntityHandleInvalid) continue;
 		if (defName && CeFlagshipDuelWorld::StrEqualsIgnoreCase(defName, "Aircarrier") &&
 		    venturerH == kCeEntityHandleInvalid) {
+			ConfigureVenturerForDuel(u);
 			venturerH = h;
 		} else if (defName && CeFlagshipDuelWorld::StrEqualsIgnoreCase(defName, "Fenrir") &&
 		           fenrirH == kCeEntityHandleInvalid) {
+			ConfigureFenrirForDuel(u);
 			fenrirH = h;
 		} else if (!u->IsA(THING_TYPE_BATTLE_ENGINE)) {
 			(void)gDirector.RegisterEscort(static_cast<int>(u->GetAllegiance()), h);
@@ -753,11 +991,12 @@ extern "C" void PortCeFlagshipDuelLevelBegin(int level) {
 	gDirector.BeginMatch(venturerH, fenrirH);
 	PortSessionLog(PORT_SESSION_GAME, true,
 	               "flagship_duel: match begun (mode=%s, level=%d, venturer=0x%08x, fenrir=0x%08x)",
-	               (gMode == CeFlagshipDuelMode::kSplitScreen2P) ? "2P" : "1P",
+	               splitScreen2P ? "2P" : "1P",
 	               level, unsigned(venturerH), unsigned(fenrirH));
 }
 
 extern "C" void PortCeFlagshipDuelLevelEnd(int level, int quit) {
+	gPhysicsRestore.Restore();
 	if (!gArmed || level != PortCeFlagshipDuelActiveLevel()) return;
 	gP0StasisApplied = false;
 	gDirector.Reset(CeFlagshipDuelConfig{});
@@ -874,11 +1113,11 @@ extern "C" void PortCeFlagshipDuelTickPre(void) {
 		gDirector.Tick(CLOCK_TICK, CountLiveUnitsInWorld());
 	ApplyOutcomeHoldProtection();
 
-	if (d.advancePatrol) {
-		if (venturer && !venturer->IsDying())
-			venturer->GoToPoint(FVector(d.venturerGoal.x, d.venturerGoal.y, d.venturerGoal.z), FALSE);
-		if (fenrir && !fenrir->IsDying())
-			fenrir->GoToPoint(FVector(d.fenrirGoal.x, d.fenrirGoal.y, d.fenrirGoal.z), FALSE);
+	if (d.advanceVenturerPatrol && venturer && !venturer->IsDying()) {
+		venturer->GoToPoint(FVector(d.venturerGoal.x, d.venturerGoal.y, d.venturerGoal.z), FALSE);
+	}
+	if (d.advanceFenrirPatrol && fenrir && !fenrir->IsDying()) {
+		fenrir->GoToPoint(FVector(d.fenrirGoal.x, d.fenrirGoal.y, d.fenrirGoal.z), FALSE);
 	}
 
 	for (uint32_t i = 0u; i < d.spawnForsetiEscorts; ++i)

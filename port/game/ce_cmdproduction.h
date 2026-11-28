@@ -10,6 +10,7 @@ enum CeFactoryStage { CE_FACTORY_IDLE, CE_FACTORY_QUEUED, CE_FACTORY_LAUNCHING,
 
 static constexpr int kCeMaxStructures = 16;
 static constexpr int kCeMaxStructureOptions = 4;
+static constexpr int kCeMaxStructureQueue = 5;
 
 struct CeFactoryView {
     float x, y;
@@ -24,6 +25,7 @@ struct CeCmdStructureOptionView {
     bool ready;
     bool spawning;
     int remaining; // -1 for infinite, >= 0 otherwise
+    int queuedCount; // active + waiting queue entries for this option
 };
 
 struct CeCmdStructureView {
@@ -40,6 +42,11 @@ struct CeCmdStructureView {
     bool isExercise;
     int lastProductNumber;
     char lastProductName[32];
+    int queueCount;
+    int queueOptions[kCeMaxStructureQueue]; // slot 0 = active build, slots 1..4 = waiting
+    bool hasRally;
+    float rallyX, rallyY;
+    bool isCarrier;
 };
 
 void CeFactoryReset();
@@ -58,6 +65,9 @@ bool CeCmdStructureSelect(int thingNumber);
 void CeCmdStructureClearSelection();
 bool CeCmdStructureQueue(int thingNumber, int optionIndex);
 bool CeCmdStructureCancel(int thingNumber);
+bool CeCmdStructureCancelAt(int thingNumber, int queueSlot);
+bool CeCmdStructureSetRally(int thingNumber, float x, float y);
+bool CeCmdStructureClearRally(int thingNumber);
 bool CeCmdStructureConsumeReady();
 
 class CUnit;

@@ -5,6 +5,7 @@
 #ifdef CE_VERSION
 
 #include "common.h"
+#include "CLIParams.h"
 #include "membuffer.h"
 #include "chunker.h"
 #include "world.h"
@@ -51,6 +52,10 @@ struct SandboxWorldStorage {
 	bool failed;
 	bool venturerReady;
 	bool arenaInstalled;
+	int lightingMode;
+	UBYTE activeSkyCube;
+	UBYTE archiveSkyCube;
+	float *cachedHeightGrid;
 };
 
 SandboxWorldStorage gWorld = {};
@@ -278,6 +283,206 @@ bool PreloadRetailMeshTexture(const char *texName) {
 	return true;
 }
 
+// Preloads all 5 faces of a retail sky cube (cubes\cube%.2d_{cent,up,right,down,left}.tga)
+// with mLevels = 1 so CDXKempyCube::Load -> CDXTexture::FindTexture(..., c=1) resolves them
+// from CDXTexture::mFirst without ever risking FatalFileError when standalone files are absent.
+// Probes candidate texture formats and compressed/uncompressed paths matching BuildTextureFramePath.
+bool PreloadRetailSkyCube(UBYTE cubeIndex) {
+	if (!LT.GetDevice()) return false;
+	static const char *const kFaces[5] = {"cent", "up", "right", "down", "left"};
+	struct SkyFmtCand {
+		ETextureFormat fmt;
+		const char *suffix;
+	};
+	static const SkyFmtCand kFmts[4] = {
+		{TEXFMT_X8R8G8B8, "X8R8G8B8"},
+		{TEXFMT_DXT1,     "DXT1"},
+		{TEXFMT_R5G6B5,   "R5G6B5"},
+		{TEXFMT_A1R5G5B5, "A1R5G5B5"},
+	};
+	const bool wantDxtn = (CLIPARAMS.mDXTNTextures != FALSE);
+
+	// First pass: check whether every face is already loaded or present & valid on disk.
+	bool alreadyLoaded[5] = {};
+	ETextureFormat faceFmt[5] = {};
+	int faceComp[5] = {};
+	for (int f = 0; f < 5; ++f) {
+		char texName[64] = {};
+		std::snprintf(texName, sizeof(texName), "cubes\\cube%.2d_%s.tga",
+		              static_cast<unsigned>(cubeIndex), kFaces[f]);
+		for (CDXTexture *o = CDXTexture::mFirst; o; o = o->CTexture::mNext) {
+			if (stricmp(o->GetName(), texName) == 0 && o->mLevels == 1 && o->mTextures[0] != NULL) {
+				alreadyLoaded[f] = true;
+				break;
+			}
+		}
+		if (!alreadyLoaded[f]) {
+			bool found = false;
+			for (int compPass = 0; compPass < 2 && !found; ++compPass) {
+				const int comp = (compPass == 0) ? 1 : 0;
+				const char *dirPrefix = (wantDxtn && comp != 0)
+					? "data\\resources\\dxtntextures\\"
+					: (comp != 0 ? "data\\resources\\textures\\"
+					             : "data\\resources\\textures\\mustbe_");
+				for (int k = 0; k < 4; ++k) {
+					char diskPath[192] = {};
+					bool exists = false;
+					std::snprintf(diskPath, sizeof(diskPath),
+					              "%scubes%%cube%.2d_%s.tga(0)%s.aya",
+					              dirPrefix, static_cast<unsigned>(cubeIndex), kFaces[f], kFmts[k].suffix);
+					if (VerifyPackedAyaFile(diskPath, &exists) && exists) {
+						faceFmt[f] = kFmts[k].fmt;
+						faceComp[f] = comp;
+						found = true;
+						break;
+					}
+				}
+			}
+			if (!found) return false;
+		}
+	}
+
+	// Second pass: load any face not yet present in CDXTexture::mFirst.
+	for (int f = 0; f < 5; ++f) {
+		if (alreadyLoaded[f]) continue;
+		char texName[64] = {};
+		std::snprintf(texName, sizeof(texName), "cubes\\cube%.2d_%s.tga",
+		              static_cast<unsigned>(cubeIndex), kFaces[f]);
+		CDXTexture *t = new(MEMTYPE_TEXTURE) CDXTexture;
+		if (!t) return false;
+		std::snprintf(t->mName, sizeof(t->mName), "%s", texName);
+		t->mMode = 0;
+		t->mOffsetU = 0.0f;
+		t->mOffsetV = 0.0f;
+		t->mScaleU = 1.0f;
+		t->mScaleV = 1.0f;
+		t->mUnknown94 = -1;
+		t->mRefCount = 0;
+		t->mFormat = faceFmt[f];
+		t->mTexFormat = faceFmt[f];
+		t->mWidth = 0;
+		t->mHeight = 0;
+		t->mLossShift = 0;
+		t->mMipFilter = 0;
+		t->mLevels = 1;
+		t->mResourceLevels = 0;
+		t->mNumFrames = 1;
+		t->mPool = D3DPOOL_MANAGED;
+		t->mCompressible = faceComp[f];
+		t->mDisplayFormat = 0;
+		t->mFlags155 = 0;
+		t->mUnknown155b = 1;
+		t->mLit = FALSE;
+		const HRESULT hr = t->LoadFrame(0);
+		if (FAILED(hr) || !t->mTextures[0]) {
+			t->ForceDelete();
+			return false;
+		}
+		D3DSURFACE_DESC desc;
+		std::memset(&desc, 0, sizeof(desc));
+		if (SUCCEEDED(t->mTextures[0]->GetLevelDesc(0, &desc))) {
+			t->mWidth = static_cast<SINT>(desc.Width);
+			t->mHeight = static_cast<SWORD>(desc.Height);
+		}
+	}
+	return true;
+}
+
+void FillMixerLightmap(int lightingMode, float sunX, float sunY, float sunZ, const float *hGrid) {
+	if (!MIXERMAP.mMap) return;
+	const CeSandboxWorld::LightingPreset &preset = CeSandboxWorld::GetLightingPreset(lightingMode);
+	const float lo = static_cast<float>(preset.lightMin);
+	const float span = static_cast<float>(preset.lightMax - preset.lightMin);
+
+	auto sampleH = [hGrid](int ix, int iy) -> float {
+		if (ix < 0) ix = 0;
+		if (ix > CeSandboxWorld::kCells) ix = CeSandboxWorld::kCells;
+		if (iy < 0) iy = 0;
+		if (iy > CeSandboxWorld::kCells) iy = CeSandboxWorld::kCells;
+		return hGrid ? hGrid[iy * kHeightGridSide + ix]
+		             : CeSandboxWorld::HeightAt(static_cast<float>(ix), static_cast<float>(iy));
+	};
+
+	float slen = std::sqrt(sunX * sunX + sunY * sunY + sunZ * sunZ);
+	float lx = sunX, ly = sunY, lz = sunZ;
+	if (slen > 1e-4f) { lx /= slen; ly /= slen; lz /= slen; }
+
+	for (int y = 0; y < CeSandboxWorld::kCells; ++y) {
+		UBYTE *row = MIXERMAP.mMap + y * CeSandboxWorld::kCells;
+		const int y0 = (y > 0) ? (y - 1) : 0;
+		const int y1 = (y < CeSandboxWorld::kCells - 1) ? (y + 1) : (CeSandboxWorld::kCells - 1);
+		const float dySpan = static_cast<float>(y1 - y0);
+		const float invDy = (dySpan > 0.5f) ? (1.0f / dySpan) : 1.0f;
+		for (int x = 0; x < CeSandboxWorld::kCells; ++x) {
+			if (!hGrid) {
+				row[x] = CeSandboxWorld::ComputeCellLight(x, y, sunX, sunY, sunZ, lightingMode);
+				continue;
+			}
+			const int x0 = (x > 0) ? (x - 1) : 0;
+			const int x1 = (x < CeSandboxWorld::kCells - 1) ? (x + 1) : (CeSandboxWorld::kCells - 1);
+			const float dxSpan = static_cast<float>(x1 - x0);
+			const float dzdx = (sampleH(x1, y) - sampleH(x0, y)) / ((dxSpan > 0.5f) ? dxSpan : 1.0f);
+			const float dzdy = (sampleH(x, y1) - sampleH(x, y0)) * invDy;
+			float nx = dzdx, ny = dzdy, nz = -1.0f;
+			const float nlen = std::sqrt(nx * nx + ny * ny + nz * nz);
+			if (nlen > 1e-4f) { nx /= nlen; ny /= nlen; nz /= nlen; }
+			float ndotl = nx * lx + ny * ly + nz * lz;
+			if (ndotl < 0.0f) ndotl = 0.0f;
+			if (ndotl > 1.0f) ndotl = 1.0f;
+			const int shade = static_cast<int>(lo + ndotl * span + 0.5f);
+			const int clamped = shade < static_cast<int>(preset.lightMin)
+			                        ? static_cast<int>(preset.lightMin)
+			                        : (shade > static_cast<int>(preset.lightMax)
+			                               ? static_cast<int>(preset.lightMax)
+			                               : shade);
+			row[x] = static_cast<UBYTE>(clamped);
+		}
+	}
+}
+
+void FinalizeHeightFieldLighting();
+
+void ApplyHeightFieldPreset(int lightingMode, UBYTE targetSkyCube, UBYTE targetWaterSet) {
+	const CeSandboxWorld::LightingPreset &preset = CeSandboxWorld::GetLightingPreset(lightingMode);
+	std::memset(&MAP.mHFP, 0, sizeof(MAP.mHFP));
+	MAP.mHFP.Fog = preset.fog;
+	MAP.mHFP.Sun = preset.sun;
+	MAP.mHFP.AntiSun = preset.antiSun;
+	const DWORD sunReflect = preset.sunReflect;
+	std::memcpy(&MAP.mHFP.mUnknown0c[0], &sunReflect, sizeof(sunReflect));
+	MAP.mHFP.Ambient = preset.ambient;
+	MAP.mHFP.mUnknown18[0] = targetSkyCube;
+	MAP.mHFP.mUnknown18[1] = 1;
+	MAP.mHFP.mUnknown18[2] = 129;
+	MAP.mHFP.mUnknown18[3] = 255;
+	MAP.mHFP.mUnknown18[4] = 0;
+	MAP.mHFP.mUnknown18[5] = targetWaterSet;
+	MAP.mHFP.FogDensity = preset.fogDensity;
+	const DWORD waterCol = preset.waterCol;
+	std::memcpy(&MAP.mHFP.mUnknown24[0], &waterCol, sizeof(waterCol));
+	MAP.mHFP.VisibleSun = true;
+	MAP.mHFP.SunPosX = preset.sunPosX;
+	MAP.mHFP.SunPosY = preset.sunPosY;
+	MAP.mHFP.SunPosZ = preset.sunPosZ;
+	FinalizeHeightFieldLighting();
+}
+
+void SwitchKempyCubeSafely(UBYTE currentCube, UBYTE targetCube) {
+	CDXKempyCube *kc = EngineMediaAccess::KempyCube();
+	if (currentCube != targetCube || (kc && !kc->mTextures[0])) {
+		if (kc) {
+			for (int i = 0; i < 5; ++i) {
+				if (kc->mTextures[i]) {
+					kc->mTextures[i]->Release();
+					kc->mTextures[i] = NULL;
+				}
+			}
+		}
+		ENGINE.SetKempyCube(targetCube);
+	}
+	gWorld.activeSkyCube = targetCube;
+}
+
 bool LoadRetailMeshFromStandaloneAya(const char *meshName, int32_t runtimeId) {
 	if (!meshName || !meshName[0]) return false;
 	if (CMesh::FindLoadedUnique(meshName) != NULL) return true;
@@ -349,7 +554,7 @@ void FinalizeHeightFieldLighting() {
 //   0 = grass (central valley), 1 = grey granite stone (cliffs, ridges & Citadel terrace),
 //   2 = pale coastal sand (shoreline & harbor seabed), 5 = dark basalt asphalt (roads,
 //   grand ramp, faction HQ aprons, and contested capture node pads).
-bool BuildProceduralMixerMap(float sunX, float sunY, float sunZ, const float *hGrid) {
+bool BuildProceduralMixerMap(int lightingMode, float sunX, float sunY, float sunZ, const float *hGrid) {
 	MIXERMAP.Destroy();
 	MIXERMAP.mSlots = new(MEMTYPE_MIXERMAP) SMixerSlot[MIXER_MAP_SLOTS];
 	MIXERMAP.mMap = new(MEMTYPE_MIXERMAP) UBYTE[MIXER_MAP_SIZE];
@@ -367,36 +572,7 @@ bool BuildProceduralMixerMap(float sunX, float sunY, float sunZ, const float *hG
 		             : CeSandboxWorld::HeightAt(static_cast<float>(ix), static_cast<float>(iy));
 	};
 
-	float slen = std::sqrt(sunX * sunX + sunY * sunY + sunZ * sunZ);
-	float lx = sunX, ly = sunY, lz = sunZ;
-	if (slen > 1e-4f) { lx /= slen; ly /= slen; lz /= slen; }
-
-	for (int y = 0; y < CeSandboxWorld::kCells; ++y) {
-		UBYTE *row = MIXERMAP.mMap + y * CeSandboxWorld::kCells;
-		const int y0 = (y > 0) ? (y - 1) : 0;
-		const int y1 = (y < CeSandboxWorld::kCells - 1) ? (y + 1) : (CeSandboxWorld::kCells - 1);
-		const float dySpan = static_cast<float>(y1 - y0);
-		const float invDy = (dySpan > 0.5f) ? (1.0f / dySpan) : 1.0f;
-		for (int x = 0; x < CeSandboxWorld::kCells; ++x) {
-			if (!hGrid) {
-				row[x] = CeSandboxWorld::ComputeCellLight(x, y, sunX, sunY, sunZ);
-				continue;
-			}
-			const int x0 = (x > 0) ? (x - 1) : 0;
-			const int x1 = (x < CeSandboxWorld::kCells - 1) ? (x + 1) : (CeSandboxWorld::kCells - 1);
-			const float dxSpan = static_cast<float>(x1 - x0);
-			const float dzdx = (sampleH(x1, y) - sampleH(x0, y)) / ((dxSpan > 0.5f) ? dxSpan : 1.0f);
-			const float dzdy = (sampleH(x, y1) - sampleH(x, y0)) * invDy;
-			float nx = dzdx, ny = dzdy, nz = -1.0f;
-			const float nlen = std::sqrt(nx * nx + ny * ny + nz * nz);
-			if (nlen > 1e-4f) { nx /= nlen; ny /= nlen; nz /= nlen; }
-			float ndotl = nx * lx + ny * ly + nz * lz;
-			if (ndotl < 0.0f) ndotl = 0.0f;
-			if (ndotl > 1.0f) ndotl = 1.0f;
-			const int shade = static_cast<int>(14.0f + ndotl * 16.0f + 0.5f);
-			row[x] = static_cast<UBYTE>(shade < 14 ? 14 : (shade > 30 ? 30 : shade));
-		}
-	}
+	FillMixerLightmap(lightingMode, sunX, sunY, sunZ, hGrid);
 
 	auto computeWeights = [&sampleH](int ix, int iy, float &wSand, float &wRock, float &wAsphalt) {
 		const float wx = static_cast<float>(ix);
@@ -500,6 +676,10 @@ extern "C" void PortCeLivingSandboxDropWorld(void) {
 	if (gWorld.arenaInstalled) {
 		MAP.mGeometryLoaded = FALSE;
 		MAP.mPropertiesLoaded = FALSE;
+	}
+	if (gWorld.cachedHeightGrid) {
+		std::free(gWorld.cachedHeightGrid);
+		gWorld.cachedHeightGrid = NULL;
 	}
 	std::memset(&gWorld, 0, sizeof(gWorld));
 }
@@ -609,6 +789,11 @@ extern "C" void PortCeLivingSandboxInstallArena(void) {
 
 	const UBYTE archiveSkyCube = MAP.mHFP.mUnknown18[0];
 	const UBYTE archiveWaterSet = MAP.mHFP.mUnknown18[5];
+	gWorld.archiveSkyCube = archiveSkyCube;
+	if (gWorld.cachedHeightGrid) {
+		std::free(gWorld.cachedHeightGrid);
+		gWorld.cachedHeightGrid = NULL;
+	}
 
 	MAP.CHeightField::Shutdown();
 	MAP.mHeightData = new(MEMTYPE_HEIGHTFIELD) SWORD[CeSandboxWorld::kHeightSamples];
@@ -646,38 +831,28 @@ extern "C" void PortCeLivingSandboxInstallArena(void) {
 	MAP.mHeightScale = CeSandboxWorld::kHeightScale;
 	MAP.mWaterLevel = CeSandboxWorld::kWaterLevel;
 
-	// Cool moonlit night atmosphere aligned with the starry 700_res_PC.aya skybox
-	// and Sanctuary Citadel's south-east moon key, keeping clear sightlines across the valley.
-	const UBYTE targetSkyCube = static_cast<UBYTE>(CeSandboxWorld::kSkyCubeIndex);
+	// Crisp golden-hour / late-afternoon clear daylight by default (with optional
+	// live cycling to Sunset / Night via Sandbox Toybox). Preload standalone coastal
+	// sky cube before SetKempyCube, falling back cleanly to the archive's loaded sky cube.
+	gWorld.lightingMode = CeSandboxWorld::kLightDaylight;
+	const CeSandboxWorld::LightingPreset &dayPreset = CeSandboxWorld::GetLightingPreset(gWorld.lightingMode);
+	UBYTE targetSkyCube = dayPreset.skyCubeIndex;
+	if (targetSkyCube != archiveSkyCube && !PreloadRetailSkyCube(targetSkyCube)) {
+		targetSkyCube = archiveSkyCube;
+	}
 	const UBYTE targetWaterSet = static_cast<UBYTE>(CeSandboxWorld::kWaterSetIndex);
-	std::memset(&MAP.mHFP, 0, sizeof(MAP.mHFP));
-	MAP.mHFP.Fog = 0xff1a2436u;
-	MAP.mHFP.Sun = 0xff8fa6d0u;
-	MAP.mHFP.AntiSun = 0xff141c2eu;
-	const DWORD sunReflect = 0xff9cb4dcu;
-	std::memcpy(&MAP.mHFP.mUnknown0c[0], &sunReflect, sizeof(sunReflect));
-	MAP.mHFP.Ambient = 0xff1c2438u;
-	MAP.mHFP.mUnknown18[0] = targetSkyCube;
-	MAP.mHFP.mUnknown18[1] = 1;
-	MAP.mHFP.mUnknown18[2] = 129;
-	MAP.mHFP.mUnknown18[3] = 255;
-	MAP.mHFP.mUnknown18[4] = 0;
-	MAP.mHFP.mUnknown18[5] = targetWaterSet;
-	MAP.mHFP.FogDensity = 0.0014f;
-	const DWORD waterCol = 0xff0f243cu;
-	std::memcpy(&MAP.mHFP.mUnknown24[0], &waterCol, sizeof(waterCol));
-	MAP.mHFP.VisibleSun = true;
-	MAP.mHFP.SunPosX = 0.620f;
-	MAP.mHFP.SunPosY = -0.500f;
-	MAP.mHFP.SunPosZ = -0.604f;
+	ApplyHeightFieldPreset(gWorld.lightingMode, targetSkyCube, targetWaterSet);
 
-	FinalizeHeightFieldLighting();
 	gActiveHeightGrid = hGrid;
 	RefreshProceduralMapExtents();
 	gActiveHeightGrid = NULL;
-	const bool mixerOk = BuildProceduralMixerMap(MAP.mHFP.SunPosX, MAP.mHFP.SunPosY, MAP.mHFP.SunPosZ, hGrid);
-	std::free(hGrid);
+	const bool mixerOk = BuildProceduralMixerMap(gWorld.lightingMode, MAP.mHFP.SunPosX, MAP.mHFP.SunPosY, MAP.mHFP.SunPosZ, hGrid);
+	gWorld.cachedHeightGrid = hGrid;
 	if (!mixerOk) {
+		if (gWorld.cachedHeightGrid) {
+			std::free(gWorld.cachedHeightGrid);
+			gWorld.cachedHeightGrid = NULL;
+		}
 		gWorld.failed = true;
 		PortCeLivingSandboxSetMessage("Living Sandbox could not allocate terrain blend memory. Your career is unchanged.");
 		return;
@@ -686,18 +861,7 @@ extern "C" void PortCeLivingSandboxInstallArena(void) {
 	// ENGINE.Deserialize -> MAP.Deserialize already loaded archiveSkyCube & archiveWaterSet.
 	// Avoid redundant SetKempyCube/SetWater calls (and release existing face textures / shaders /
 	// VBufTexture before switching) so transitioning in/out of Living Sandbox leaks zero resources.
-	CDXKempyCube *kc = EngineMediaAccess::KempyCube();
-	if (archiveSkyCube != targetSkyCube || (kc && !kc->mTextures[0])) {
-		if (kc) {
-			for (int i = 0; i < 5; ++i) {
-				if (kc->mTextures[i]) {
-					kc->mTextures[i]->Release();
-					kc->mTextures[i] = NULL;
-				}
-			}
-		}
-		ENGINE.SetKempyCube(targetSkyCube);
-	}
+	SwitchKempyCubeSafely(archiveSkyCube, targetSkyCube);
 	CDXWater *water = EngineMediaAccess::Water();
 	if (archiveWaterSet != targetWaterSet || (water && !water->mReflection)) {
 		if (water) {
@@ -717,8 +881,38 @@ extern "C" void PortCeLivingSandboxInstallArena(void) {
 	gWorld.arenaInstalled = true;
 
 	PortSessionLog(PORT_SESSION_GAME, false,
-	               "living sandbox theater installed: 512x512 multi-biome, water %.1f, citadel Z=%.1f",
+	               "living sandbox theater installed: 512x512 multi-biome (%s, sky=%u req=%u archive=%u), water %.1f, citadel Z=%.1f",
+	               dayPreset.name, static_cast<unsigned>(targetSkyCube),
+	               static_cast<unsigned>(dayPreset.skyCubeIndex), static_cast<unsigned>(archiveSkyCube),
 	               MAP.mWaterLevel, CeSandboxWorld::kCitadelFloorZ);
+}
+
+extern "C" int PortCeLivingSandboxGetLightingMode(void) {
+	return CeSandboxWorld::NormalizeLightingMode(gWorld.lightingMode);
+}
+
+extern "C" bool PortCeLivingSandboxSetLightingMode(int mode) {
+	if (!PortCeLivingSandboxActive() || !gWorld.arenaInstalled) return false;
+	const int norm = CeSandboxWorld::NormalizeLightingMode(mode);
+	const CeSandboxWorld::LightingPreset &preset = CeSandboxWorld::GetLightingPreset(norm);
+	UBYTE targetCube = preset.skyCubeIndex;
+	if (targetCube != gWorld.archiveSkyCube && !PreloadRetailSkyCube(targetCube)) {
+		targetCube = gWorld.archiveSkyCube;
+	}
+	const UBYTE prevCube = gWorld.activeSkyCube;
+	const UBYTE waterSet = static_cast<UBYTE>(CeSandboxWorld::kWaterSetIndex);
+	ApplyHeightFieldPreset(norm, targetCube, waterSet);
+	FillMixerLightmap(norm, MAP.mHFP.SunPosX, MAP.mHFP.SunPosY, MAP.mHFP.SunPosZ, gWorld.cachedHeightGrid);
+	SwitchKempyCubeSafely(prevCube, targetCube);
+	if (ENGINE.GetLandscape()) {
+		ENGINE.GetLandscape()->UpdateArea(0, 0, CeSandboxWorld::kCells - 1, CeSandboxWorld::kCells - 1, FALSE);
+	}
+	gWorld.lightingMode = norm;
+	PortSessionLog(PORT_SESSION_GAME, false,
+	               "living sandbox lighting switched: %s (sky=%u req=%u)",
+	               preset.name, static_cast<unsigned>(targetCube),
+	               static_cast<unsigned>(preset.skyCubeIndex));
+	return true;
 }
 
 extern "C" bool PortCeLivingSandboxPreloadMeshes(void) {
@@ -806,6 +1000,11 @@ extern "C" bool PortCeLivingSandboxPreloadMeshes(void) {
 	PortSessionLog(PORT_SESSION_GAME, false,
 	               "living sandbox support meshes: %u of %u loaded", supportLoaded,
 	               static_cast<unsigned>(CeSandboxWorld::kSupportMeshCount));
+
+	// Optionally pre-warm Daylight & Sunset standalone sky cubes so live Toybox
+	// lighting cycles switch cleanly with zero stall. Never refuses the level.
+	(void)PreloadRetailSkyCube(static_cast<UBYTE>(CeSandboxWorld::kSkyCubeIndex));
+	(void)PreloadRetailSkyCube(static_cast<UBYTE>(CeSandboxWorld::kSkyCubeSunset));
 	return true;
 }
 

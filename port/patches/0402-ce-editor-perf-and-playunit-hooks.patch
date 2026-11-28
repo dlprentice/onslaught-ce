@@ -1,0 +1,101 @@
+--- a/game.cpp
++++ b/game.cpp
+@@ -1922,7 +1922,8 @@
+ 	{
+ 		CeLandscapeSyncWaterReflection(ENGINE.GetLandscape());
+ 		if (ENGINE.GetLandscape()->mMirrorTexture && ENGINE.GetLandscape()->mDepthSurface &&
++			!PortCeEditorSkipHeavyPasses() &&
+ 			CeWaterReflectionActiveRes() > 0u &&
+ 			mirror.Begin(ENGINE.GetLandscape()->mMirrorTexture))
+ 		{
+ 			gMirrorPass = true;
+--- a/DXShadows.cpp
++++ b/DXShadows.cpp
+@@ -31,8 +31,10 @@
+ #include "../platform/common/reflection_quality.h"
++extern "C" bool PortCeEditorSkipHeavyPasses(void) __attribute__((weak));	// patch 0402: ce_editor.cpp, skip heavy RTT passes while paused in Map Editor
+ static inline bool CeDynamicShadowsSuppressed()
+ {
+ 	extern bool PortCeLayer();
+-	return PortCeLayer() && CePolicyIsSplitViewport();
++	return (PortCeLayer() && CePolicyIsSplitViewport()) ||
++		(PortCeEditorSkipHeavyPasses && PortCeEditorSkipHeavyPasses());
+ }
+ #endif
+ 						// FUNCTION: 0x00551d90 init:ID_FMATRIX
+--- a/DXWater.cpp
++++ b/DXWater.cpp
+@@ -26,6 +26,7 @@
+ #include	"CLIParams.h"
+ #ifdef CE_VERSION
+ #include "../platform/common/reflection_quality.h"
++extern "C" bool PortCeEditorSkipHeavyPasses(void) __attribute__((weak));	// patch 0402: ce_editor.cpp, disable mirror shader while paused editor skips mirror RTT
+ #endif
+ 
+ CRenderMethod	WATER_METHOD("water_method", 3);		// 009cc1c0
+@@ -534,7 +535,8 @@
+ 	const bool ceF1Kill = PLATFORM.KeyOn(DIK_F1);
+ #endif
+ #ifdef CE_VERSION
+-	WATER_USE_SHADER = CePolicyFullDetailShading() && sPixelShader && sShader && ENGINE.GetLandscape() &&
++	WATER_USE_SHADER = CePolicyFullDetailShading() && !(PortCeEditorSkipHeavyPasses && PortCeEditorSkipHeavyPasses()) &&
++		sPixelShader && sShader && ENGINE.GetLandscape() &&
+ #else
+ 	WATER_USE_SHADER = !GAME.IsMultiplayer() && sPixelShader && sShader && ENGINE.GetLandscape() &&
+ #endif
+--- a/Infantry.cpp
++++ b/Infantry.cpp
+@@ -24,6 +24,10 @@
+ 
+ #include "CollisionSeekingInfantryBloke.h"
+ 
++#ifdef CE_VERSION
++extern "C" bool PortCePlayUnitOwnsInfantry(const CUnit *u) __attribute__((weak));
++#endif
++
+ // FUNCTION: 0x00488ac0 init:ZERO_FVECTOR
+ // FUNCTION: 0x00488ae0 init:ID_FMATRIX
+ 
+@@ -177,7 +181,12 @@
+ 	SUPERTYPE::Move();
+ 
+ 	// it runs the way it faces
++#ifdef CE_VERSION
++	const BOOL cePlayerFoot = (PortCePlayUnitOwnsInfantry && PortCePlayUnitOwnsInfantry(this)) ? TRUE : FALSE;
++	if ((mUnknown110) && (!(mFlags & TF_DYING)) && (!cePlayerFoot))
++#else
+ 	if ((mUnknown110) && (!(mFlags & TF_DYING)))
++#endif
+ 	{
+ 		float	speed = mVelocity.MagnitudeXY();
+ 		FVector	v;
+--- a/WarspiteDome.cpp
++++ b/WarspiteDome.cpp
+@@ -14,6 +14,10 @@
+ #include "eventmanager.h"
+ 
+ #include <string.h>
++
++#ifdef CE_VERSION
++extern "C" bool PortCePlayUnitAimPoint(const CUnit *u, FVector *out) __attribute__((weak));
++#endif
+ 
+ // FUNCTION: 0x005046f0 init:ZERO_FVECTOR
+ // FUNCTION: 0x00504710 init:ID_FMATRIX
+@@ -115,6 +119,16 @@
+ 		return;
+ 
+ 	CUnit	*target;
++#ifdef CE_VERSION
++	FVector	ceAim;
++	if (PortCePlayUnitAimPoint && PortCePlayUnitAimPoint(this, &ceAim))
++	{
++		if (mCurrentWeapon && mCurrentWeapon->mMode && mCurrentWeapon->mMode->mRound)
++			mUnknownEC = mCurrentWeapon->CalculateDesiredPitch(ceAim);
++		mUnknown20C = EVENT_MANAGER.GetTime() + 1.0f;
++	}
++	else
++#endif
+ 	if ((mAI) && (target = mAI->mTarget.ToRead()))
+ 	{
+ 		if (mCurrentWeapon)

@@ -4,6 +4,7 @@
 
 #include <stddef.h>
 #include "ce_hold.h"
+#include "ce_project.h"
 
 // The native editor keeps authoring state separate from actors and careers.
 // A source name is an existing object's exact project binding, not a display-name lookup.
@@ -106,6 +107,20 @@ bool CeEditorFitView(const CeEditorPoint* points, int count, const CeEditorBound
 // Keep the view's focus inside the bounds and its distance within the level's size.
 void CeEditorClampView(const CeEditorBounds& bounds, CeEditorPoint* focus, float* distance);
 
+// Installed single-player level catalog (Episodes 1-8 + 1P Bonus) for the full-level picker.
+enum { CeEditorLevelGroupBonus = 9, CeEditorLevelCatalogMax = 64 };
+struct CeEditorLevelEntry {
+    int level;
+    int group;          // 1..8 = Episode 1..8, CeEditorLevelGroupBonus (9) = Bonus
+    char code[16];      // e.g. "2.21", "1.00", "2.01", "9.01"
+    char name[64];      // localized level name (or clean fallback)
+    char groupName[48]; // localized episode name or "Bonus"
+    bool installed;     // true when data/resources/NNN_res_PC.aya exists on disk
+};
+bool CeEditorIsKnownSinglePlayerLevel(int level);
+bool CeEditorLevelInstalledInDir(const char* gameDir, int level);
+int CeEditorListLevelsInDir(const char* gameDir, CeEditorLevelEntry* out, int capacity);
+
 class CCareer;
 class CCamera;
 class IRenderableThing;
@@ -143,6 +158,15 @@ int PortCeEditorMenuReturn();
 bool PortCeEditorMousePixels();
 bool PortCeEditorKey(unsigned key, bool repeat);
 bool PortCeEditorSuppressFlightHud();
+// Skyward performance hooks for renderer patches (port/patches/ & model_quality.cpp):
+// SkipHeavyPasses: true only while paused in active Map Editor authoring (never during F5 playtest or My Missions).
+// ForceLod: true when actively authoring from skyward camera distance (gEditorDistance > 140.0f).
+extern "C" bool PortCeEditorSkipHeavyPasses(void);
+extern "C" bool PortCeEditorForceLod(void);
+// Full installed single-player level picker enumeration (Episodes 1-8 + Bonus, verified on disk).
+extern "C" int PortCeEditorListLevels(CeEditorLevelEntry* out, int capacity);
+extern "C" bool PortCeEditorLevelInstalled(int level);
+
 // Only the parked editor's live, bound placements use current translation for drawing.
 // The actor and its previous simulation transform are never modified by this query.
 bool PortCeEditorDrawPosition(const IRenderableThing* thing, FVector* position);

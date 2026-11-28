@@ -20,6 +20,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 RULES_H = ROOT / "port/game/ce_playunit_rules.h"
 TACTICS_H = ROOT / "port/game/ce_playunit_tactics.h"
+CAMERA_H = ROOT / "port/game/ce_playunit_camera.h"
 CMD_HUD_H = ROOT / "port/game/ce_cmd_hud.h"
 PLAYUNIT_CPP = ROOT / "port/game/ce_playunit.cpp"
 PLAYUNIT_HUD_CPP = ROOT / "port/game/ce_playunit_hud.cpp"
@@ -28,6 +29,7 @@ PATCH_0358 = ROOT / "port/patches/0358-ce-playunit-class-hooks.patch"
 DRIVER = r'''// SPDX-License-Identifier: GPL-3.0-only
 #include "ce_playunit_rules.h"
 #include "ce_playunit_tactics.h"
+#include "ce_playunit_camera.h"
 #include "ce_cmd_hud.h"
 
 #include <cmath>
@@ -760,6 +762,105 @@ static void CheckInfantry1PWeaponsAndManualSwitching()
 	}
 }
 
+static void CheckOverhaulFeatures()
+{
+	// 1. CE_PLAYUNIT_CLASS_MECH eligibility, verb, 1P offset, and WALKER HUD readout
+	{
+		CePlayUnitFacts mech = {};
+		mech.friendly = true;
+		mech.alive = true;
+		mech.armed = true;
+		mech.mech = true;
+		mech.family = CE_PLAYUNIT_FAMILY_WALKER;
+		Require(CePlayUnitClassFor(mech) == CE_PLAYUNIT_CLASS_MECH, "mech: friendly armed walker eligible");
+		Require(CePlayUnitRefusalFor(mech) == CE_PLAYUNIT_TAKE_OK, "mech: take ok");
+		Require(std::strcmp(CePlayUnitControlVerb(CE_PLAYUNIT_CLASS_MECH), "Piloting") == 0, "mech: control verb Piloting");
+		float off[3] = {};
+		CePlayUnitFirstPersonEyeAdjust(CE_PLAYUNIT_CLASS_MECH, 8.f, off);
+		Require(off[1] > 0.f && off[2] < 0.f, "mech: 1P visor offset forward and above root");
+		CePlayUnitHudTelemetry mt = {};
+		mt.valid = true; mt.classId = CE_PLAYUNIT_CLASS_MECH; mt.hullPct = 88;
+		std::snprintf(mt.weaponName, sizeof(mt.weaponName), "Plasma Cannon");
+		char h[48], l1[64], l2[64], act[48];
+		CePlayUnitFormatClassHud(mt, h, l1, l2, act);
+		Require(std::strcmp(h, "WALKER") == 0 && std::strstr(l1, "Plasma Cannon") != NULL, "mech: WALKER HUD readout");
+	}
+
+	// 2. Aircraft & Carrier camera laws never collapse trailing arm when looking steeply upward
+	{
+		const float lo[3] = {-3.f, -4.f, -2.f}, hi[3] = {3.f, 4.f, 2.f};
+		CePlayUnitCameraRig airRig = {}, vehRig = {}, carRig = {};
+		Require(CePlayUnitCameraBuild(&airRig, lo, hi, CePlayUnitCameraAircraftLaw(), NULL), "cam: build aircraft rig");
+		Require(CePlayUnitCameraBuild(&vehRig, lo, hi, CePlayUnitCameraVehicleLaw(), NULL), "cam: build vehicle rig");
+		const float clo[3] = {-20.f, -50.f, -15.f}, chi[3] = {20.f, 50.f, 15.f};
+		Require(CePlayUnitCameraBuild(&carRig, clo, chi, CePlayUnitCameraCarrierLaw(), NULL), "cam: build carrier rig");
+		CePlayUnitCameraState st = {};
+		CePlayUnitCameraReset(&st, 1u, kCePlayUnitCameraWide);
+		const float place[3] = {256.f, 256.f, -40.f};
+		CePlayUnitCameraPose airUp = {}, vehUp = {}, carUp = {};
+		Require(CePlayUnitCameraPoseFor(st, airRig, place, 0.f, -0.75f, NULL, NULL, &airUp), "cam: aircraft steep pitch-up pose");
+		Require(CePlayUnitCameraPoseFor(st, vehRig, place, 0.f, -0.75f, NULL, NULL, &vehUp), "cam: vehicle steep pitch-up pose");
+		Require(CePlayUnitCameraPoseFor(st, carRig, place, 0.f, -0.65f, NULL, NULL, &carUp), "cam: carrier pitch-up pose");
+		Require(Near(airUp.arm, airRig.wideDistance, 0.05f), "cam: aircraft arm does not collapse on pitch-up");
+		Require(airUp.arm > vehUp.arm + 5.f, "cam: aircraft stays well outside fuselage compared to ground-clamped vehicle law");
+		Require(Near(carUp.arm, carRig.wideDistance, 0.1f) && carUp.arm > 100.f, "cam: carrier wide arm clears 100m hull");
+	}
+
+	// 3. Aircraft CCIP bomb sight forward velocity trajectory solver
+	{
+		const float muzzle[3] = {256.f, 256.f, -40.f};
+		const float vel[3] = {0.f, 25.f, 0.f}; // flying north (+Y) at 25 u/s, 40m altitude
+		CePlayUnitBallisticArc ccip = {};
+		Require(CePlayUnitBallisticSolveVel(muzzle, vel, 1.0f, 12.f, 100.f, FlatGround, NULL, &ccip), "ccip: bomb drop solved");
+		Require(ccip.valid && ccip.hitsGround && ccip.impact[1] > 280.f && Near(ccip.impact[2], 0.f, 0.05f),
+		        "ccip: bomb lands cleanly ahead of aircraft on flat ground");
+		CePlayUnitHudTelemetry bt = {};
+		bt.valid = true; bt.classId = CE_PLAYUNIT_CLASS_AIRCRAFT; bt.isBomber = true; bt.arcOn = true; bt.hullPct = 95;
+		char h[48], l1[64], l2[64], act[48];
+		CePlayUnitFormatClassHud(bt, h, l1, l2, act);
+		Require(std::strstr(act, "CCIP ACTIVE") != NULL, "ccip: bomber HUD shows CCIP ACTIVE");
+	}
+
+	// 4. Submarine depth step & HUD formatting
+	{
+		float vz = 0.f; int st = -1;
+		CePlayUnitSubmarineDepthStep(0.f, 0.f, 30.f, false, true, 0.05f, &vz, &st);
+		Require(vz > 0.1f && st == 1, "sub: descend drives positive +Z dive velocity and diving state");
+		CePlayUnitSubmarineDepthStep(20.f, 0.f, 30.f, true, false, 0.05f, &vz, &st);
+		Require(vz < -0.1f && st == 3, "sub: ascend drives negative -Z surface velocity and surfacing state");
+		CePlayUnitSubmarineDepthStep(25.f, 0.f, 30.f, false, true, 0.05f, &vz, &st);
+		Require(Near(vz, 0.f) && st == 0, "sub: dive clamps cleanly at max submerged depth");
+		CePlayUnitSubmarineDepthStep(0.f, 0.f, 30.f, true, false, 0.05f, &vz, &st);
+		Require(Near(vz, 0.f) && st == 2, "sub: ascend clamps cleanly at water surface");
+		CePlayUnitSubmarineDepthStep(-0.05f, 0.f, 30.f, false, false, 0.05f, &vz, &st);
+		Require(st == 2, "sub: small surface overshoot clamp must stay surfaced (2), never trigger Dive() (1)");
+		CePlayUnitSubmarineDepthStep(-0.05f, 0.f, 30.f, true, false, 0.05f, &vz, &st);
+		Require(st == 2, "sub: ascend at surface overshoot stays surfaced (2)");
+		CePlayUnitHudTelemetry subHud = {};
+		subHud.valid = true; subHud.classId = CE_PLAYUNIT_CLASS_NAVAL; subHud.isSubmarine = true; subHud.subDepthMeters = 12.f; subHud.hullPct = 100;
+		char h[48], l1[64], l2[64], act[48];
+		CePlayUnitFormatClassHud(subHud, h, l1, l2, act);
+		Require(std::strcmp(h, "SUBMARINE") == 0 && std::strstr(l1, "DEPTH 12M") != NULL && std::strstr(act, "Q: SURFACE") != NULL,
+		        "sub: HUD formats SUBMARINE depth & Q/Z cue");
+	}
+
+	// 5. Camera-ray sphere clamp for out-of-range convergence & Carrier HUD
+	{
+		const float rayStart[3] = {0.f, -5.f, -4.f}, look[3] = {0.f, 1.f, 0.f}, muzzle[3] = {0.f, 0.f, -1.f};
+		float clamped[3] = {};
+		Require(CePlayUnitClampToCameraRay(rayStart, look, muzzle, 50.f, clamped, 100.f), "clamp: forward camera ray hits range sphere");
+		const float d = std::sqrt((clamped[0] - muzzle[0]) * (clamped[0] - muzzle[0]) +
+		                          (clamped[1] - muzzle[1]) * (clamped[1] - muzzle[1]) +
+		                          (clamped[2] - muzzle[2]) * (clamped[2] - muzzle[2]));
+		Require(Near(d, 50.f, 0.05f) && Near(clamped[2], -4.f, 0.05f), "clamp: point lies on camera ray at exact maxRange");
+		CePlayUnitHudTelemetry carHud = {};
+		carHud.valid = true; carHud.classId = CE_PLAYUNIT_CLASS_AIRCRAFT; carHud.isCarrier = true; carHud.hullPct = 100;
+		char h[48], l1[64], l2[64], act[48];
+		CePlayUnitFormatClassHud(carHud, h, l1, l2, act);
+		Require(std::strcmp(h, "CARRIER") == 0 && CePlayUnitCarrierParams().canHover, "carrier: HUD shows CARRIER and hover flight law");
+	}
+}
+
 int main()
 {
 	CheckAllClassEligibility();
@@ -769,6 +870,7 @@ int main()
 	CheckFactionPalettesAndClassReadouts();
 	CheckMultiWeaponAndPromptCapacity();
 	CheckInfantry1PWeaponsAndManualSwitching();
+	CheckOverhaulFeatures();
 	std::printf("checks=%d failures=0 skips=0\nPASS\n", gChecks);
 	return 0;
 }
@@ -872,6 +974,18 @@ MUTANTS = (
     ("infantry hud: multi-weapon switch cue omitted", "tactics",
      'snprintf(actionOut, 48, "Q / RMB: SWITCH WPN");',
      'actionOut[0] = 0;'),
+    ("aircraft camera law collapses on pitch-up", "camera",
+     "static const CePlayUnitCameraLaw law = {2.5f, 1.55f, 0.45f, 0.f, -100.f};",
+     "static const CePlayUnitCameraLaw law = {2.5f, 1.55f, 0.45f, 0.f, 0.1f};"),
+    ("ccip bomb gravity zeroed", "tactics",
+     "float vz = velPerSec[2] / 20.f;\n\tconst float g = roundGravity * 0.025f;",
+     "float vz = velPerSec[2] / 20.f;\n\tconst float g = 0.f;"),
+    ("submarine dive sign inverted", "tactics",
+     "if (descendHeld && !ascendHeld)\n\t\tvz = depthRateUps * dt;",
+     "if (descendHeld && !ascendHeld)\n\t\tvz = -depthRateUps * dt;"),
+    ("camera-ray clamp returns wrong sphere root", "rules",
+     "const float t = -b + sqrtf(disc);",
+     "const float t = -b - sqrtf(disc);"),
 )
 
 
@@ -911,7 +1025,11 @@ def check_source_invariants() -> list[str]:
         errors.append("DriveNaval() must allow reversing off beach once cargo is empty")
 
     fire_fn = cpp[cpp.index("void FireTick("):cpp.index("bool UpdateInput(") if "bool UpdateInput(" in cpp else len(cpp)]
-    for token in ("!w->mMode || !w->ReadyToFire()", "if (u->mUnknown168 == 1) break;", "u->mCurrentWeapon = nextReady ? nextReady : savedWeapon;"):
+    for token in ("!w->mMode || !w->ReadyToFire()",
+                  "if (u->mUnknown168 == 1 || u->Unknown84()) break;",
+                  "if (promotedWeapon) u->mCurrentWeapon = promotedWeapon;",
+                  "FireAimForWeapon(",
+                  "UpdateHomingTarget(child,"):
         if token not in fire_fn:
             errors.append(f"FireTick() multi-weapon loop missing {token!r}")
 
@@ -953,6 +1071,23 @@ def check_source_invariants() -> list[str]:
     if "CePlayUnitComputeClassCardLayout(" not in hud:
         errors.append("ce_playunit_hud.cpp ClassPanel() must compute compass-safe bounds via CePlayUnitComputeClassCardLayout()")
 
+    for token in (
+        "PortCePlayUnitOwnsInfantry(",
+        "PortCePlayUnitAimPoint(const CUnit *u, FVector *out)",
+        "CGroundAttackAircraft",
+        "OpenBay()",
+        "DriveMech(",
+        "CePlayUnitCameraAircraftLaw()",
+        "CePlayUnitCameraCarrierLaw()",
+        "CePlayUnitSubmarineDepthStep(",
+        "KeepPilotedComponentOpen(",
+        "CePlayUnitBallisticSolveVel(",
+    ):
+        if token not in cpp:
+            errors.append(f"ce_playunit.cpp missing overhaul token {token!r}")
+    if "tel.barrelPipperValid" not in hud:
+        errors.append("ce_playunit_hud.cpp missing world-space barrel-true pipper drawing")
+
     cannon_hunk = p0358[p0358.index("void CCannon::Move()"):p0358.index("--- a/Component.cpp")]
     if "if (anim != AM_INVALID)" not in cannon_hunk:
         errors.append("0358 CCannon::Move must guard GetAnimModeByName(\"Activate\") against AM_INVALID")
@@ -965,6 +1100,7 @@ def compile_and_run(cxx: str, files: dict[str, str], strict: bool) -> tuple[bool
         d = Path(tmp)
         (d / "ce_playunit_rules.h").write_text(files["rules"])
         (d / "ce_playunit_tactics.h").write_text(files["tactics"])
+        (d / "ce_playunit_camera.h").write_text(files["camera"])
         (d / "ce_cmd_hud.h").write_text(files["cmd_hud"])
         drv = d / "driver.cpp"
         drv.write_text(DRIVER)
@@ -992,6 +1128,7 @@ def main() -> int:
     files = {
         "rules": RULES_H.read_text(),
         "tactics": TACTICS_H.read_text(),
+        "camera": CAMERA_H.read_text(),
         "cmd_hud": CMD_HUD_H.read_text(),
     }
     ok = True

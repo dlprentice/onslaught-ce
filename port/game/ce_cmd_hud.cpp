@@ -48,7 +48,8 @@ std::uint32_t LerpColor(std::uint32_t c0, std::uint32_t c1, float t)
 	if (t >= 1.f) return c1;
 	const auto ch = [t](std::uint32_t a, std::uint32_t b) -> std::uint32_t {
 		const float v = float(a) + (float(b) - float(a)) * t;
-		return v <= 0.f ? 0u : (v >= 255.f ? 255u : static_cast<std::uint32_t>(v + 0.5f));
+		const int iv = static_cast<int>(v + 0.5f);
+		return iv <= 0 ? 0u : (iv >= 255 ? 255u : static_cast<std::uint32_t>(iv));
 	};
 	const std::uint32_t a = ch((c0 >> 24) & 0xffu, (c1 >> 24) & 0xffu);
 	const std::uint32_t r = ch((c0 >> 16) & 0xffu, (c1 >> 16) & 0xffu);
@@ -129,6 +130,9 @@ void BeginUntextured2D()
 
 void EndUntextured2D()
 {
+	LT.SRS(D3DRS_ZFUNC, D3DCMP_LESSEQUAL);
+	LT.SRS(D3DRS_ZWRITEENABLE, TRUE);
+	LT.SRS(D3DRS_ZENABLE, TRUE);
 	LT.SRS(D3DRS_CULLMODE, D3DCULL_CCW);
 	LT.STS(0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
 	LT.STS(0, D3DTSS_COLORARG2, D3DTA_DIFFUSE);
@@ -661,7 +665,7 @@ void CeCmdHudDrawBar(const CeCmdHudDrawOps &draw, const CeCmdHudLayout &layout,
 	const float titleLineH = draw.lineHeight(cardTitleScale);
 	const float subLineH = draw.lineHeight(cardSubScale);
 	const float titleY = cHdr.y + std::floor(2.f * u);
-	float titleRoom = cHdr.w - 2.f * cPad;
+	float rightEdge = cHdr.x + cHdr.w - cPad;
 	if (card.hasSelection && card.hasArmour)
 	{
 		char hpBuf[16];
@@ -671,12 +675,29 @@ void CeCmdHudDrawBar(const CeCmdHudDrawOps &draw, const CeCmdHudLayout &layout,
 		const float hpW = draw.textWidth(hpBuf, u * 0.68f);
 		const float miniW = std::floor(38.f * u);
 		const float miniH = std::floor(5.f * u);
-		const float hpX = cHdr.x + cHdr.w - cPad - hpW;
+		const float hpX = rightEdge - hpW;
 		const float miniX = hpX - miniW - std::floor(4.f * u);
 		draw.text(hpX, titleY, CeCmdHudArmourColor(card.armourRatio, p), hpBuf, 0.f, false, u * 0.68f);
 		DrawArmourBar(draw, miniX, titleY + std::floor((titleLineH - miniH) * 0.5f), miniW, miniH, card.armourRatio, t, p);
-		titleRoom = miniX - (cHdr.x + cPad) - std::floor(4.f * u);
+		rightEdge = miniX - std::floor(5.f * u);
 	}
+	if (card.hasSelection && card.countBadge[0])
+	{
+		char cleanBadge[16];
+		CeCmdHudSanitizeText(card.countBadge, cleanBadge, sizeof(cleanBadge));
+		if (cleanBadge[0])
+		{
+			const float badgeScale = u * 0.70f;
+			const float badgeW = draw.textWidth(cleanBadge, badgeScale);
+			const float badgeX = rightEdge - badgeW;
+			if (badgeX > cHdr.x + cPad + 16.f * u)
+			{
+				draw.text(badgeX, titleY, p.textGold, cleanBadge, 0.f, false, badgeScale);
+				rightEdge = badgeX - std::floor(5.f * u);
+			}
+		}
+	}
+	const float titleRoom = rightEdge - (cHdr.x + cPad);
 	if (titleRoom > 16.f * u)
 		DrawFixedTextTruncated(draw, cHdr.x + cPad, titleY,
 		                       card.hasSelection ? (card.isStructure ? p.textGold : p.textBright) : p.textMuted,
@@ -750,5 +771,230 @@ void CeCmdHudDrawBar(const CeCmdHudDrawOps &draw, const CeCmdHudLayout &layout,
 		const float lblRoom = (br.w - 2.f * btnPad - hotkeyReserve) > 12.f * u ? (br.w - 2.f * btnPad - hotkeyReserve) : (br.w - 2.f * btnPad);
 		const std::uint32_t lblCol = inProgress ? p.textCyan : (!btn.enabled ? p.textDisabled : (lit ? p.textGold : p.textBright));
 		DrawFixedTextTruncated(draw, br.x + btnPad, lblY, lblCol, btn.label, lblRoom, lblScale);
+		if (btn.badgeCount > 0)
+		{
+			char qbuf[8];
+			std::snprintf(qbuf, sizeof(qbuf), "x%d", btn.badgeCount);
+			const float bScale = u * 0.62f;
+			const float bw = draw.textWidth(qbuf, bScale);
+			const float bh = draw.lineHeight(bScale);
+			const float bx = br.x + br.w - bw - std::floor(3.f * u);
+			const float by = br.y + std::floor(1.5f * u);
+			SafeBox(draw, bx - std::floor(2.f * u), by, bw + std::floor(4.f * u), bh, 0xd80b1826u);
+			draw.text(bx, by, p.textGold, qbuf, 0.f, false, bScale);
+		}
 	}
+
+	// ---- Optional 5-Slot Factory Build Queue Strip (directly above Command Card) ----
+	if (card.isStructure && card.queueCount > 0)
+	{
+		const CeCmdHudQueueLayout ql = CeCmdHudComputeQueueLayout(layout, card.queueCount);
+		if (ql.valid)
+		{
+			const int qHover = CeCmdHudQueueHitTest(ql, mouseX, mouseY, card.queueCount);
+			DrawInnerGlassPill(draw, ql.stripRect.x, ql.stripRect.y, ql.stripRect.w, ql.stripRect.h,
+			                   std::floor(5.f * u), u, t, WithAlpha(p.barFill, 0xe8u), p.placardStructStripe, 1.f, false);
+			const float qHdrScale = u * 0.64f;
+			const float qHdrY = ql.stripRect.y + (ql.stripRect.h - draw.lineHeight(qHdrScale)) * 0.5f;
+			draw.text(ql.stripRect.x + std::floor(5.f * u), qHdrY, p.textGold, "QUEUE", std::floor(32.f * u), false, qHdrScale);
+			const int n = card.queueCount < kCeHudQueueSlots ? card.queueCount : kCeHudQueueSlots;
+			for (int i = 0; i < kCeHudQueueSlots; ++i)
+			{
+				const CeCmdHudRect &sr = ql.slotRects[i];
+				if (i >= n)
+				{
+					SafeBox(draw, sr.x, sr.y, sr.w, sr.h, WithAlpha(p.wellFill, 0x80u));
+					SafeOutline(draw, sr.x, sr.y, sr.w, sr.h, t, p.wellBorder);
+					continue;
+				}
+				const bool hov = (qHover == i);
+				const std::uint32_t bg = hov ? 0xe8481818u : (i == 0 ? p.buttonArmed : p.buttonFill);
+				const std::uint32_t edge = hov ? p.textAlert : (i == 0 ? p.cyanAccent : p.buttonBorder);
+				DrawInnerGlassPill(draw, sr.x, sr.y, sr.w, sr.h, std::floor(3.f * u), u, t, bg, edge, 1.f, i == 0 || hov);
+				const float slotScale = u * 0.58f;
+				const float sy = sr.y + (sr.h - draw.lineHeight(slotScale)) * 0.5f;
+				const char *lbl = hov ? "X" : (card.queueLabels[i][0] ? card.queueLabels[i] : "Unit");
+				if (hov)
+					draw.text(sr.x + sr.w * 0.5f, sy, p.textAlert, lbl, sr.w - 2.f, true, slotScale);
+				else
+					DrawFixedTextTruncated(draw, sr.x + std::floor(3.f * u), sy, i == 0 ? p.textCyan : p.textBright, lbl, sr.w - std::floor(6.f * u), slotScale);
+			}
+		}
+	}
+}
+
+#ifdef CE_CMD_HUD_USE_D3D9
+namespace
+{
+void AddThickLine(LPDIRECT3DDEVICE9 dev, CeCmdHudTriBatch &batch, float x0, float y0, float x1, float y1,
+                  float thickness, float z, std::uint32_t col)
+{
+	const float dx = x1 - x0, dy = y1 - y0;
+	const float len = std::sqrt(dx * dx + dy * dy);
+	if (!(len > 0.25f)) return;
+	const float nx = (-dy / len) * (thickness * 0.5f);
+	const float ny = (dx / len) * (thickness * 0.5f);
+	const CeCmdHudVertex v0 = {x0 + nx, y0 + ny, z, 1.f, col};
+	const CeCmdHudVertex v1 = {x0 - nx, y0 - ny, z, 1.f, col};
+	const CeCmdHudVertex v2 = {x1 + nx, y1 + ny, z, 1.f, col};
+	const CeCmdHudVertex v3 = {x1 - nx, y1 - ny, z, 1.f, col};
+	batch.AddTri(dev, v0, v1, v2);
+	batch.AddTri(dev, v1, v3, v2);
+}
+
+void AddDiamond(LPDIRECT3DDEVICE9 dev, CeCmdHudTriBatch &batch, float cx, float cy, float r, float z, std::uint32_t col)
+{
+	const CeCmdHudVertex top = {cx, cy - r, z, 1.f, col};
+	const CeCmdHudVertex right = {cx + r, cy, z, 1.f, col};
+	const CeCmdHudVertex bot = {cx, cy + r, z, 1.f, col};
+	const CeCmdHudVertex left = {cx - r, cy, z, 1.f, col};
+	batch.AddTri(dev, top, right, bot);
+	batch.AddTri(dev, top, bot, left);
+}
+} // namespace
+#endif
+
+void CeCmdHudDrawMinimap(const CeCmdHudDrawOps &draw, const CeCmdMinimapLayout &ml,
+                         const CeCmdMinimapData &data, float uiScale, int allegiance)
+{
+	if (!ml.valid || !draw.box || !draw.outline || !draw.text || !draw.textWidth || !draw.lineHeight)
+		return;
+	const CeCmdHudPalette p = CeCmdHudPaletteForAllegiance(allegiance);
+	const bool isForseti = allegiance != 1;
+	const float u = uiScale > 0.25f ? uiScale : 1.f;
+	const float t = std::floor(u) > 1.f ? std::floor(u) : 1.f;
+	const CeCmdHudRect &fr = ml.frameRect;
+	const CeCmdHudRect &mr = ml.mapRect;
+
+	// Glass tactical frame & header
+	DrawPanel(draw, fr.x, fr.y, fr.w, fr.h, std::floor(8.f * u), u, t,
+	          WithAlpha(p.barFill, 0xeau), isForseti ? p.cyanAccent : 0xfff04e1au, isForseti, 1.f, false, true);
+	const float hdrScale = u * 0.66f;
+	const float hdrY = ml.headerRect.y + (ml.headerRect.h - draw.lineHeight(hdrScale)) * 0.5f;
+	draw.text(ml.headerRect.x + std::floor(2.f * u), hdrY, p.textCyan, "TACTICAL", ml.headerRect.w - 20.f * u, false, hdrScale);
+	const float nKeyW = draw.textWidth("N", hdrScale);
+	draw.text(ml.headerRect.x + ml.headerRect.w - nKeyW - std::floor(2.f * u), hdrY, p.textMuted, "N", 0.f, false, hdrScale);
+
+	// Terrain + nodes + blips + camera frustum
+#ifdef CE_CMD_HUD_USE_D3D9
+	LPDIRECT3DDEVICE9 dev = LT.GetDevice();
+	if (dev)
+	{
+		CeCmdHudTriBatch batch;
+		BeginUntextured2D();
+		batch.AddRect(dev, mr.x, mr.y, mr.w, mr.h, 0.0085f, 0xff0b131du);
+		if (data.terrainPixels && data.terrainGrid > 0)
+		{
+			const int g = data.terrainGrid;
+			const float cw = mr.w / float(g);
+			const float ch = mr.h / float(g);
+			for (int j = 0; j < g; ++j)
+			{
+				const float py = mr.y + float(j) * ch;
+				const float ph = (j + 1 == g) ? (mr.y + mr.h - py) : (ch + 0.35f);
+				int i = 0;
+				while (i < g)
+				{
+					const std::uint32_t col = data.terrainPixels[j * g + i];
+					int runEnd = i + 1;
+					while (runEnd < g && data.terrainPixels[j * g + runEnd] == col) ++runEnd;
+					const float px = mr.x + float(i) * cw;
+					const float pw = (runEnd == g) ? (mr.x + mr.w - px) : (float(runEnd - i) * cw + 0.35f);
+					batch.AddRect(dev, px, py, pw, ph, 0.008f, col);
+					i = runEnd;
+				}
+			}
+		}
+
+		// Living Sandbox capture nodes
+		for (int i = 0; i < data.nodeCount && data.nodes; ++i)
+		{
+			float sx = 0.f, sy = 0.f;
+			if (!CeCmdMinimapWorldToScreen(ml, data.nodes[i].wx, data.nodes[i].wy, &sx, &sy)) continue;
+			const std::uint32_t nodeCol = data.nodes[i].owner == 0 ? 0xff40d4ffu :
+			                              data.nodes[i].owner == 1 ? 0xffff5840u : 0xffe0e6eeu;
+			const float outerR = (std::floor(5.5f * u) > 4.f) ? std::floor(5.5f * u) : 4.f;
+			AddDiamond(dev, batch, sx, sy, outerR, 0.0072f, WithAlpha(nodeCol, 0x70u));
+			AddDiamond(dev, batch, sx, sy, outerR * 0.55f, 0.0070f, nodeCol);
+		}
+
+		// Friendly, enemy, structure, rally, and Battle Engine blips
+		for (int i = 0; i < data.blipCount && data.blips; ++i)
+		{
+			float sx = 0.f, sy = 0.f;
+			if (!CeCmdMinimapWorldToScreen(ml, data.blips[i].wx, data.blips[i].wy, &sx, &sy)) continue;
+			const CeCmdMinimapBlipKind k = data.blips[i].kind;
+			if (k == CE_MM_PILOT)
+			{
+				const float arm = (std::floor(4.f * u) > 3.f) ? std::floor(4.f * u) : 3.f;
+				const float th = t > 1.f ? t : 1.2f;
+				batch.AddRect(dev, sx - arm, sy - th * 0.5f, arm * 2.f, th, 0.0060f, 0xfff8dc4cu);
+				batch.AddRect(dev, sx - th * 0.5f, sy - arm, th, arm * 2.f, 0.0060f, 0xfff8dc4cu);
+			}
+			else if (k == CE_MM_RALLY)
+			{
+				const float rr = (std::floor(3.5f * u) > 2.5f) ? std::floor(3.5f * u) : 2.5f;
+				AddDiamond(dev, batch, sx, sy, rr, 0.0062f, 0xff48f0ffu);
+			}
+			else if (k == CE_MM_FRIEND_STRUCT || k == CE_MM_ENEMY_STRUCT)
+			{
+				const float sz = (std::floor(4.5f * u) > 3.5f) ? std::floor(4.5f * u) : 3.5f;
+				const std::uint32_t col = k == CE_MM_FRIEND_STRUCT ? 0xff48e878u : 0xffff4a3eu;
+				batch.AddRect(dev, sx - sz * 0.5f, sy - sz * 0.5f, sz, sz, 0.0066f, col);
+			}
+			else
+			{
+				const float sz = k == CE_MM_FRIEND_SELECTED ? ((std::floor(3.5f * u) > 3.f) ? std::floor(3.5f * u) : 3.f)
+				                                            : ((std::floor(2.6f * u) > 2.f) ? std::floor(2.6f * u) : 2.f);
+				const std::uint32_t col = k == CE_MM_FRIEND_SELECTED ? 0xffffffffu :
+				                          k == CE_MM_FRIEND_UNIT ? 0xff3ce470u : 0xffff4438u;
+				batch.AddRect(dev, sx - sz * 0.5f, sy - sz * 0.5f, sz, sz, 0.0065f, col);
+			}
+		}
+
+		// 3D camera viewport trapezoid clipped cleanly against the minimap bounds
+		if (data.hasFrustum)
+		{
+			float fx[4], fy[4];
+			bool ok = true;
+			for (int k = 0; k < 4; ++k)
+				if (!CeCmdMinimapWorldToScreenUnclamped(ml, data.frustumX[k], data.frustumY[k], &fx[k], &fy[k])) ok = false;
+			if (ok)
+			{
+				const float lineW = t > 1.f ? t : 1.25f;
+				for (int k = 0; k < 4; ++k)
+				{
+					float ax = fx[k], ay = fy[k];
+					float bx = fx[(k + 1) & 3], by = fy[(k + 1) & 3];
+					if (CeCmdMinimapClipSegment(mr, ax, ay, bx, by))
+						AddThickLine(dev, batch, ax, ay, bx, by, lineW, 0.0058f, 0xeeffffffu);
+				}
+			}
+		}
+
+		batch.Flush(dev);
+		EndUntextured2D();
+		SafeOutline(draw, mr.x, mr.y, mr.w, mr.h, t, p.wellBorder);
+		return;
+	}
+#endif
+	// Clean non-D3D9 fallback (host tests or missing device)
+	SafeBox(draw, mr.x, mr.y, mr.w, mr.h, 0xd80b131du);
+	for (int i = 0; i < data.nodeCount && data.nodes; ++i)
+	{
+		float sx = 0.f, sy = 0.f;
+		if (!CeCmdMinimapWorldToScreen(ml, data.nodes[i].wx, data.nodes[i].wy, &sx, &sy)) continue;
+		const std::uint32_t col = data.nodes[i].owner == 0 ? 0xff40d4ffu : data.nodes[i].owner == 1 ? 0xffff5840u : 0xffe0e6eeu;
+		SafeBox(draw, sx - 3.f, sy - 3.f, 6.f, 6.f, col);
+	}
+	for (int i = 0; i < data.blipCount && data.blips; ++i)
+	{
+		float sx = 0.f, sy = 0.f;
+		if (!CeCmdMinimapWorldToScreen(ml, data.blips[i].wx, data.blips[i].wy, &sx, &sy)) continue;
+		const std::uint32_t col = data.blips[i].kind == CE_MM_PILOT ? 0xfff8dc4cu :
+		                          data.blips[i].kind == CE_MM_RALLY ? 0xff48f0ffu :
+		                          (data.blips[i].kind == CE_MM_ENEMY_UNIT || data.blips[i].kind == CE_MM_ENEMY_STRUCT) ? 0xffff4438u : 0xff48e878u;
+		SafeBox(draw, sx - 1.5f, sy - 1.5f, 3.f, 3.f, col);
+	}
+	SafeOutline(draw, mr.x, mr.y, mr.w, mr.h, t, p.wellBorder);
 }

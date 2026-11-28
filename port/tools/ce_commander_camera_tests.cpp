@@ -1423,12 +1423,12 @@ void LivePointerInteractions(){
     ClickWorld(0,500,360);VERIFY(accepted_orders==2 && last_order_verb==CE_CMD_ADVANCE && !gArmed);
     const int before=accepted_orders;
     ClickWorld(2,480,570);VERIFY(accepted_orders==before); // panel cannot issue a world order
-    // the RTS Command Card buttons (Move = 0, Attack = 1, Hold = 2): clicking Hold issues Hold, clicking Move arms Move, and gaps hit nothing
+    // the RTS Command Card buttons (Move = 0, Attack = 1, Patrol = 2, Hold = 3): clicking Hold issues Hold, clicking Move arms Move, and gaps hit nothing
     const CeCmdHudLayout hudLay = CeCmdHudComputeLayout(L.w, L.h, L.s, StrategicUiBottom(), gHudPlacardCount, gHudPage);
     VERIFY(hudLay.valid);
     const CeCmdHudRect& moveBtn = hudLay.buttonRects[0];
     const CeCmdHudRect& atkBtn = hudLay.buttonRects[1];
-    const CeCmdHudRect& holdBtn = hudLay.buttonRects[2];
+    const CeCmdHudRect& holdBtn = hudLay.buttonRects[3];
     ClickWorld(0, int(holdBtn.x + holdBtn.w * 0.5f), int(holdBtn.y + holdBtn.h * 0.5f));
     VERIFY(accepted_orders == before + 1 && last_order_verb == CE_CMD_HOLD);
     VERIFY(StrategicButtonAt(moveBtn.x + moveBtn.w + (atkBtn.x - (moveBtn.x + moveBtn.w)) * 0.5f, moveBtn.y + moveBtn.h * 0.5f) < 0 &&
@@ -1511,7 +1511,10 @@ void LiveSquadInteractions() {
     live_squads[1].members = 2;
     PortCeCmdFrame(); messages.clear(); text_y.clear(); StrategicRenderPrefix();
     VERIFY(std::any_of(messages.begin(), messages.end(), [](const std::string& s) {
-        return s.find("Authored squad 1   2 units") != std::string::npos;
+        return s.find("Authored squad 1") != std::string::npos;
+    }));
+    VERIFY(std::any_of(messages.begin(), messages.end(), [](const std::string& s) {
+        return s == "x2";
     }));
     VERIFY(std::any_of(messages.begin(), messages.end(), [](const std::string& s) {
         return s.find("Order: Holding") != std::string::npos;
@@ -1611,7 +1614,7 @@ void DialogueLayoutAndInput() {
     const auto hold_point = [](int &x, int &y) {
         for (y = 0; y < L.h; y += 2)
             for (x = 0; x < L.w; x += 2)
-                if (StrategicButtonAt(float(x), float(y)) == 2) return true;
+                if (StrategicButtonAt(float(x), float(y)) == 3) return true;
         return false;
     };
     int old_x = 0, old_y = 0;

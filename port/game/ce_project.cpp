@@ -152,7 +152,7 @@ double Number(const Json& value) {
 }
 void Array(const Json& value, size_t max) { Need(value.kind == Json::Array && value.array.size() <= max, "A project list is invalid or too large."); }
 struct Placement { std::string id, source; float x, y, z; int side = -1; bool seen = false; };
-struct Project { int level = -1; std::vector<Placement> placements; CeProjectReach reach, secondReach; CeProjectPlayerStart playerStart; };
+struct Project { int level = -1; std::string name; std::vector<Placement> placements; CeProjectReach reach, secondReach; CeProjectPlayerStart playerStart; };
 CeProjectReach DecodeReach(const Json& objective, bool allowHold = false) {
     const std::string type = Text(Field(objective,"type"),32);
     const bool hold = allowHold && type == "hold-area";
@@ -184,10 +184,10 @@ Project Decode(const std::string& bytes) {
     else Fields(root, {"kind","version","coordinates","source_language","id","name","entry_script","map","placements","scripts"});
     Need(Text(Field(root,"kind"), 64) == "onslaught.ce.mission-project" && (version == 2 || version == 3 || version==4 || version==5 || version == 6 || version == 7), "This mission project version is not supported.");
     Need(Text(Field(root,"coordinates"), 64) == "aquila-xyz-z-down" && Text(Field(root,"source_language"), 64) == "bea-msl", "Unsupported project coordinates or source language.");
-    Id(Field(root,"id")); Text(Field(root,"name"),256);
+    Id(Field(root,"id")); const std::string projectName = Text(Field(root,"name"),256);
     const Json& map = Field(root,"map"); Fields(map, {"mode","level","bindings"});
     Need(Text(Field(map,"mode"),64) == "existing-object-placement", "CE supports existing-object placement mode only.");
-    double level = Number(Field(map,"level")); Need(level >= 1 && level <= 9999 && std::floor(level) == level, "The installed map number is invalid."); Project out; out.level = static_cast<int>(level);
+    double level = Number(Field(map,"level")); Need(level >= 1 && level <= 9999 && std::floor(level) == level, "The installed map number is invalid."); Project out; out.level = static_cast<int>(level); out.name = projectName;
     if (version == 4) out.reach = DecodeReach(Field(root, "objective"));
     if (version == 5 || version == 6 || version == 7) {
         const Json& route = Field(root, "objectives");
@@ -489,7 +489,7 @@ CeProjectDocument* PortCeProjectDocumentNew(int level, const char* name, char* e
         root.object["placements"] = ArrayValue(); Json map = ObjectValue();
         map.object["mode"] = StringValue("existing-object-placement"); map.object["level"] = NumberValue(level);
         map.object["bindings"] = ArrayValue(); root.object["map"] = std::move(map);
-        CeProjectDocument* document = new CeProjectDocument(); document->root = std::move(root); document->project.level = level;
+        CeProjectDocument* document = new CeProjectDocument(); document->root = std::move(root); document->project.level = level; document->project.name = document->root.object.at("name").text;
         return document;
     } catch (const Invalid& failure) { DocumentError(error,capacity,failure.what()); }
       catch (...) { DocumentError(error,capacity,"The project could not be created within available resources."); }
@@ -508,6 +508,7 @@ CeProjectDocument* PortCeProjectDocumentRead(const char* bytes, size_t size, cha
 }
 void PortCeProjectDocumentDelete(CeProjectDocument* document) noexcept { delete document; }
 int PortCeProjectDocumentLevel(const CeProjectDocument* document) noexcept { return document ? document->project.level : -1; }
+const char* PortCeProjectDocumentName(const CeProjectDocument* document) noexcept { return document ? document->project.name.c_str() : ""; }
 size_t PortCeProjectDocumentCount(const CeProjectDocument* document) noexcept { return document ? document->project.placements.size() : 0; }
 CeProjectReach PortCeProjectDocumentReach(const CeProjectDocument* document, size_t index) noexcept {
     if (!document || index > 1) return {};
@@ -714,6 +715,24 @@ bool PortCeProjectPlaybackEnd(CeProjectPlayback* playback, bool base, char* erro
 
 CeProjectPlayerStart PortCeProjectDocumentPlayerStart(const CeProjectDocument* document) noexcept {
     return document ? document->project.playerStart : CeProjectPlayerStart{};
+}
+bool PortCeProjectSummarizeDocument(const CeProjectDocument* document, const char* fileName,
+                                    unsigned fileSize, CeSavedMissionEntry* out) noexcept {
+    if (!document || !out) return false;
+    std::memset(out, 0, sizeof(*out));
+    if (fileName) std::snprintf(out->fileName, sizeof(out->fileName), "%s", fileName);
+    const char* name = PortCeProjectDocumentName(document);
+    if (name && name[0]) std::snprintf(out->title, sizeof(out->title), "%s", name);
+    out->level = PortCeProjectDocumentLevel(document);
+    out->objectCount = static_cast<int>(PortCeProjectDocumentCount(document));
+    const CeProjectReach r0 = PortCeProjectDocumentReach(document, 0);
+    const CeProjectReach r1 = PortCeProjectDocumentReach(document, 1);
+    out->stopCount = (r0.enabled ? 1 : 0) + (r1.enabled ? 1 : 0);
+    out->hasHoldArea = (r0.enabled && r0.hold.Enabled()) || (r1.enabled && r1.hold.Enabled());
+    out->hasPlayerStart = PortCeProjectDocumentPlayerStart(document).enabled;
+    out->levelInstalled = false;
+    out->fileSize = fileSize;
+    return out->level >= 1 && out->level <= 9999;
 }
 extern "C" bool PortCeEditorApplyPlayerStart(float& x, float& y, float& z, bool flying) __attribute__((weak));
 bool PortCeProjectApplyPlayerStart(int playerNumber, bool inverted, float& x, float& y, float& z, bool flying) noexcept {

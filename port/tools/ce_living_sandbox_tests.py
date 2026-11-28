@@ -141,6 +141,16 @@ static void TestHeightfieldCitadelAndSeams() {
     Check(std::fabs(HeightAt(kMuspellHqX, kMuspellHqY) - kBasePlateauZ) < 0.05f, "muspell HQ plateau flat");
     Check(HeightAt(400.0f, 130.0f) > kWaterLevel + 12.0f, "SE coastal naval strait deep water");
     Check(HeightAt(320.0f, 200.0f) < kWaterLevel - 3.0f, "coastal harbor capture node stays dry");
+    // Entire 28 m Coastal Harbor capture circle + 6 m shoreline safety shoulder must stay safely dry!
+    for (int deg = 0; deg < 360; deg += 15) {
+        const float rad = static_cast<float>(deg) * (3.14159265f / 180.0f);
+        const float hx = 320.0f + std::cos(rad) * 28.0f;
+        const float hy = 200.0f + std::sin(rad) * 28.0f;
+        Check(HeightAt(hx, hy) < kWaterLevel - 3.0f, "full 28 m coastal harbor capture circle stays dry");
+        const float sx = 320.0f + std::cos(rad) * 34.0f;
+        const float sy = 200.0f + std::sin(rad) * 34.0f;
+        Check(HeightAt(sx, sy) < kWaterLevel - 1.0f, "34 m coastal harbor shoreline margin stays dry");
+    }
     Check(HeightAt(208.0f, 272.0f) < kValleyFloorZ - 4.0f, "west ridge elevated high ground");
 
     // Sanctuary keep-out helper & clamp.
@@ -151,17 +161,25 @@ static void TestHeightfieldCitadelAndSeams() {
     ClampOutsideCitadelKeepOut(cx, cy);
     Check(!IsInsideCitadelKeepOut(cx, cy, kDirectorKeepOutRadius), "clamped point pushed outside keep-out");
 
-    // Moonlit night lightmap (aligned with Sanctuary Citadel SE moon key) stays inside [14..32] with contrast.
+    // Golden-hour daylight default lightmap stays bright & high-contrast in [30..62];
+    // Sunset [22..56] and Night [16..36] presets also maintain valid contrast.
+    const LightingPreset &dayP = GetLightingPreset(kLightDaylight);
+    Check(dayP.lightMin >= 28u && dayP.lightMax >= 60u && dayP.skyCubeIndex == kSkyCubeIndex,
+          "daylight preset uses bright golden-hour range and coastal daylight sky cube");
     uint8_t minL = 255, maxL = 0;
     for (int y = 0; y < kCells; y += 8) {
         for (int x = 0; x < kCells; x += 8) {
-            const uint8_t l = ComputeCellLight(x, y, 0.620f, -0.500f, -0.604f);
-            Check(l >= 14u && l <= 32u, "cell light within [14..32] moonlit band");
+            const uint8_t l = ComputeCellLight(x, y, dayP.sunPosX, dayP.sunPosY, dayP.sunPosZ, kLightDaylight);
+            Check(l >= dayP.lightMin && l <= dayP.lightMax, "daylight cell light within [30..62] band");
             if (l < minL) minL = l;
             if (l > maxL) maxL = l;
         }
     }
-    Check(maxL > minL + 10u, "multi-biome relief produces directional lighting contrast");
+    Check(maxL > minL + 20u, "daylight multi-biome relief produces crisp directional contrast");
+    const uint8_t sunsetL = ComputeCellLight(256, 256, 0.78f, -0.46f, -0.42f, kLightSunset);
+    const uint8_t nightL = ComputeCellLight(256, 256, 0.62f, -0.50f, -0.60f, kLightNight);
+    Check(sunsetL >= 22u && sunsetL <= 56u, "sunset lighting preset in [22..56]");
+    Check(nightL >= 16u && nightL <= 36u, "night lighting preset in [16..36]");
 }
 
 static void TestWorldSerializerAndPreflight() {
@@ -173,10 +191,13 @@ static void TestWorldSerializerAndPreflight() {
 
     const WorldPlan plan = BuildDefaultWorldPlan(specs, count);
     Check(ValidateWorldPlan(plan), "default world plan valid");
-    Check(std::fabs(plan.startPosition[0] - kPlayerSpawnX) < 0.01f &&
-          std::fabs(plan.startPosition[1] - kPlayerSpawnY) < 0.01f &&
-          std::fabs(plan.startPosition[2] - kPlayerSpawnZ) < 0.01f,
-          "P0 starts on Sanctuary Citadel overlook pad");
+    Check(std::fabs(plan.startPosition[0] - 169.5f) < 0.01f &&
+          std::fabs(plan.startPosition[1] - 177.5f) < 0.01f &&
+          std::fabs(plan.startPosition[2] - (-18.0f)) < 0.01f &&
+          !IsInsideCitadelKeepOut(plan.startPosition[0], plan.startPosition[1]) &&
+          std::hypot(plan.startPosition[0] - CaptureNode(0).x,
+                     plan.startPosition[1] - CaptureNode(0).y) >= 8.0f,
+          "P0 starts on FORSETI FORWARD frontline pad clear of node-0 beacon and Sanctuary dome");
 
     static uint8_t baseBuf[kMaxWorldBodyBytes];
     static uint8_t realBuf[kMaxWorldBodyBytes];
@@ -301,10 +322,16 @@ static void TestDirectorMechanicsAndHud() {
     Check(dir.NodeOwner(2) == CE_SB_OWNER_FORSETI, "central crossroads captured by Forseti");
     Check(dir.GetStats().totalNodeCaptures >= 1u, "capture counter incremented");
 
-    // 3. Suppressible & 60 s regenerating HQ core (never ends sandbox).
+    // 3. Winnable match HQ destruction -> Round Victory, then [K] ContinueEndless enables 60 s HQ regeneration!
     dir.OnUnitDestroyed(mHq);
+    Check(dir.MatchOutcome() == CE_SB_MATCH_FORSETI_VICTORY &&
+          dir.VictoryReason() == CE_SB_REASON_HQ_DESTROYED,
+          "destroying Muspell HQ triggers Round Victory in match mode");
     Check(dir.IsMuspellHqSuppressed(), "Muspell HQ enters suppressed state on destruction");
-    Check(dir.IsRunning(), "sandbox stays running after HQ suppression");
+    Check(dir.IsRunning(), "sandbox stays running for overlay & endless continuation");
+    dir.ContinueEndless();
+    Check(dir.IsEndlessMode() && dir.MatchOutcome() == CE_SB_MATCH_PLAYING,
+          "ContinueEndless transitions cleanly into endless mode");
     bool rebuilt = false;
     pres.forsetiWeight[2] = 0;
     for (int s = 0; s < 125; ++s) {
@@ -315,7 +342,86 @@ static void TestDirectorMechanicsAndHud() {
             }
         }
     }
-    Check(rebuilt && !dir.IsMuspellHqSuppressed(), "Muspell HQ regenerates after 60 s");
+    Check(rebuilt && !dir.IsMuspellHqSuppressed(), "Muspell HQ regenerates after 60 s in endless mode");
+
+    // 3a. Frontline Ticket Domination victory (holding 3+ nodes bleeds enemy tickets to 0).
+    {
+        CeSandboxDirector mdir;
+        mdir.BeginLevel(cfg);
+        CeSandboxNodePresence dom = {};
+        dom.forsetiWeight[1] = 6;
+        dom.forsetiWeight[2] = 6;
+        dom.forsetiWeight[3] = 6;
+        CeSandboxStepOutput mout = {};
+        for (int s = 0; s < 400 && mdir.MatchOutcome() == CE_SB_MATCH_PLAYING; ++s) {
+            mdir.Tick(0.5f, press, dom, nullptr, 0u, &mout);
+        }
+        Check(mdir.MatchOutcome() == CE_SB_MATCH_FORSETI_VICTORY &&
+              mdir.VictoryReason() == CE_SB_REASON_TICKETS_DEPLETED &&
+              mdir.MuspellTickets() <= 0.0f,
+              "holding 3+ nodes bleeds enemy tickets to 0 for domination victory");
+        Check(mdir.GetStats().totalNodeRewards >= 1u,
+              "capturing Coastal Harbor / holding West Ridge dispatches real tactical node rewards");
+    }
+
+    // 3c. Unified objective router: lane 0 matches opening banner (CENTRAL CROSSROADS), flank lanes split.
+    {
+        CeSandboxDirector rdir;
+        rdir.BeginLevel(cfg);
+        Check(rdir.QueryObjectiveNode(kAllegianceForseti, 0u) == 2,
+              "Forseti main effort routes to CENTRAL CROSSROADS on opening");
+        Check(rdir.QueryObjectiveNode(kAllegianceMuspell, 0u) == 2,
+              "Muspell main effort routes to CENTRAL CROSSROADS on opening");
+        Check(rdir.QueryObjectiveNode(kAllegianceForseti, 2u) == 1 ||
+              rdir.QueryObjectiveNode(kAllegianceForseti, 2u) == 3,
+              "flank lane splits to West Ridge or Coastal Harbor");
+        const CeSandboxHudState rhud = rdir.BuildHudState();
+        Check(std::strstr(rhud.bannerText, CaptureNode(2).name) != nullptr,
+              "opening banner derives directly from the Forseti objective router");
+
+        // Read-only PortCeLivingSandboxNodeInfo query helper contract.
+        float nx = 0.0f, ny = 0.0f, nc = 0.0f;
+        int nown = -1;
+        const char *nname = nullptr;
+        Check(rdir.QueryNodeInfo(2, &nx, &ny, &nc, &nown, &nname) &&
+              std::fabs(nx - 256.0f) < 0.01f && std::fabs(ny - 256.0f) < 0.01f &&
+              nown == CE_SB_OWNER_NEUTRAL && std::strcmp(nname, "CENTRAL CROSSROADS") == 0,
+              "QueryNodeInfo returns exact node coordinates, control, owner, and name");
+        Check(!rdir.QueryNodeInfo(-1, &nx, &ny, &nc, &nown, &nname) &&
+              !rdir.QueryNodeInfo(5, &nx, &ny, &nc, &nown, &nname),
+              "QueryNodeInfo rejects out-of-range indices");
+
+        // Nearest owned Forseti node respawn selector (never traps player in Citadel dome!).
+        float rx = 0.0f, ry = 0.0f, rz = 0.0f, ryaw = 0.0f;
+        const char *rnode = nullptr;
+        rdir.ChoosePlayerRespawnPoint(240.0f, 240.0f, rx, ry, rz, ryaw, &rnode);
+        Check(!IsInsideCitadelKeepOut(rx, ry) && std::strcmp(rnode, "FORSETI FORWARD") == 0,
+              "player respawns at nearest owned Forseti capture node");
+    }
+
+    // 3d. Capture weight law: piloted unit carries weight 4; parked stasis BE carries weight 0!
+    Check(CeSandboxCaptureWeightForUnit(true, false, false) == 4, "piloted BE carries capture weight 4");
+    Check(CeSandboxCaptureWeightForUnit(true, false, true) == 0, "parked stasis BE carries 0 capture weight");
+    Check(CeSandboxCaptureWeightForUnit(false, true, true) == 4, "Play-Any-Unit driven unit carries capture weight 4");
+    Check(CeSandboxCaptureWeightForUnit(false, false, true) == 1, "AI unit carries capture weight 1");
+
+    // 3e. Sandbox Toybox pause/resume waves toggle & FONT_SMALL-safe labels.
+    {
+        CeSandboxDirector tdir;
+        tdir.BeginLevel(cfg);
+        Check(!tdir.AreWavesPaused(), "waves active by default");
+        Check(tdir.ToggleWavesPaused() && tdir.AreWavesPaused(), "Toybox pauses automatic waves");
+        CeSandboxStepOutput tout = {};
+        for (int s = 0; s < 30; ++s) tdir.Tick(0.5f, press, pres, nullptr, 0u, &tout);
+        Check(tout.spawnCount == 0, "paused waves emit zero reinforcement spawns");
+        Check(!tdir.ToggleWavesPaused() && !tdir.AreWavesPaused(), "Toybox resumes waves cleanly");
+        for (int a = 0; a < CE_SB_TOY_COUNT; ++a) {
+            for (int lm = 0; lm < kLightModeCount; ++lm) {
+                const char *lbl = CeSandboxToyboxLabel(a, (a & 1) != 0, lm);
+                Check(lbl && lbl[0] && CeSandboxIsFontSmallSafeText(lbl), "Toybox label is FONT_SMALL-safe");
+            }
+        }
+    }
 
     // 3b. Failed HQ rebuild spawn keeps HQ suppressed on a retry timer instead of permanently losing HQ;
     //     Naval Escalation with both flagships already live (spawned == 0) does not increment stats or show banner.
@@ -371,10 +477,22 @@ static void TestDirectorMechanicsAndHud() {
     for (int s = 0; s < 12; ++s) dir.Tick(0.5f, slowFrame, pres, nullptr, 0u, &out);
     Check(dir.EffectiveCap() < cfg.targetUnitCap, "frame time >25 ms downshifts effective unit cap");
 
-    // 5. Stuck-unit reaper (>90 s with <2 m movement & no combat).
+    // 5. Stuck-unit reaper (>90 s with <2 m movement & no combat, only when far from player).
+    const CeEntityHandle nearStuckH = CeEntityHandlePack(49u, 1u);
+    dir.OnUnitSpawn(nearStuckH, kUnitBroadsword, kAllegianceForseti, 210.0f, 210.0f, 100.0f);
+    CeSandboxTrackedSample smNear = {nearStuckH, 210.2f, 210.2f, -18.0f, 100.0f, false, true, false, kCeEntityHandleInvalid, true};
+    bool nearReaped = false;
+    for (int s = 0; s < 195; ++s) {
+        dir.Tick(0.5f, press, pres, &smNear, 1u, &out);
+        for (int r = 0; r < out.reapCount; ++r) {
+            if (out.reaps[r].handle == nearStuckH) nearReaped = true;
+        }
+    }
+    Check(!nearReaped, "stuck unit right next to player is nudged instead of popped out of existence");
+
     const CeEntityHandle stuckH = CeEntityHandlePack(50u, 1u);
     dir.OnUnitSpawn(stuckH, kUnitBroadsword, kAllegianceForseti, 220.0f, 220.0f, 100.0f);
-    CeSandboxTrackedSample sm = {stuckH, 220.5f, 220.4f, -18.0f, 100.0f, false, true, false, kCeEntityHandleInvalid};
+    CeSandboxTrackedSample sm = {stuckH, 220.5f, 220.4f, -18.0f, 100.0f, false, true, false, kCeEntityHandleInvalid, false};
     bool reaped = false;
     for (int s = 0; s < 190 && !reaped; ++s) {
         dir.Tick(0.5f, press, pres, &sm, 1u, &out);
@@ -382,18 +500,58 @@ static void TestDirectorMechanicsAndHud() {
             if (out.reaps[r].handle == stuckH) reaped = true;
         }
     }
-    Check(reaped, "stuck unit reaped after >90 s stationary without combat");
+    Check(reaped, "distant stuck unit reaped after >90 s stationary without combat");
 
-    // 6. P0 protection: Play-Any-Unit stasis shield vs critical-HP / water Citadel recall.
+    // 6. P0 protection: Play-Any-Unit stasis shield vs fatal (<1.5% / dead / deep water) rescue (no 8% premature teleport!).
     {
         const CeSandboxPlayerAction stasis = CeSandboxEvaluatePlayerProtection({true, false, 10.0f, 100.0f, true});
         Check(stasis.engageStasisShield && !stasis.recallToCitadel, "Play-Any-Unit engages BE stasis shield");
-        const CeSandboxPlayerAction lowHp = CeSandboxEvaluatePlayerProtection({true, false, 5.0f, 100.0f, false});
-        Check(!lowHp.engageStasisShield && lowHp.recallToCitadel, "critical low HP triggers Citadel recall");
+        const CeSandboxPlayerAction midFightLow = CeSandboxEvaluatePlayerProtection({true, false, 5.0f, 100.0f, false});
+        Check(!midFightLow.engageStasisShield && !midFightLow.recallToCitadel, "5% HP fights on with no premature teleport");
+        const CeSandboxPlayerAction fatalHp = CeSandboxEvaluatePlayerProtection({true, false, 1.0f, 100.0f, false});
+        Check(!fatalHp.engageStasisShield && fatalHp.recallToCitadel, "fatal <1.5% HP triggers frontline respawn");
         const CeSandboxPlayerAction water = CeSandboxEvaluatePlayerProtection({true, true, 90.0f, 100.0f, false});
-        Check(water.recallToCitadel, "water immersion triggers Citadel recall");
+        Check(water.recallToCitadel, "deep water immersion triggers frontline respawn");
         const CeSandboxPlayerAction healthy = CeSandboxEvaluatePlayerProtection({true, false, 80.0f, 100.0f, false});
         Check(!healthy.engageStasisShield && !healthy.recallToCitadel, "healthy P0 plays uninterrupted");
+    }
+
+    // 6b. Objective bearing & in-ring capture progress HUD helpers (100% FONT_SMALL-safe).
+    {
+        char bear[80] = {};
+        CeSandboxFormatObjectiveBearing(176.0f, 184.0f, 0.707f, 0.707f, 256.0f, 256.0f,
+                                        "CENTRAL CROSSROADS", bear, sizeof(bear));
+        Check(CeSandboxIsFontSmallSafeText(bear) && std::strstr(bear, "AHEAD") != nullptr &&
+              std::strstr(bear, "CENTRAL CROSSROADS") != nullptr,
+              "objective bearing formats distance and AHEAD direction cleanly");
+
+        const float ctrls[kCaptureNodeCount] = {65.0f, 0.0f, 64.0f, 0.0f, -65.0f};
+        const CeSandboxOwner owners[kCaptureNodeCount] = {
+            CE_SB_OWNER_FORSETI, CE_SB_OWNER_NEUTRAL, CE_SB_OWNER_FORSETI,
+            CE_SB_OWNER_NEUTRAL, CE_SB_OWNER_MUSPELL
+        };
+        const bool cont[kCaptureNodeCount] = {false, false, false, false, false};
+        char capBuf[80] = {};
+        float prog = 0.0f;
+        const int ni = CeSandboxFindPlayerCaptureNode(256.0f, 250.0f, 28.0f, ctrls, owners, cont,
+                                                      capBuf, sizeof(capBuf), &prog);
+        Check(ni == 2 && std::fabs(prog - 0.64f) < 0.02f && CeSandboxIsFontSmallSafeText(capBuf) &&
+              std::strstr(capBuf, "64%") != nullptr,
+              "in-ring player gets crisp FONT_SMALL-safe capture progress readout");
+        // Neutral node with negative control must report MUSPELL CAPTURING, never Forseti CAPTURING.
+        const float negCtrls[kCaptureNodeCount] = {65.0f, 0.0f, -35.0f, 0.0f, -65.0f};
+        const CeSandboxOwner negOwners[kCaptureNodeCount] = {
+            CE_SB_OWNER_FORSETI, CE_SB_OWNER_NEUTRAL, CE_SB_OWNER_NEUTRAL,
+            CE_SB_OWNER_NEUTRAL, CE_SB_OWNER_MUSPELL
+        };
+        Check(CeSandboxFindPlayerCaptureNode(256.0f, 250.0f, 28.0f, negCtrls, negOwners, cont,
+                                             capBuf, sizeof(capBuf), &prog) == 2 &&
+              std::strstr(capBuf, "MUSPELL CAPTURING") != nullptr &&
+              CeSandboxIsFontSmallSafeText(capBuf),
+              "neutral node with negative control reports MUSPELL CAPTURING honestly");
+        Check(CeSandboxFindPlayerCaptureNode(100.0f, 100.0f, 28.0f, ctrls, owners, cont,
+                                             capBuf, sizeof(capBuf), &prog) == -1,
+              "outside capture rings returns -1");
     }
 
     // 7. FONT_SMALL-safe HUD text & 9-slice layout geometry across aspect ratios.
@@ -406,16 +564,41 @@ static void TestDirectorMechanicsAndHud() {
     CeSandboxSanitizeHudText("NODE[1]_OK|TEST", cleaned, sizeof(cleaned));
     Check(CeSandboxIsFontSmallSafeText(cleaned), "sanitizer produces safe ASCII");
 
-    const float sizes[3][2] = {{640.0f, 480.0f}, {1280.0f, 720.0f}, {2560.0f, 1440.0f}};
-    for (int i = 0; i < 3; ++i) {
+    const float sizes[4][2] = {{640.0f, 480.0f}, {1280.0f, 720.0f}, {1920.0f, 1080.0f}, {2560.0f, 1440.0f}};
+    for (int i = 0; i < 4; ++i) {
         const float w = sizes[i][0], h = sizes[i][1];
         const CeSandboxHudLayout lay = CeSandboxComputeHudLayout(w, h, h / 480.0f, true, true);
         Check(lay.valid, "HUD layout valid");
         Check(lay.panel.x >= w * 0.03f && lay.panel.x + lay.panel.w <= w * 0.97f, "HUD panel within safe X");
         Check(lay.panel.y >= h * 0.03f, "HUD panel below safe top margin");
         Check(lay.bannerBox.y > lay.panel.y + lay.panel.h, "banner cleanly below top strip");
+        Check(lay.bannerBox.y + lay.bannerBox.h <= h * 0.20f, "top strip and event banner fit compactly inside upper 20 percent");
         Check(lay.cueBox.y > lay.bannerBox.y + lay.bannerBox.h, "citadel cue box clear of top HUD");
-        Check(lay.cueBox.y + lay.cueBox.h <= h * 0.96f, "citadel cue box within bottom safe margin");
+        Check(lay.cueBox.y >= h * 0.60f, "citadel cue box sits cleanly below center aiming reticle");
+        Check(lay.cueBox.y + lay.cueBox.h <= h * (395.0f / 480.0f),
+              "citadel cue box clears retail bottom-center cyan objective bracket (virtual Y >= 409)");
+        Check(lay.captureBarBox.y > lay.bannerBox.y + lay.bannerBox.h, "capture bar sits cleanly below banner");
+        Check(lay.onboardBox.y + lay.onboardBox.h <= h * (395.0f / 480.0f),
+              "onboarding strip clears retail bottom-center cyan objective bracket");
+        Check(lay.toyboxBox.x + lay.toyboxBox.w <= w * 0.97f &&
+              lay.toyboxBox.y >= lay.captureBarBox.y + lay.captureBarBox.h,
+              "Toybox corner palette sits cleanly below banner & capture bar within right safe margin");
+    }
+
+    // 8. Toybox spawn keep-out clamping stays within [44, 468] AND outside Citadel keep-out even near map edges.
+    {
+        const float probes[6][2] = {
+            {10.0f, 410.0f}, {48.0f, 392.0f}, {62.0f, 412.0f},
+            {112.0f, 464.0f}, {500.0f, 500.0f}, {112.0f, 392.0f}
+        };
+        for (int p = 0; p < 6; ++p) {
+            float sx = probes[p][0], sy = probes[p][1];
+            CeSandboxClampToyboxSpawnXY(sx, sy);
+            Check(sx >= 44.0f && sx <= 468.0f && sy >= 44.0f && sy <= 468.0f,
+                  "Toybox post-keepout clamp stays strictly inside [44, 468] bounds");
+            Check(!CeSandboxWorld::IsInsideCitadelKeepOut(sx, sy, CeSandboxWorld::kDirectorKeepOutRadius),
+                  "Toybox post-keepout clamp remains outside Sanctuary Citadel keep-out radius");
+        }
     }
 }
 
@@ -544,9 +727,9 @@ static void TestPlatoonsCommandAndStrip() {
 
         // Held for 4 minutes without moving: no move orders, no reap.
         CeSandboxTrackedSample held[3] = {
-            {a, 200.0f, 200.0f, -18.0f, 100.0f, false, true, true, squad},
-            {b, 203.0f, 200.0f, -18.0f, 100.0f, false, true, true, squad},
-            {lone, 190.0f, 215.0f, -18.0f, 100.0f, false, true, false, kCeEntityHandleInvalid},
+            {a, 200.0f, 200.0f, -18.0f, 100.0f, false, true, true, squad, false},
+            {b, 203.0f, 200.0f, -18.0f, 100.0f, false, true, true, squad, false},
+            {lone, 190.0f, 215.0f, -18.0f, 100.0f, false, true, false, kCeEntityHandleInvalid, false},
         };
         bool heldMoved = false, heldReaped = false, loneMoved = false, loneReaped = false;
         for (int s = 0; s < 480; ++s) {
@@ -567,8 +750,8 @@ static void TestPlatoonsCommandAndStrip() {
 
         // Released: the same platoon is steered again, both members to the same point.
         CeSandboxTrackedSample freed[2] = {
-            {a, 200.0f, 200.0f, -18.0f, 100.0f, false, true, false, squad},
-            {b, 203.0f, 200.0f, -18.0f, 100.0f, false, true, false, squad},
+            {a, 200.0f, 200.0f, -18.0f, 100.0f, false, true, false, squad, false},
+            {b, 203.0f, 200.0f, -18.0f, 100.0f, false, true, false, squad, false},
         };
         float ax = 0.0f, ay = 0.0f, bx = 1.0f, by = 1.0f;
         bool gotA = false, gotB = false;
@@ -586,7 +769,8 @@ static void TestPlatoonsCommandAndStrip() {
     // 5. The strip speaks in the world's words: where the front is, who is advancing.
     {
         CeSandboxDirector dir;
-        const CeSandboxDirectorConfig cfg = CeSandboxDefaultConfig(true);
+        CeSandboxDirectorConfig cfg = CeSandboxDefaultConfig(true);
+        cfg.endlessDefault = true;
         dir.BeginLevel(cfg);
         CeSandboxHudState hud = dir.BuildHudState();
         Check(std::strcmp(hud.headerMid, "FRONT: CENTRAL CROSSROADS") == 0, "the opening front is the Crossroads");
@@ -594,6 +778,25 @@ static void TestPlatoonsCommandAndStrip() {
         Check(hud.showBanner && hud.bannerTone == CE_SB_TONE_NEUTRAL && CeSandboxIsFontSmallSafeText(hud.bannerText) &&
               std::strstr(hud.bannerText, "LIVING SANDBOX") == nullptr, "opening banner is in-world, neutral and glyph-safe");
         for (unsigned i = 0; i < kCaptureNodeCount; ++i) Check(hud.nodeFlipSerial[i] == 0u, "no pip has flipped yet");
+
+        // Opening balanced skirmish nudge on West Ridge & Crossroads while opening banner is up must keep
+        // FRONT: CENTRAL CROSSROADS aligned with CAPTURE CENTRAL CROSSROADS (never jump early to untouched Coastal Harbor).
+        {
+            CeSandboxDirector openDir;
+            openDir.BeginLevel(cfg);
+            CeSandboxNodePresence nudge = {};
+            nudge.forsetiWeight[1] = 1;
+            nudge.muspellWeight[2] = 1;
+            CeSandboxPressure pressN = {16.5f, 30, 100, kCeSandboxEventPoolCapacity, 8u * 1024u * 1024u, true};
+            CeSandboxStepOutput outN = {};
+            openDir.Tick(0.5f, pressN, nudge, nullptr, 0u, &outN);
+            openDir.Tick(0.5f, pressN, nudge, nullptr, 0u, &outN);
+            const CeSandboxHudState oh = openDir.BuildHudState();
+            Check(oh.showBanner && std::strstr(oh.bannerText, "CENTRAL CROSSROADS") != nullptr,
+                  "opening banner still names Central Crossroads during opening seconds");
+            Check(oh.activeFrontNode == 2 && std::strcmp(oh.headerMid, "FRONT: CENTRAL CROSSROADS") == 0,
+                  "opening FRONT strip stays aligned with Central Crossroads banner instead of jumping to untouched Coastal Harbor");
+        }
 
         CeSandboxNodePresence pres = {};
         CeSandboxPressure press = {16.5f, 30, 100, kCeSandboxEventPoolCapacity, 8u * 1024u * 1024u, true};
@@ -783,6 +986,7 @@ static void TestFourHourHeadlessSoak() {
 
     CeSandboxDirector dir;
     CeSandboxDirectorConfig cfg = CeSandboxDefaultConfig(true);
+    cfg.endlessDefault = true;
     dir.BeginLevel(cfg);
 
     std::vector<SimUnit> world;
@@ -897,7 +1101,7 @@ static void TestFourHourHeadlessSoak() {
             }
             if (sc < CeSandboxDirector::kMaxTrackedUnits) {
                 samples[sc++] = {u.handle, u.x, u.y, u.z, u.life, !u.stuck && (u.life < 95.0f), true,
-                                 false, kCeEntityHandleInvalid};
+                                 false, kCeEntityHandleInvalid, false};
             }
             ++i;
         }
@@ -1083,8 +1287,23 @@ class LivingSandboxTests(unittest.TestCase):
              "if (pressure.liveWorldUnits >= effectiveCap_) {\n\t\t\thysteresisPaused_ = true;\n\t\t}",
              "if (false && pressure.liveWorldUnits >= effectiveCap_) {\n\t\t\thysteresisPaused_ = true;\n\t\t}"),
             ("stuck_reaper_disabled", "ce_sandbox_director.h",
-             "if (tu.stuckSec >= reapLimit && out.reapCount < CeSandboxStepOutput::kMaxReaps) {",
-             "if (false && tu.stuckSec >= reapLimit && out.reapCount < CeSandboxStepOutput::kMaxReaps) {"),
+             "if (tu.stuckSec >= reapLimit) {",
+             "if (false && tu.stuckSec >= reapLimit) {"),
+            ("near_player_reap_guard_disabled", "ce_sandbox_director.h",
+             "if (sm.nearPlayer && !heapAlarm) {",
+             "if (false && sm.nearPlayer && !heapAlarm) {"),
+            ("capture_weight_stasis_camps", "ce_sandbox_director.h",
+             "if (isBattleEngine) return 0;",
+             "if (isBattleEngine) return 4;"),
+            ("ticket_bleed_disabled", "ce_sandbox_director.h",
+             "if (!endlessMode_ && matchOutcome_ == CE_SB_MATCH_PLAYING) {\n\t\t\tif (forsetiOwnedCount >= 3 && forsetiOwnedCount > muspellOwnedCount) {",
+             "if (false && !endlessMode_ && matchOutcome_ == CE_SB_MATCH_PLAYING) {\n\t\t\tif (forsetiOwnedCount >= 3 && forsetiOwnedCount > muspellOwnedCount) {"),
+            ("hq_victory_disabled", "ce_sandbox_director.h",
+             "if (!endlessMode_ && matchOutcome_ == CE_SB_MATCH_PLAYING) {\n\t\t\tif (allegiance == CeSandboxWorld::kAllegianceMuspell) {",
+             "if (false && !endlessMode_ && matchOutcome_ == CE_SB_MATCH_PLAYING) {\n\t\t\tif (allegiance == CeSandboxWorld::kAllegianceMuspell) {"),
+            ("harbor_bluff_too_narrow", "ce_sandbox_world.h",
+             "const float harborCut = SmoothStepRange(31.0f, 46.0f, hDist);",
+             "const float harborCut = SmoothStepRange(14.0f, 22.0f, hDist);"),
             ("regroup_coalesce_disabled", "ce_sandbox_director.h",
              "out.requestHeapCoalesce = true;",
              "out.requestHeapCoalesce = false;"),
@@ -1113,8 +1332,8 @@ class LivingSandboxTests(unittest.TestCase):
              "if (sm.playerHeld) {",
              "if (false && sm.playerHeld) {"),
             ("platoon_members_scatter", "ce_sandbox_director.h",
-             "? CeEntityHandleSlot(sm.squad) : s;",
-             "? (CeEntityHandleSlot(sm.squad) + s) : s;"),
+             "? CeEntityHandleSlot(sm.squad) : CeEntityHandleSlot(sm.handle);",
+             "? (CeEntityHandleSlot(sm.squad) + s) : CeEntityHandleSlot(sm.handle);"),
             ("strip_shows_unit_counter", "ce_sandbox_director.h",
              'snprintf(midRaw, sizeof(midRaw), "BATTLE LINE HELD");',
              'snprintf(midRaw, sizeof(midRaw), "LIVING SANDBOX - %d", h.liveUnits);'),
@@ -1261,8 +1480,18 @@ class LivingSandboxTests(unittest.TestCase):
         self.assertNotIn("D3DPT_TRIANGLEFAN", dir_cpp)
         self.assertNotIn("D3DPT_TRIANGLESTRIP", dir_cpp)
 
-        # Ground platoons, the Commander seam, player-held stand-down and handle hygiene.
+        # Ground platoons, the Commander seam, player-held stand-down, node info export & beacons.
         dir_h = (GAME / "ce_sandbox_director.h").read_text(encoding="utf-8")
+        self.assertIn('extern "C" bool PortCeLivingSandboxNodeInfo(', dir_cpp)
+        self.assertIn("bool PortCeLivingSandboxNodeInfo(int idx, float *x, float *y, float *control, int *owner, const char **name);", dir_h)
+        self.assertIn('extern "C" void PortCeLivingSandboxInvalidateStateBlock(', dir_cpp)
+        self.assertIn("DrawCaptureNodeBeacons3D();", dir_cpp)
+        self.assertIn("PortCePlayUnitControlled", dir_cpp)
+        self.assertIn("DIK_F7", dir_cpp)
+        key_fn = dir_cpp[dir_cpp.index('extern "C" bool PortCeLivingSandboxKey('):
+                         dir_cpp.index('extern "C" float PortCeLivingSandboxHudTopBottom(')]
+        self.assertIn("QueueToyboxAction(", key_fn)
+        self.assertNotIn("ExecuteToyboxAction(", key_fn, "Toybox mutations must run on sim tick, never inside key hook")
         self.assertIn('extern "C" bool PortCeSandboxSquadCommandable(const void *squad) {', dir_cpp)
         self.assertIn('extern "C" bool PortCeSandboxSquadPlayerOrder(const void *squad, int active) {', dir_cpp)
         self.assertIn("bool PortCeSandboxSquadCommandable(const void *squad);", dir_h)
@@ -1283,6 +1512,16 @@ class LivingSandboxTests(unittest.TestCase):
         self.assertLess(opening.index("squad->Init(&sinit);"), opening.index("squad->Unknown67(group[i], 0, 0);"))
         self.assertLess(opening.index("squad->Unknown67(group[i], 0, 0);"), opening.index("squad->mUnknown80 = FALSE;"))
         self.assertIn("FormOpeningPlatoons();", dir_cpp)
+        self.assertIn("RegisterPlatoon(existing, alleg);", opening,
+                      "auto-created 1-unit opening Forseti armor squads must register in gPlatoons")
+        self.assertIn("CeSandboxClampToyboxSpawnXY(sx, sy);", dir_cpp,
+                      "Toybox spawns must re-clamp bounds after Citadel keep-out push")
+        cmd_cpp = (GAME / "ce_commander.cpp").read_text(encoding="utf-8")
+        scan_fn = cmd_cpp[cmd_cpp.index("void Scan()"):cmd_cpp.index("int Units(Rec &r")]
+        self.assertIn("CeEntityHandleFor(squad)", scan_fn,
+                      "Commander Scan must preserve existing squad handles registered by Living Sandbox")
+        self.assertNotIn("CeEntityHandleRegister(squad)", scan_fn,
+                         "Scan calling RegisterFresh stomps opening Forseti platoon handles into SCRIPT")
         tick = dir_cpp[dir_cpp.index('extern "C" void PortCeLivingSandboxTickPre(void) {'):
                        dir_cpp.index('extern "C" void PortCeLivingSandboxDrawWorld(')]
         self.assertLess(tick.index("CeEntityHandleUnregister(u);"), tick.index("u->Remove();"),
@@ -1302,6 +1541,8 @@ class LivingSandboxTests(unittest.TestCase):
         self.assertIn("CeSandboxWorld::CaptureNode(i).shortTag", hud_fn)
         self.assertIn("kCeSandboxPipPulseSec", hud_fn)
         self.assertIn("state.bannerTone", hud_fn)
+        self.assertIn("0xb808121eu", hud_fn, "OBJ bearing readout must draw inside a dark translucent backing pill")
+        self.assertIn("if (showObjPill)", hud_fn, "OBJ bearing pill gates both backing rect and text cleanly")
         self.assertTrue(hud_fn.rstrip().endswith("RestoreHudDeviceState();\n}"), "the HUD pass ends by restoring device state")
         restore = dir_cpp[dir_cpp.index("void RestoreHudDeviceState() {"):dir_cpp.index("struct CeSbHudBatch {")]
         for state in ("D3DRS_CULLMODE, D3DCULL_CCW", "D3DRS_ALPHATESTENABLE, TRUE", "D3DRS_ALPHABLENDENABLE, TRUE",

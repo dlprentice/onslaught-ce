@@ -60,6 +60,7 @@ struct CWeapon {
 struct CUnit {
     CUnitAI* mAI=0;
     CWeapon* mCurrentWeapon=0;
+    CUnit* mParentUnit=0;
     UnitData data;
     FVector mPos, mUnknown1F8, targetPoint;
     FMatrix mOrientation;
@@ -84,10 +85,15 @@ struct CUnit {
 };
 static CUnit* controlled=0;
 static FVector gAimPoint;
-static bool gDriving=false, gOnFoot=false, gAimValid=false, allowed=true;
+static bool gDriving=false, gOnFoot=false, gAimValid=false, gDriveFireKeepWeapon=false, allowed=true;
 static CUnit* Held() { return controlled; }
 static bool Allowed(bool option) { return option && allowed; }
 static CWeapon* FireWeapon(CUnit* unit,bool) { return unit->mCurrentWeapon; }
+static bool IsOwnOrAttached(const CUnit* root, const CUnit* candidate) {
+    return root && candidate && (candidate == root || candidate->mParentUnit == root);
+}
+static FVector CompensateStraightFireAim(const CUnit*, const FVector& aim) { return aim; }
+static void ApplyStraightFireConvergence(CUnit*, const FVector&) {}
 
 @OWNER_API@
 @DRIVE_FIRE@
@@ -144,6 +150,10 @@ int main(int argc,char** argv) {
     allowed=true; gAimValid=false;
     bad+=check(!PortCePlayUnitAimPoint(&unit,answer),"unavailable aim is not reused");
     gAimValid=true;
+    CUnit childTurret; childTurret.mParentUnit=&unit; childTurret.mAI=&ai; childTurret.mCurrentWeapon=&gun;
+    bad+=check(PortCePlayUnitAimPoint(&childTurret,answer) && same(answer,humanPoint),
+               "attached child turret shares possessed aim point");
+    answer=sentinel;
     bad+=check(!PortCePlayUnitAimPoint(&ordinary,answer) && !PortCePlayUnitAimPoint(0,answer),
                "other and missing units are refused");
     gDriving=false; unit.mUnknownE0=0;

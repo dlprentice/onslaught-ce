@@ -1057,7 +1057,7 @@ inline RoomGraph MakeRoomGraph() {
     PushObstacle(g, -7.05f, 26.45f, -3.75f, 27.15f, 0.0f, 1.25f, kRoomAtrium);
     // Grand Atrium Rotunda Centerpiece Pedestal at (0.0, 36.0) beneath the open sunlit clerestory skylight
     PushObstacle(g, -2.0f, 34.0f, 2.0f, 38.0f, 0.0f, 1.05f, kRoomAtrium);
-    // North Atrium flanking heritage plinths (Aquila Blazer Siege Config & Lost Toys Panorama Monument)
+    // North Atrium flanking heritage plinths (BE:A Unit-04S 'Sniper' & Founders Commemorative Stele)
     PushObstacle(g, -6.65f, 46.75f, -4.15f, 49.25f, 0.0f, 0.95f, kRoomAtrium);
     PushObstacle(g,  4.15f, 46.75f,  6.65f, 49.25f, 0.0f, 0.95f, kRoomAtrium);
     // Four symmetrical glass-domed living tabletop battle dioramas in the 4 open Atrium quadrants
@@ -1174,7 +1174,7 @@ inline RoomGraph MakeRoomGraph() {
         { -10.20f,   0.50f, 1.40f,  1,  0, kRoomCourtyard},
         {  10.20f,   0.50f, 1.40f, -1,  0, kRoomCourtyard},
         {  -5.40f,  48.00f, 1.25f,  0, -1, kRoomAtrium},
-        {   5.40f,  48.00f, 1.25f,  0, -1, kRoomAtrium},
+        {   7.25f,  20.55f, 0.66f,  0,  1, kRoomAtrium},
         { -40.80f,  38.00f, 1.30f,  1,  0, kRoomForseti},
         { -40.80f,  44.00f, 1.30f,  1,  0, kRoomForseti},
         { -25.25f,  48.40f, 1.10f,  0, -1, kRoomForseti},
@@ -1307,6 +1307,40 @@ inline bool FacesExit(Vec2 visitor, Vec2 heading, bool held) {
     const float out = -heading.y / h, across = heading.x / h;
     if (!(out >= (held ? 0.4f : 0.5f))) return false;
     return std::fabs(side + gap * across / out) <= kReturnArchHalf + (held ? 0.25f : -0.05f);
+}
+
+// Northeast Atrium heritage monument: Founders Commemorative Stele at (5.4, 48.0).
+constexpr float kFoundersSteleX = 5.4f;
+constexpr float kFoundersSteleY = 48.0f;
+
+struct StaticMonumentCue {
+    const char *title;
+    const char *category;
+    const char *caption;
+};
+
+inline bool FoundersSteleRuntimeCue(float visitorX, float visitorY,
+                                    float forwardX, float forwardY,
+                                    RoomId currentRoom,
+                                    StaticMonumentCue *out) {
+    if (currentRoom != kRoomAtrium) return false;
+    if (!std::isfinite(visitorX) || !std::isfinite(visitorY) ||
+        !std::isfinite(forwardX) || !std::isfinite(forwardY)) return false;
+    const float flen = std::sqrt(forwardX * forwardX + forwardY * forwardY);
+    if (!(flen > 1.0e-5f)) return false;
+    const float fx = forwardX / flen, fy = forwardY / flen;
+    const float dx = kFoundersSteleX - visitorX;
+    const float dy = kFoundersSteleY - visitorY;
+    const float d = std::sqrt(dx * dx + dy * dy);
+    if (d < 0.25f || d > 8.5f) return false;
+    const float cosA = (dx * fx + dy * fy) / d;
+    if (cosA < 0.86f) return false;
+    if (out) {
+        out->title = "Founders Commemorative Stele";
+        out->category = "Commemorative Monument";
+        out->caption = "Dedicated to the Lost Toys team behind Battle Engine Aquila (2003).";
+    }
+    return true;
 }
 
 } // namespace Grand

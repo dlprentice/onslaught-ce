@@ -7,7 +7,9 @@
 #include "SpawnerThng.h"
 #include "WorldPhysicsManager.h"
 #include "ce_cmdproduction.h"
+#include "ce_cmdrules.h"
 #include "ce_entity_handles.h"
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 
@@ -15,6 +17,7 @@ extern "C" bool PortCeFactoryExercise();
 bool PortCeExperimental(const char* mode);
 bool PortCeLayer() __attribute__((weak));
 bool PortCeOneScreenMatch() __attribute__((weak));
+void CeCmdRallySpawnedUnit(CUnit* unit, float rx, float ry) __attribute__((weak));
 namespace {
 constexpr int kExerciseLevel = 231;
 constexpr const char* kFactoryType = "Forseti Pulse Tank Factory";
@@ -50,11 +53,16 @@ struct StructureSlot {
     CeCmdStructureOptionView options[kCeMaxStructureOptions] = {};
     CeFactoryStage stage = CE_FACTORY_IDLE;
     int queuedOption = -1;
+    CeCmdBuildQueue queue = {};
     float queuedAt = 0;
     float readyAt = 0;
     int lastProductNumber = 0;
     CeEntityHandle lastProductHandle = kCeEntityHandleInvalid;
     char lastProductName[32] = {};
+    bool hasRally = false;
+    float rallyX = 0.f, rallyY = 0.f;
+    bool isCarrier = false;
+    CSpawner* playerWaveMount = nullptr;
 };
 
 struct StructureRoster {
@@ -129,12 +137,27 @@ StructureSlot* FindStructureByMount(const CSpawner* source) {
     return nullptr;
 }
 
+bool IsProducerThing(CThing* t, bool* outIsCarrier) {
+    if (outIsCarrier) *outIsCarrier = false;
+    if (!t) return false;
+    if ((t->GetThingType() & (THING_TYPE_BUILDING | THING_TYPE_UNIT)) == (THING_TYPE_BUILDING | THING_TYPE_UNIT))
+        return true;
+#ifdef THING_TYPE_BUILDING
+    if (t->GetThingType() & THING_TYPE_UNIT) {
+        CUnit* u = static_cast<CUnit*>(t);
+        if (u->GetUnitData() && (u->GetUnitData()->mBehaviour == UB_CARRIER || u->GetUnitData()->mBehaviour == UB_FENRIR)) {
+            if (outIsCarrier) *outIsCarrier = true;
+            return true;
+        }
+    }
+#endif
+    return false;
+}
+
 CUnit* FindLiveStructure(int handleId) {
     if (!gStructures.active || handleId == 0) return nullptr;
     CUnit* u = CeEntityHandleResolveUnit(static_cast<CeEntityHandle>(handleId));
-    if (!u) return nullptr;
-    if ((u->GetThingType() & (THING_TYPE_BUILDING | THING_TYPE_UNIT)) != (THING_TYPE_BUILDING | THING_TYPE_UNIT))
-        return nullptr;
+    if (!u || !IsProducerThing(u, nullptr)) return nullptr;
     if (!u->IsDying() && !u->IsShuttingDown() && u->GetLife() > 0 && int(u->GetAllegiance()) == gStructures.allegiance)
         return u;
     return nullptr;
@@ -197,7 +220,8 @@ void RefreshStructures(int level, int allegiance, float simulationTime) {
 
     ListIterator<CThing> all(&WORLD.GetThingNB());
     for (CThing* t = all.First(); t; t = all.Next()) {
-        if ((t->GetThingType() & (THING_TYPE_BUILDING | THING_TYPE_UNIT)) != (THING_TYPE_BUILDING | THING_TYPE_UNIT)) continue;
+        bool isCarrier = false;
+        if (!IsProducerThing(t, &isCarrier)) continue;
         CUnit* u = static_cast<CUnit*>(t);
         if (u->IsDying() || u->IsShuttingDown() || u->GetLife() <= 0 || int(u->GetAllegiance()) != allegiance) continue;
         CSpawner* foundMounts[kCeMaxStructureOptions] = {};
@@ -219,11 +243,12 @@ void RefreshStructures(int level, int allegiance, float simulationTime) {
         }
         slot->seen = true;
         slot->owner = u;
+        slot->isCarrier = isCarrier;
         slot->x = u->GetPos().X;
         slot->y = u->GetPos().Y;
         slot->life = float(u->GetLife());
         slot->maxLife = float(u->GetMaxLife());
-        CopyLabel(slot->name, sizeof(slot->name), u->GetUnitData() ? u->GetUnitData()->mName : nullptr, "Factory");
+        CopyLabel(slot->name, sizeof(slot->name), u->GetUnitData() ? u->GetUnitData()->mName : nullptr, isCarrier ? "Carrier" : "Factory");
         slot->optionCount = mountCount;
         for (int k = 0; k < mountCount; ++k) {
             slot->mounts[k] = foundMounts[k];
@@ -234,25 +259,61 @@ void RefreshStructures(int level, int allegiance, float simulationTime) {
             if (slot->stage == CE_FACTORY_QUEUED || slot->stage == CE_FACTORY_LAUNCHING)
                 slot->stage = CE_FACTORY_BLOCKED;
         }
+        // Drop any waiting queue entries whose option index disappeared.
+        for (int q = slot->queue.count - 1; q >= 0; --q) {
+            if (slot->queue.options[q] < 0 || slot->queue.options[q] >= mountCount)
+                CeCmdBuildQueueCancelAt(slot->queue, q);
+        }
     }
 
-    // Retire destroyed structures and advance any player-queued build orders.
+    // Retire destroyed structures and advance any player-queued build orders (depth up to 5).
+    auto StartNextQueued = [&](StructureSlot& s) -> bool {
+        while (s.queue.count > 0) {
+            int nextOpt = -1;
+            if (!CeCmdBuildQueuePop(s.queue, &nextOpt)) break;
+            if (nextOpt < 0 || nextOpt >= s.optionCount) continue;
+            CSpawner* m = s.mounts[nextOpt];
+            if (!m || !m->mEnabled || m->Unknown4e4430()) continue;
+            s.stage = CE_FACTORY_QUEUED;
+            s.queuedOption = nextOpt;
+            s.queuedAt = simulationTime;
+            CopyLabel(s.lastProductName, sizeof(s.lastProductName), m->mData ? m->mData->mThingName : nullptr, "Unit");
+            return true;
+        }
+        return false;
+    };
+
     int kept = 0;
     for (int i = 0; i < gStructures.count; ++i) {
         StructureSlot& s = gStructures.slots[i];
         if (!s.seen) continue;
         const bool isExerciseOwner = job.active && job.hasOwner && s.handle == job.ownerHandle;
         if (!isExerciseOwner) {
-            if (s.stage == CE_FACTORY_READY && simulationTime - s.readyAt >= kReadyDisplaySeconds) {
-                s.stage = CE_FACTORY_IDLE;
-                s.queuedOption = -1;
+            if (s.stage == CE_FACTORY_READY) {
+                CSpawner* prevMount = (s.queuedOption >= 0 && s.queuedOption < s.optionCount) ? s.mounts[s.queuedOption] : nullptr;
+                const bool prevDone = !prevMount || !prevMount->Unknown4e4420();
+                if (s.queue.count > 0 && prevDone) {
+                    if (!StartNextQueued(s)) {
+                        s.stage = CE_FACTORY_IDLE;
+                        s.queuedOption = -1;
+                    }
+                } else if (simulationTime - s.readyAt >= kReadyDisplaySeconds) {
+                    s.stage = CE_FACTORY_IDLE;
+                    s.queuedOption = -1;
+                }
+            } else if ((s.stage == CE_FACTORY_IDLE || s.stage == CE_FACTORY_CANCELLED || s.stage == CE_FACTORY_BLOCKED) && s.queue.count > 0) {
+                StartNextQueued(s);
             }
+            if (s.playerWaveMount && !s.playerWaveMount->Unknown4e4420() && s.stage != CE_FACTORY_LAUNCHING)
+                s.playerWaveMount = nullptr;
             if ((s.stage == CE_FACTORY_QUEUED || s.stage == CE_FACTORY_LAUNCHING) &&
                 s.queuedOption >= 0 && s.queuedOption < s.optionCount) {
                 CSpawner* mount = s.mounts[s.queuedOption];
                 if (!mount || !mount->mEnabled || (mount->Unknown4e4430() && !mount->Unknown4e4420())) {
-                    s.stage = CE_FACTORY_BLOCKED;
-                    s.queuedOption = -1;
+                    if (!StartNextQueued(s)) {
+                        s.stage = CE_FACTORY_BLOCKED;
+                        s.queuedOption = -1;
+                    }
                 } else if (s.stage == CE_FACTORY_QUEUED && simulationTime - s.queuedAt >= kAssemblySeconds) {
                     s.stage = CE_FACTORY_LAUNCHING;
                 }
@@ -262,11 +323,15 @@ void RefreshStructures(int level, int allegiance, float simulationTime) {
                     if (mount->mUnknown3E0 >= simulationTime)
                         mount->mUnknown3E0 = simulationTime - 0.05f;
                     s.dispatch = true;
+                    s.playerWaveMount = mount;
                     const bool accepted = mount->DoSpawn() != 0;
                     s.dispatch = false;
                     if (!accepted && s.stage == CE_FACTORY_LAUNCHING) {
-                        s.stage = CE_FACTORY_BLOCKED;
-                        s.queuedOption = -1;
+                        s.playerWaveMount = nullptr;
+                        if (!StartNextQueued(s)) {
+                            s.stage = CE_FACTORY_BLOCKED;
+                            s.queuedOption = -1;
+                        }
                     }
                 }
             }
@@ -294,11 +359,15 @@ void FillStructureView(const StructureSlot& s, CeCmdStructureView& out) {
     out.y = s.y;
     out.life = s.life;
     out.maxLife = s.maxLife;
-    CopyLabel(out.name, sizeof(out.name), s.name, "Factory");
+    CopyLabel(out.name, sizeof(out.name), s.name, s.isCarrier ? "Carrier" : "Factory");
     out.optionCount = s.optionCount;
     for (int k = 0; k < s.optionCount; ++k) out.options[k] = s.options[k];
     const bool isExerciseOwner = job.active && job.hasOwner && s.handle == job.ownerHandle;
     out.isExercise = isExerciseOwner;
+    out.isCarrier = s.isCarrier;
+    out.hasRally = s.hasRally;
+    out.rallyX = s.rallyX;
+    out.rallyY = s.rallyY;
     if (isExerciseOwner) {
         out.stage = job.stage;
         out.queuedOption = 0;
@@ -306,6 +375,7 @@ void FillStructureView(const StructureSlot& s, CeCmdStructureView& out) {
         out.selected = job.selected || s.selected;
         out.lastProductNumber = job.productHandle != kCeEntityHandleInvalid ? static_cast<int>(job.productHandle) : job.product;
         CopyLabel(out.lastProductName, sizeof(out.lastProductName), kVehicleType, "Tank");
+        out.hasRally = false;
     } else {
         out.stage = s.stage;
         out.queuedOption = s.queuedOption;
@@ -313,6 +383,21 @@ void FillStructureView(const StructureSlot& s, CeCmdStructureView& out) {
         out.selected = s.selected;
         out.lastProductNumber = s.lastProductNumber;
         CopyLabel(out.lastProductName, sizeof(out.lastProductName), s.lastProductName, "");
+        int qn = 0;
+        const bool activeBuild = (s.stage == CE_FACTORY_QUEUED || s.stage == CE_FACTORY_LAUNCHING) &&
+                                 s.queuedOption >= 0 && s.queuedOption < s.optionCount;
+        if (activeBuild && qn < kCeMaxStructureQueue) {
+            out.queueOptions[qn++] = s.queuedOption;
+            out.options[s.queuedOption].queuedCount += 1;
+        }
+        for (int i = 0; i < s.queue.count && qn < kCeMaxStructureQueue; ++i) {
+            const int opt = s.queue.options[i];
+            if (opt >= 0 && opt < s.optionCount) {
+                out.queueOptions[qn++] = opt;
+                out.options[opt].queuedCount += 1;
+            }
+        }
+        out.queueCount = qn;
     }
 }
 }
@@ -458,13 +543,28 @@ bool CeCmdStructureQueue(int thingNumber, int optionIndex) {
         return CeFactoryQueue();
     }
     if (optionIndex < 0 || optionIndex >= target->optionCount) return false;
-    if (target->stage == CE_FACTORY_QUEUED || target->stage == CE_FACTORY_LAUNCHING) return false;
-    // Resolve both the building and its spawner mount live from WORLD rather than trusting cached pointers.
+    // Resolve both the structure and its spawner mount live from WORLD rather than trusting cached pointers.
     CUnit* owner = FindLiveStructure(static_cast<int>(target->handle));
     CSpawner* mount = FindLiveMount(owner, optionIndex);
-    if (!owner || !mount || !mount->mEnabled || mount->Unknown4e4430() || mount->Unknown4e4420()) return false;
+    if (!owner || !mount || !mount->mEnabled || mount->Unknown4e4430()) return false;
     target->owner = owner;
     target->mounts[optionIndex] = mount;
+    const bool buildingNow = (target->stage == CE_FACTORY_QUEUED || target->stage == CE_FACTORY_LAUNCHING);
+    const int totalDepth = (buildingNow ? 1 : 0) + target->queue.count;
+    if (totalDepth >= kCeMaxStructureQueue) return false;
+    if (mount->mData && !mount->mData->mInfinite) {
+        const int left = int(mount->mData->mAmount) - int(mount->mUnknown3D8);
+        const int already = ((buildingNow && target->queuedOption == optionIndex) ? 1 : 0) +
+                            CeCmdBuildQueueCountFor(target->queue, optionIndex);
+        if (already >= left) return false;
+    }
+    if (buildingNow) {
+        return CeCmdBuildQueuePush(target->queue, optionIndex);
+    }
+    if (mount->Unknown4e4420()) {
+        // Active wave still clearing emitter: hold in waiting queue to launch next.
+        return CeCmdBuildQueuePush(target->queue, optionIndex);
+    }
     target->stage = CE_FACTORY_QUEUED;
     target->queuedOption = optionIndex;
     target->queuedAt = gStructures.now;
@@ -474,14 +574,59 @@ bool CeCmdStructureQueue(int thingNumber, int optionIndex) {
     return true;
 }
 
-bool CeCmdStructureCancel(int thingNumber) {
+bool CeCmdStructureCancelAt(int thingNumber, int queueSlot) {
     if (!gStructures.active) return false;
     StructureSlot* target = FindStructureSlot(thingNumber);
     if (!target) return false;
-    if (job.active && job.hasOwner && target->handle == job.ownerHandle) return CeFactoryCancel();
-    if (target->stage != CE_FACTORY_QUEUED) return false;
-    target->stage = CE_FACTORY_CANCELLED;
-    target->queuedOption = -1;
+    if (job.active && job.hasOwner && target->handle == job.ownerHandle) {
+        return queueSlot == 0 ? CeFactoryCancel() : false;
+    }
+    const bool activeBuild = (target->stage == CE_FACTORY_QUEUED || target->stage == CE_FACTORY_LAUNCHING);
+    if (activeBuild) {
+        if (queueSlot == 0) {
+            if (target->stage == CE_FACTORY_LAUNCHING) {
+                // Active wave is already launching: cancel the last waiting entry if any.
+                return target->queue.count > 0 ? CeCmdBuildQueueCancelAt(target->queue, target->queue.count - 1) : false;
+            }
+            int nextOpt = -1;
+            if (CeCmdBuildQueuePop(target->queue, &nextOpt) && nextOpt >= 0 && nextOpt < target->optionCount) {
+                target->stage = CE_FACTORY_QUEUED;
+                target->queuedOption = nextOpt;
+                target->queuedAt = gStructures.now;
+                if (target->mounts[nextOpt] && target->mounts[nextOpt]->mData)
+                    CopyLabel(target->lastProductName, sizeof(target->lastProductName), target->mounts[nextOpt]->mData->mThingName, "Unit");
+                return true;
+            }
+            target->stage = CE_FACTORY_CANCELLED;
+            target->queuedOption = -1;
+            return true;
+        }
+        return CeCmdBuildQueueCancelAt(target->queue, queueSlot - 1);
+    }
+    return CeCmdBuildQueueCancelAt(target->queue, queueSlot);
+}
+
+bool CeCmdStructureCancel(int thingNumber) {
+    return CeCmdStructureCancelAt(thingNumber, 0);
+}
+
+bool CeCmdStructureSetRally(int thingNumber, float x, float y) {
+    if (!gStructures.active || !std::isfinite(x) || !std::isfinite(y)) return false;
+    StructureSlot* target = FindStructureSlot(thingNumber);
+    if (!target) return false;
+    // Keep the Level 231 single-vehicle delivery exercise strictly untouched.
+    if (job.active && job.hasOwner && target->handle == job.ownerHandle) return false;
+    target->hasRally = true;
+    target->rallyX = x;
+    target->rallyY = y;
+    return true;
+}
+
+bool CeCmdStructureClearRally(int thingNumber) {
+    if (!gStructures.active) return false;
+    StructureSlot* target = FindStructureSlot(thingNumber);
+    if (!target) return false;
+    target->hasRally = false;
     return true;
 }
 
@@ -512,6 +657,7 @@ bool CeFactorySingleBatch(const CSpawner* source) { return job.active && source 
 void CeFactoryProduced(const CSpawner* source, CThing* child) {
     if (!child || !source || !(child->GetThingType() & THING_TYPE_UNIT)) return;
     CUnit* unit = static_cast<CUnit*>(child);
+    StructureSlot* slot = FindStructureByMount(source);
     if (job.active && source == job.mount && job.stage == CE_FACTORY_LAUNCHING) {
         if (int(unit->GetAllegiance()) == job.allegiance && unit->GetUnitData() && MatchType(unit->GetUnitData()->mName, kVehicleType)) {
             job.vehicle = unit; job.product = child->GetThingNumber(); job.productHandle = CeEntityHandleFor(child); job.stage = CE_FACTORY_READY;
@@ -519,11 +665,12 @@ void CeFactoryProduced(const CSpawner* source, CThing* child) {
             return;
         }
     }
-    if (StructureSlot* slot = FindStructureByMount(source)) {
+    if (slot && int(unit->GetAllegiance()) == gStructures.allegiance) {
+        bool fromPlayerOrder = (slot->playerWaveMount == source);
         if (slot->stage == CE_FACTORY_LAUNCHING &&
             slot->queuedOption >= 0 && slot->queuedOption < slot->optionCount &&
-            slot->mounts[slot->queuedOption] == source &&
-            int(unit->GetAllegiance()) == gStructures.allegiance) {
+            slot->mounts[slot->queuedOption] == source) {
+            fromPlayerOrder = true;
             slot->lastProductHandle = CeEntityHandleFor(child);
             slot->lastProductNumber = slot->lastProductHandle != kCeEntityHandleInvalid ? static_cast<int>(slot->lastProductHandle) : child->GetThingNumber();
             CopyLabel(slot->lastProductName, sizeof(slot->lastProductName),
@@ -532,5 +679,7 @@ void CeFactoryProduced(const CSpawner* source, CThing* child) {
             slot->readyAt = gStructures.now;
             gStructures.readyBell = true;
         }
+        if (fromPlayerOrder && slot->hasRally && CeCmdRallySpawnedUnit)
+            CeCmdRallySpawnedUnit(unit, slot->rallyX, slot->rallyY);
     }
 }

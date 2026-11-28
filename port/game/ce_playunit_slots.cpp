@@ -42,7 +42,8 @@ bool IsNormalSquad(CSquad *squad)
 bool IsEligibleGroundDriveClass(int classId)
 {
 	return classId == CE_PLAYUNIT_CLASS_TANK ||
-	       classId == CE_PLAYUNIT_CLASS_INFANTRY;
+	       classId == CE_PLAYUNIT_CLASS_INFANTRY ||
+	       classId == CE_PLAYUNIT_CLASS_MECH;
 }
 
 bool IsEligibleGroundDriveUnit(const CUnit *u)
@@ -149,10 +150,11 @@ void FillFacts(CUnit *u, int allegiance, CePlayUnitFacts &f)
 	f.naval = (kind & THING_TYPE_NAVAL) != 0;
 	f.ordinaryFoot = (kind & THING_TYPE_INFANTRY) != 0;
 	f.turret = (kind & THING_TYPE_EMPLACEMENT) != 0;
-	f.vehicle = (kind & THING_TYPE_GROUND_UNIT) != 0 && !f.ordinaryFoot && !f.aircraft && !f.naval && !f.turret;
+	f.mech = (kind & THING_TYPE_MECH) != 0 && !(kind & THING_TYPE_BATTLE_ENGINE) && !f.aircraft && !f.naval;
+	f.vehicle = (kind & THING_TYPE_GROUND_UNIT) != 0 && !f.ordinaryFoot && !f.aircraft && !f.naval && !f.turret && !f.mech;
 	if (d)
 	{
-		f.groundUnit = (d->mBehaviour == UB_GROUND_UNIT || d->mBehaviour == UB_MECH);
+		f.groundUnit = (d->mBehaviour == UB_GROUND_UNIT);
 		f.deploys = (d->mUnknown108 != 0) || (d->mName && strstr(d->mName, "Artillery") != NULL);
 	}
 }

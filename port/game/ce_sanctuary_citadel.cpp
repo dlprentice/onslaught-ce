@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // port/game/ce_sanctuary_citadel.cpp: Open-Air Terrain-Backed Sanctuary Museum Citadel,
-// shimmering hexagonal geodesic Archive Shield Dome with animated impact ripples,
-// sealed north Cinema Pavilion, Forseti & Muspell Memorial Alcoves with official retail
+// shimmering hexagonal geodesic Archive Shield Dome (symmetric ceasefire repair zone),
+// open-air North Memorial Overlook, Forseti & Muspell Memorial Alcoves with official retail
 // faction emblem murals, and live In-World Archive Pedestal runtime integration. Uses
 // D3DPOOL_MANAGED static GPU vertex/index buffers with CPU fallback and reuses all 13
 // procedural GPL-3.0-only architectural textures from CeMuseumTextures.
@@ -36,6 +36,9 @@ extern bool gMirrorPass;
 const char *PortGameDir();
 bool PortCeCmdMapOpen() __attribute__((weak));
 extern "C" int PortCePlayUnitIsDriven(const void *unit) __attribute__((weak));
+extern "C" void *PortCePlayUnitControlled(void) __attribute__((weak));
+extern "C" int PortCeLivingSandboxGetLightingMode(void) __attribute__((weak));
+extern "C" void PortCeLivingSandboxInvalidateStateBlock(void) __attribute__((weak));
 extern "C" uint64_t PortCeD3dDeviceGeneration(void) __attribute__((weak));
 extern "C" unsigned PortPresentCount(void) __attribute__((weak));
 
@@ -223,12 +226,8 @@ struct CitadelState {
     bool active;
     bool built;
     bool texturesLoaded;
-    bool insideCinema;        // the camera is inside the sealed Cinema (drives the outdoor-draw skip)
-    bool playerInsideCinema;  // the player's machine is inside it (the camera may still trail outside)
-    bool cameraOccupancyValid;
-    unsigned cameraOccupancyFrame;
+    bool playerInsideDome;    // player's active machine is inside the ceasefire repair dome
     bool overflow;
-    bool cinemaSeesPortal;
     float floorZ;
     float animTime;
     float eyeX, eyeY, eyeZ;
@@ -346,28 +345,26 @@ struct LightPool {
 };
 
 static const LightPool kLightPools[] = {
-    // Overlook portal pylons and the Cinema portal: warm lantern amber
-    { 95.0f, 375.5f, 9.0f, 0.60f, 0.42f, 0.18f},
-    {129.0f, 375.5f, 9.0f, 0.60f, 0.42f, 0.18f},
-    {108.9f, 408.9f, 6.5f, 0.54f, 0.38f, 0.16f},
-    {115.1f, 408.9f, 6.5f, 0.54f, 0.38f, 0.16f},
-    { 99.0f, 408.9f, 5.5f, 0.44f, 0.31f, 0.13f},
-    {125.0f, 408.9f, 5.5f, 0.44f, 0.31f, 0.13f},
+    // Overlook portal pylons and North Memorial Stele lanterns: warm amber accent pools
+    { 95.0f, 375.5f, 8.5f, 0.24f, 0.17f, 0.08f},
+    {129.0f, 375.5f, 8.5f, 0.24f, 0.17f, 0.08f},
+    {100.5f, 422.5f, 7.0f, 0.22f, 0.16f, 0.07f},
+    {123.5f, 422.5f, 7.0f, 0.22f, 0.16f, 0.07f},
     // Archive dais glow ring and the signal mast lantern
-    {kCenterX, kCenterY, 9.5f, 0.50f, 0.37f, 0.17f},
-    {kSignalMastX, kSignalMastY, 11.0f, 0.58f, 0.41f, 0.17f},
+    {kCenterX, kCenterY, 9.0f, 0.22f, 0.17f, 0.08f},
+    {kSignalMastX, kSignalMastY, 10.0f, 0.24f, 0.18f, 0.08f},
     // Shield emitter pylons: cool cyan
-    {103.5f, 383.5f, 6.5f, 0.08f, 0.30f, 0.42f},
-    {120.5f, 383.5f, 6.5f, 0.08f, 0.30f, 0.42f},
-    {103.5f, 400.5f, 6.5f, 0.08f, 0.30f, 0.42f},
-    {120.5f, 400.5f, 6.5f, 0.08f, 0.30f, 0.42f},
+    {103.5f, 383.5f, 6.0f, 0.04f, 0.14f, 0.20f},
+    {120.5f, 383.5f, 6.0f, 0.04f, 0.14f, 0.20f},
+    {103.5f, 400.5f, 6.0f, 0.04f, 0.14f, 0.20f},
+    {120.5f, 400.5f, 6.0f, 0.04f, 0.14f, 0.20f},
     // West Forseti colonnade (cyan) and East Muspell colonnade (ember)
-    { 82.0f, 374.0f, 4.8f, 0.06f, 0.22f, 0.32f}, {142.0f, 374.0f, 4.8f, 0.40f, 0.20f, 0.05f},
-    { 82.0f, 382.0f, 4.8f, 0.06f, 0.22f, 0.32f}, {142.0f, 382.0f, 4.8f, 0.40f, 0.20f, 0.05f},
-    { 82.0f, 390.0f, 4.8f, 0.06f, 0.22f, 0.32f}, {142.0f, 390.0f, 4.8f, 0.40f, 0.20f, 0.05f},
-    { 82.0f, 398.0f, 4.8f, 0.06f, 0.22f, 0.32f}, {142.0f, 398.0f, 4.8f, 0.40f, 0.20f, 0.05f},
-    { 82.0f, 406.0f, 4.8f, 0.06f, 0.22f, 0.32f}, {142.0f, 406.0f, 4.8f, 0.40f, 0.20f, 0.05f},
-    { 82.0f, 414.0f, 4.8f, 0.06f, 0.22f, 0.32f}, {142.0f, 414.0f, 4.8f, 0.40f, 0.20f, 0.05f},
+    { 82.0f, 374.0f, 4.6f, 0.03f, 0.11f, 0.16f}, {142.0f, 374.0f, 4.6f, 0.18f, 0.09f, 0.03f},
+    { 82.0f, 382.0f, 4.6f, 0.03f, 0.11f, 0.16f}, {142.0f, 382.0f, 4.6f, 0.18f, 0.09f, 0.03f},
+    { 82.0f, 390.0f, 4.6f, 0.03f, 0.11f, 0.16f}, {142.0f, 390.0f, 4.6f, 0.18f, 0.09f, 0.03f},
+    { 82.0f, 398.0f, 4.6f, 0.03f, 0.11f, 0.16f}, {142.0f, 398.0f, 4.6f, 0.18f, 0.09f, 0.03f},
+    { 82.0f, 406.0f, 4.6f, 0.03f, 0.11f, 0.16f}, {142.0f, 406.0f, 4.6f, 0.18f, 0.09f, 0.03f},
+    { 82.0f, 414.0f, 4.6f, 0.03f, 0.11f, 0.16f}, {142.0f, 414.0f, 4.6f, 0.18f, 0.09f, 0.03f},
 };
 
 static void AddLightPools(float wx, float wy, float lz, bool isFloor, bool isVertical,
@@ -388,8 +385,8 @@ static void AddLightPools(float wx, float wy, float lz, bool isFloor, bool isVer
     }
 }
 
-// Deep baked hemisphere ambient occlusion + floor/wall creases + cinema interior shade
-// + Forseti/Muspell alcove bounce + cool moonlight with warm lantern pools.
+// Baked hemisphere ambient occlusion + floor/wall creases + Forseti/Muspell alcove bounce
+// + neutral daylight-ready architectural shading (real-time D3D lights grade Daylight / Sunset / Night).
 static DWORD BakeVertexColour(float wx, float wy, float wz,
                               float nx, float ny, float nz,
                               Material m, DWORD baseCol) {
@@ -399,108 +396,78 @@ static DWORD BakeVertexColour(float wx, float wy, float wz,
     const bool isFloor = (nz < -0.65f) && (lz < 0.25f);
     const bool isCeiling = (nz > 0.65f);
     const bool isVertical = (std::fabs(nz) < 0.65f);
-    const bool inCinema = (wx >= kCinemaWallMinX - 0.1f && wx <= kCinemaWallMaxX + 0.1f &&
-                           wy >= kCinemaWallMinY - 0.1f && wy <= kCinemaWallMaxY + 0.1f &&
-                           lz >= -0.1f && lz <= 9.8f);
 
     float ao = 1.0f;
-    float lightR = 0.56f, lightG = 0.64f, lightB = 0.84f; // cool moonlight under the starfield
+    float lightR = 0.88f, lightG = 0.89f, lightB = 0.91f;
 
-    if (inCinema) {
-        // Moody acoustic theater interior with warm screen proscenium wash
-        const float dW = std::fabs(wx - kCinemaWallMinX);
-        const float dE = std::fabs(kCinemaWallMaxX - wx);
-        const float dS = std::fabs(wy - kCinemaWallMinY);
-        const float dN = std::fabs(kCinemaWallMaxY - wy);
-        const float dX = dW < dE ? dW : dE;
-        const float dY = dS < dN ? dS : dN;
-        const float dWall = dX < dY ? dX : dY;
-        if (isFloor) {
-            ao *= (0.46f + 0.54f * SmoothStep(0.0f, 2.8f, dWall));
-            ao *= (0.58f + 0.42f * SmoothStep(0.0f, 3.6f, dX + dY));
-        } else if (isVertical) {
-            ao *= (0.45f + 0.55f * SmoothStep(0.0f, 2.0f, lz));
-            if (lz > 6.8f) ao *= (0.52f + 0.48f * SmoothStep(9.2f, 6.8f, lz));
-            if (dWall < 1.2f) ao *= (0.54f + 0.46f * SmoothStep(0.0f, 3.0f, dX > dY ? dX : dY));
-        } else if (isCeiling) {
-            ao *= (0.48f + 0.52f * SmoothStep(0.0f, 3.2f, dWall));
-        }
-        const float screenWash = 1.0f - SmoothStep(1.5f, 11.5f, std::hypot(wx - kCenterX, wy - 426.5f));
-        lightR = 0.54f + 0.34f * screenWash;
-        lightG = 0.58f + 0.32f * screenWash;
-        lightB = 0.66f + 0.34f * screenWash;
-    } else {
-        if (isFloor) {
-            // Obstacle floor-crease proximity AO around columns, dais, walls, alcoves, and balustrades
-            float obsAo = 1.0f;
-            for (unsigned i = 0; i < gCitadel->aoBoxCount; ++i) {
-                const AoBox &b = gCitadel->aoBoxes[i];
-                const float dx = wx < b.minX ? (b.minX - wx) : (wx > b.maxX ? (wx - b.maxX) : 0.0f);
-                const float dy = wy < b.minY ? (b.minY - wy) : (wy > b.maxY ? (wy - b.maxY) : 0.0f);
-                const float dist = std::sqrt(dx * dx + dy * dy);
-                if (dist < 2.60f) {
-                    const float minF = b.height > 4.0f ? 0.46f : 0.58f;
-                    const float f = minF + (1.0f - minF) * SmoothStep(0.0f, 2.60f, dist);
-                    if (f < obsAo) obsAo = f;
-                }
+    if (isFloor) {
+        // Obstacle floor-crease proximity AO around columns, dais, walls, alcoves, and balustrades
+        float obsAo = 1.0f;
+        for (unsigned i = 0; i < gCitadel->aoBoxCount; ++i) {
+            const AoBox &b = gCitadel->aoBoxes[i];
+            const float dx = wx < b.minX ? (b.minX - wx) : (wx > b.maxX ? (wx - b.maxX) : 0.0f);
+            const float dy = wy < b.minY ? (b.minY - wy) : (wy > b.maxY ? (wy - b.maxY) : 0.0f);
+            const float dist = std::sqrt(dx * dx + dy * dy);
+            if (dist < 2.60f) {
+                const float minF = b.height > 4.0f ? 0.50f : 0.62f;
+                const float f = minF + (1.0f - minF) * SmoothStep(0.0f, 2.60f, dist);
+                if (f < obsAo) obsAo = f;
             }
-            ao *= obsAo;
-            // Moonlit focal lift on the central rotunda medallion
-            const float rotundaPool = 1.0f - SmoothStep(3.0f, 14.0f, std::hypot(wx - kCenterX, wy - kCenterY));
-            lightR += 0.04f * rotundaPool;
-            lightG += 0.05f * rotundaPool;
-            lightB += 0.06f * rotundaPool;
-        } else if (isVertical) {
-            // Floor-crease AO at base of walls, piers, dais, and retaining cliff
-            if (lz >= 0.0f) {
-                ao *= (0.46f + 0.54f * SmoothStep(0.0f, 2.15f, lz));
-                const float hNorm = Clamp01(lz / 9.5f);
-                lightR *= 0.90f + 0.15f * hNorm;
-                lightG *= 0.92f + 0.13f * hNorm;
-                lightB *= 0.94f + 0.12f * hNorm;
-            } else {
-                // Retaining bastion cliff below floorZ darkens toward lower valley rock
-                ao *= (0.52f + 0.48f * SmoothStep(-10.0f, 0.0f, lz));
-            }
-            // Moon-side facets pick up a silver edge; the far side sinks into deeper blue shade
-            const float sunDot = nx * kSunDirX + ny * kSunDirY;
-            if (sunDot > 0.0f) {
-                lightR += 0.05f * sunDot;
-                lightG += 0.07f * sunDot;
-                lightB += 0.10f * sunDot;
-            } else {
-                lightB += 0.04f * (-sunDot);
-                ao *= (0.80f + 0.20f * (1.0f + sunDot));
-            }
-        } else if (isCeiling) {
-            ao *= 0.72f;
-            lightR *= 0.94f; lightG *= 0.96f; lightB *= 1.02f;
-        } else if (nz < -0.65f && lz >= 0.25f) {
-            // Horizontal caps, plinth tops, and coping stones catch open sky illumination
-            ao *= 1.06f;
         }
-
-        // West Forseti Memorial Alcove cool cyan skylight bounce
-        const float dForseti = std::hypot(wx - kForsetiAlcoveX, wy - kForsetiAlcoveY);
-        if (dForseti < 11.5f) {
-            const float fGlow = 1.0f - SmoothStep(2.0f, 11.5f, dForseti);
-            lightR *= (1.0f - 0.16f * fGlow);
-            lightG += 0.14f * fGlow;
-            lightB += 0.28f * fGlow;
+        ao *= obsAo;
+        const float rotundaPool = 1.0f - SmoothStep(3.0f, 14.0f, std::hypot(wx - kCenterX, wy - kCenterY));
+        lightR += 0.04f * rotundaPool;
+        lightG += 0.04f * rotundaPool;
+        lightB += 0.04f * rotundaPool;
+    } else if (isVertical) {
+        // Floor-crease AO at base of walls, piers, dais, and retaining cliff
+        if (lz >= 0.0f) {
+            ao *= (0.50f + 0.50f * SmoothStep(0.0f, 2.15f, lz));
+            const float hNorm = Clamp01(lz / 9.5f);
+            lightR *= 0.92f + 0.10f * hNorm;
+            lightG *= 0.93f + 0.09f * hNorm;
+            lightB *= 0.94f + 0.08f * hNorm;
+        } else {
+            // Retaining bastion cliff below floorZ darkens toward lower valley rock
+            ao *= (0.52f + 0.48f * SmoothStep(-10.0f, 0.0f, lz));
         }
-
-        // East Muspell Memorial Alcove warm molten-amber forge bounce
-        const float dMuspell = std::hypot(wx - kMuspellAlcoveX, wy - kMuspellAlcoveY);
-        if (dMuspell < 11.5f) {
-            const float mGlow = 1.0f - SmoothStep(2.0f, 11.5f, dMuspell);
-            lightR += 0.26f * mGlow;
-            lightG += 0.06f * mGlow;
-            lightB *= (1.0f - 0.22f * mGlow);
+        const float sunDot = nx * kSunDirX + ny * kSunDirY;
+        if (sunDot > 0.0f) {
+            lightR += 0.06f * sunDot;
+            lightG += 0.05f * sunDot;
+            lightB += 0.03f * sunDot;
+        } else {
+            lightB += 0.03f * (-sunDot);
+            ao *= (0.82f + 0.18f * (1.0f + sunDot));
         }
-
-        // Lantern and emitter light pools: the terrace's warmth at night.
-        AddLightPools(wx, wy, lz, isFloor, isVertical, &lightR, &lightG, &lightB);
+    } else if (isCeiling) {
+        ao *= 0.74f;
+        lightR *= 0.95f; lightG *= 0.96f; lightB *= 0.99f;
+    } else if (nz < -0.65f && lz >= 0.25f) {
+        // Horizontal caps, plinth tops, and coping stones catch open sky illumination
+        ao *= 1.05f;
     }
+
+    // West Forseti Memorial Alcove cool cyan skylight bounce
+    const float dForseti = std::hypot(wx - kForsetiAlcoveX, wy - kForsetiAlcoveY);
+    if (dForseti < 11.5f) {
+        const float fGlow = 1.0f - SmoothStep(2.0f, 11.5f, dForseti);
+        lightR *= (1.0f - 0.12f * fGlow);
+        lightG += 0.10f * fGlow;
+        lightB += 0.18f * fGlow;
+    }
+
+    // East Muspell Memorial Alcove warm molten-amber forge bounce
+    const float dMuspell = std::hypot(wx - kMuspellAlcoveX, wy - kMuspellAlcoveY);
+    if (dMuspell < 11.5f) {
+        const float mGlow = 1.0f - SmoothStep(2.0f, 11.5f, dMuspell);
+        lightR += 0.18f * mGlow;
+        lightG += 0.05f * mGlow;
+        lightB *= (1.0f - 0.14f * mGlow);
+    }
+
+    // Subtle lantern and emitter accent pools.
+    AddLightPools(wx, wy, lz, isFloor, isVertical, &lightR, &lightG, &lightB);
 
     return ModulateRgb(baseCol, Clamp01(ao * lightR), Clamp01(ao * lightG), Clamp01(ao * lightB));
 }
@@ -910,7 +877,7 @@ static void SortMaterials() {
 //   3. Central Grand Archive Rotunda with Stepped Octagonal Marble-and-Brass Dais
 //   4. Open-Air Monumental Colonnade + 4 Shield Dome Emitter Pylons
 //   5. West Forseti Memorial Alcove & East Muspell Memorial Alcove + Twin Faction Banners
-//   6. North Sealed Cinema Pavilion (acoustic walls, coffered ceiling, tiered seating, screen)
+//   6. Open-Air North Memorial Wall, Honor Stele & North Overlook Balustrade
 static void BuildCitadelArchitecture() {
     if (!gCitadel) return;
     gCitadel->usedVerts = 0;
@@ -924,7 +891,7 @@ static void BuildCitadelArchitecture() {
 
     // Register major architectural footprints first so floor vertices bake deep contact AO!
     RegisterAoBox(kCenterX - 2.15f, kCenterY - 2.15f, kCenterX + 2.15f, kCenterY + 2.15f, 1.2f); // Rotunda dais
-    RegisterAoBox(kCinemaWallMinX, kCinemaWallMinY, kCinemaWallMaxX, kCinemaWallMaxY, 9.6f);   // Cinema pavilion
+    RegisterAoBox(kNorthMemorialMinX, kNorthMemorialMinY, kNorthMemorialMaxX, kNorthMemorialMaxY, kNorthMemorialHeight); // North Memorial Stele
     RegisterAoBox(81.5f, 383.5f, 84.5f, 400.5f, 7.8f);  // West Forseti apse
     RegisterAoBox(139.5f, 383.5f, 142.5f, 400.5f, 7.8f); // East Muspell apse
     RegisterAoBox(87.0f, 390.5f, 90.0f, 393.5f, 1.2f);   // Forseti honor plinth
@@ -950,12 +917,10 @@ static void BuildCitadelArchitecture() {
     EmitFloorGrid(74.0f, 354.0f, 150.0f, 376.0f, 0.025f, kMatCourtyard, 2.2f);
     // Central Grand Archive Rotunda Plaza (honed marble slabs)
     EmitFloorGrid(82.0f, 376.0f, 142.0f, 410.0f, 0.025f, kMatMarbleFloor, 2.0f);
-    // West & East Side Colonnade Promenades + North Rear Apron around Cinema
+    // West & East Side Colonnade Promenades + Open-Air North Memorial Overlook Terrace
     EmitFloorGrid(74.0f, 376.0f,  82.0f, 430.0f, 0.025f, kMatCourtyard, 2.2f);
     EmitFloorGrid(142.0f, 376.0f, 150.0f, 430.0f, 0.025f, kMatCourtyard, 2.2f);
-    EmitFloorGrid(82.0f, 410.0f,  98.0f, 430.0f, 0.025f, kMatCourtyard, 2.2f);
-    EmitFloorGrid(126.0f, 410.0f, 142.0f, 430.0f, 0.025f, kMatCourtyard, 2.2f);
-    EmitFloorGrid(98.0f, 428.0f, 126.0f, 430.0f, 0.025f, kMatCourtyard, 2.2f);
+    EmitFloorGrid(82.0f, 410.0f, 142.0f, 430.0f, 0.025f, kMatCourtyard, 2.2f);
 
     // Fortified Retaining Cliff Bastion Skirt anchoring terrace into plateau mountain
     // (top cleanly at 0.00f — 2.5 cm below 0.025f terrace pavers, zero Z-fighting — and
@@ -980,9 +945,9 @@ static void BuildCitadelArchitecture() {
     EmitBox(72.7f, 431.3f, -0.45f, 151.3f, 431.7f, -0.05f, kMatBrass, kBrassCol);
 
     // Ceremonial Basalt-and-Brass Wayfinding Runners (trimmed cleanly at Rotunda ring,
-    // South overlook intersection, Cinema doorway runner, and SE ramp approach — zero overlap)
+    // South overlook intersection, North Memorial Stele, and SE ramp approach — zero overlap)
     EmitRunnerY(kCenterX, 355.0f, 384.64f, 1.45f); // South Overlook -> Launch Pad -> Rotunda
-    EmitRunnerY(kCenterX, 399.36f, 409.90f, 1.45f); // Rotunda -> North Cinema Archway
+    EmitRunnerY(kCenterX, 399.36f, 417.50f, 1.45f); // Rotunda -> North Memorial Stele Overlook
     EmitRunnerX(89.5f, 104.64f, kCenterY, 1.20f);  // Rotunda -> West Forseti Alcove
     EmitRunnerX(119.36f, 134.5f, kCenterY, 1.20f); // Rotunda -> East Muspell Alcove
     EmitRunnerX(76.5f, 110.43f, 360.0f, 1.05f);    // South Panoramic Overlook Promenade (West)
@@ -1172,82 +1137,65 @@ static void BuildCitadelArchitecture() {
     EmitFactionBanner(136.0f, 405.5f, kMatMuspellTrim, kMatMuspellGlow, false);
 
     // -------------------------------------------------------------------------
-    // 6. North Sealed Cinema Pavilion (X in [98..126], Y in [410..428], H = 9.6 m)
-    //    Doorway: X in [109.5..114.5], Y = 410.0, clear height 5.2 m
+    // 6. Finished Open-Air North Memorial Wall, Honor Stele & Overlook Balustrade
+    //    (Replaces the retired empty Cinema Pavilion; leaves a 4.6 m north walkway)
     // -------------------------------------------------------------------------
-    // Cinema interior dark carpet floor + overlapping doorway threshold (zero floor seam at Y=410)
-    EmitFloorGrid(kCinemaWallMinX + 0.3f, kCinemaWallMinY - 0.20f,
-                  kCinemaWallMaxX - 0.3f, kCinemaWallMaxY - 0.3f, 0.032f, kMatCinemaCarpet, 2.0f);
-    EmitFloorGrid(109.8f, 409.90f, 114.2f, 425.6f, 0.048f, kMatRunner, 2.0f);
-    EmitFloorGrid(109.68f, 409.90f, 109.80f, 425.6f, 0.056f, kMatWarmGlow, 2.5f, kLightCol);
-    EmitFloorGrid(114.20f, 409.90f, 114.32f, 425.6f, 0.056f, kMatWarmGlow, 2.5f, kLightCol);
+    EmitBalustradeX(kNorthBalustradeY, 75.0f, 149.0f, 74.0f / 8.0f);
 
-    // Outer Limestone Architectural Shell + Inner Dark Acoustic Theater Lining (2-3 cm cavity separation)
-    // South wall split around grand central doorway [109.5..114.5]
-    EmitBox(98.00f, 410.00f, 0.02f, 109.50f, 410.55f, 9.60f, kMatLimestone, 0xfff6f2e8);
-    EmitBox(114.50f, 410.00f, 0.02f, 126.00f, 410.55f, 9.60f, kMatLimestone, 0xfff6f2e8);
-    EmitBox(109.52f, 410.02f, 5.24f, 114.48f, 410.85f, 9.60f, kMatLimestone, 0xfff6f2e8, true);
-    // South interior acoustic backing (3 cm cavity clear of exterior limestone shell)
-    EmitBox(98.48f, 410.58f, 0.02f, 109.48f, 410.90f, 9.05f, kMatCinemaWall);
-    EmitBox(114.52f, 410.58f, 0.02f, 125.52f, 410.90f, 9.05f, kMatCinemaWall);
-    // West, East, and North exterior + interior acoustic walls (2-3 cm cavity separation)
-    EmitBox(98.00f, 410.57f, 0.02f,  98.45f, 428.00f, 9.60f, kMatLimestone, 0xfff6f2e8);
-    EmitBox(98.48f, 410.93f, 0.02f,  98.85f, 427.12f, 9.05f, kMatCinemaWall);
-    EmitBox(125.55f, 410.57f, 0.02f, 126.00f, 428.00f, 9.60f, kMatLimestone, 0xfff6f2e8);
-    EmitBox(125.15f, 410.93f, 0.02f, 125.52f, 427.12f, 9.05f, kMatCinemaWall);
-    EmitBox(98.47f, 427.55f, 0.02f, 125.53f, 428.00f, 9.60f, kMatLimestone, 0xfff6f2e8);
-    EmitBox(98.88f, 427.15f, 0.02f, 125.12f, 427.52f, 9.05f, kMatCinemaWall);
-
-    // Coffered Roof & Sealed Theater Ceiling (opaque above and below -> zero exterior light leak!)
-    EmitHorizontalGrid(98.4f, 410.4f, 125.6f, 427.6f, gCitadel->floorZ - 9.00f, 1.0f, 10u, 8u, kMatCinemaCeiling);
-    EmitBox(97.4f, 409.4f, 9.10f, 126.6f, 428.6f, 9.95f, kMatPierCap, 0xfffbf7ee, true);
-    EmitBox(99.5f, 409.6f, 9.95f, 124.5f, 428.4f, 10.65f, kMatLimestone, 0xfff5f1e7);
-    EmitBox(97.2f, 409.2f, 9.25f, 126.8f, 409.6f, 9.52f, kMatBrass, kBrassCol, true);
-    // Warm recessed ceiling cove lighting strips inside theater
-    EmitBox(99.2f, 411.5f, 8.78f, 99.5f, 426.5f, 8.95f, kMatWarmGlow, kLightCol, true);
-    EmitBox(124.5f, 411.5f, 8.78f, 124.8f, 426.5f, 8.95f, kMatWarmGlow, kLightCol, true);
-    // Transverse ceiling coffer beams (1 cm clearance from ceiling & embedded brass underside trim)
-    for (float by = 414.0f; by <= 424.5f; by += 3.5f) {
-        EmitBox(98.9f, by - 0.28f, 8.55f, 125.1f, by + 0.28f, 8.99f, kMatSlatePier, kSlateCol, true);
-        EmitBox(99.2f, by - 0.10f, 8.48f, 124.8f, by + 0.10f, 8.56f, kMatBrass, kBrassCol, true);
-    }
-
-    // Monumental Cinema Portal Entry Framing (facing South toward Rotunda; 1 cm below 9.10f roof soffit)
-    EmitDressedColumn(108.9f, 409.7f, 0.44f, 9.09f, kMatSlatePier, kMatBrass, kMatWarmGlow);
-    EmitDressedColumn(115.1f, 409.7f, 0.44f, 9.09f, kMatSlatePier, kMatBrass, kMatWarmGlow);
-    EmitBox(108.3f, 409.2f, 5.20f, 115.7f, 410.4f, 5.78f, kMatBrass, kBrassCol, true);
-    EmitBox(109.2f, 409.15f, 5.36f, 114.8f, 409.30f, 5.56f, kMatWarmGlow, kLightCol, true);
-    // Exterior facade flanking pilasters
-    EmitDressedColumn(99.0f,  409.7f, 0.40f, 9.09f, kMatSlatePier, kMatBrass, kMatWarmGlow);
-    EmitDressedColumn(125.0f, 409.7f, 0.40f, 9.09f, kMatSlatePier, kMatBrass, kMatWarmGlow);
-
-    // Interior Stepped Seating Tiers (West [100.2..108.6] & East [115.4..123.8], wide 6.8 m center aisle)
-    for (unsigned row = 0; row < 3u; ++row) {
-        const float y0 = 413.2f + float(row) * 2.8f;
-        const float y1 = y0 + 2.2f;
-        const float deckH = 0.25f + float(2u - row) * 0.34f; // tiered rising toward back (South)
-        for (int side = -1; side <= 1; side += 2) {
-            const float sx0 = side < 0 ? 100.2f : 115.4f;
-            const float sx1 = side < 0 ? 108.6f : 123.8f;
-            EmitBox(sx0, y0, 0.02f, sx1, y1, deckH, kMatPierBase, kSlateCol);
-            // Bench seat cushion + backrest + brass armrest endcaps (2 cm separation between touching planes)
-            EmitBox(sx0 + 0.30f, y0 + 0.65f, deckH, sx1 - 0.30f, y0 + 1.40f, deckH + 0.46f, kMatCinemaSeat);
-            EmitBox(sx0 + 0.30f, y0 + 0.32f, deckH + 0.35f, sx1 - 0.30f, y0 + 0.63f, deckH + 1.15f, kMatCinemaSeat);
-            EmitBox(sx0 + 0.16f, y0 + 0.30f, deckH, sx0 + 0.28f, y0 + 1.45f, deckH + 0.72f, kMatBrass, kBrassCol);
-            EmitBox(sx1 - 0.28f, y0 + 0.30f, deckH, sx1 - 0.16f, y0 + 1.45f, deckH + 0.72f, kMatBrass, kBrassCol);
-        }
-    }
-
-    // Illuminated Widescreen Projection Screen Frame on North Wall (3 cm cavity between wall, slate, brass, and glass)
-    EmitBox(102.2f, 426.55f, 1.35f, 121.8f, 427.12f, 8.15f, kMatSlatePier, kSlateCol, true);
-    EmitBox(102.5f, 426.38f, 1.55f, 121.5f, 426.52f, 7.95f, kMatBrass, kBrassCol, true);
-    EmitBox(103.0f, 426.24f, 1.90f, 121.0f, 426.35f, 7.60f, kMatScreenGlass, 0xff283848, true);
-    // Warm proscenium stage deck beneath screen (3 cm clear of North acoustic wall, 2 cm clear of nosing)
-    EmitBox(100.5f, 424.60f, 0.02f, 123.5f, 427.12f, 0.55f, kMatPierBase, kSlateCol);
-    EmitBox(100.48f, 424.48f, 0.48f, 123.52f, 424.58f, 0.58f, kMatBrass, kBrassCol);
-    // Overhead Cinema Projector Housing above doorway (keeps aisle 100% unobstructed)
-    EmitBox(110.8f, 411.1f, 6.20f, 113.2f, 412.6f, 7.10f, kMatSlatePier, kSlateCol, true);
-    EmitBox(111.5f, 412.62f, 6.42f, 112.5f, 412.82f, 6.88f, kMatWarmGlow, kLightCol, true);
+    // Monumental stepped marble-and-limestone North Memorial Wall & Honor Stele (Y = 418.2..422.3)
+    AddContactShadow(kCenterX, 420.25f, 11.5f, 2.2f, 1.45f, 0.044f, 0.64f);
+    EmitBox(101.2f, 418.2f, 0.02f, 122.8f, 422.3f, 0.45f, kMatPierBase, kSlateCol);
+    EmitBox(102.0f, 418.6f, 0.45f, 122.0f, 421.9f, 0.90f, kMatPlinthMarble, 0xfff4f7fa);
+    EmitBox(103.0f, 419.1f, 0.90f, 121.0f, 421.4f, 5.40f, kMatLimestone, 0xfff6f2e8);
+    // Brushed-brass commemorative frieze, cornice cap & engraved Forseti war-memorial stele plaque
+    EmitBox(102.6f, 418.9f, 5.40f, 121.4f, 421.6f, 5.95f, kMatPierCap, 0xfffbf7ee, true);
+    EmitBox(102.4f, 418.75f, 5.55f, 121.6f, 418.92f, 5.78f, kMatBrass, kBrassCol, true);
+    // Chamfered plinth warm cove glow accent along the stepped marble pedestal lip
+    EmitBox(102.6f, 418.50f, 0.80f, 121.4f, 418.60f, 0.90f, kMatWarmGlow, kLightCol);
+    EmitBox(103.6f, 418.98f, 0.92f, 120.4f, 419.10f, 1.12f, kMatSlatePier, kSlateCol);
+    // Outer carved dark slate stele backing frame
+    EmitBox(105.3f, 418.92f, 1.48f, 118.7f, 419.10f, 4.88f, kMatSlatePier, kSlateCol);
+    // Recessed forged-iron / dark slate inscription tablet (high-contrast engraved surface)
+    EmitBox(105.92f, 418.84f, 1.84f, 118.08f, 418.92f, 4.52f, kMatPierLine, kIronCol);
+    // Brushed-brass mitered perimeter frame rails (top, bottom, left, right) + corner rosettes
+    EmitBox(105.62f, 418.76f, 4.52f, 118.38f, 418.88f, 4.74f, kMatBrass, kBrassCol, true);
+    EmitBox(105.62f, 418.76f, 1.62f, 118.38f, 418.88f, 1.84f, kMatBrass, kBrassCol, true);
+    EmitBox(105.62f, 418.76f, 1.84f, 105.92f, 418.88f, 4.52f, kMatBrass, kBrassCol, true);
+    EmitBox(118.08f, 418.76f, 1.84f, 118.38f, 418.88f, 4.52f, kMatBrass, kBrassCol, true);
+    EmitBox(105.54f, 418.70f, 4.48f, 106.00f, 418.76f, 4.78f, kMatBrass, kBrassCol, true);
+    EmitBox(118.00f, 418.70f, 4.48f, 118.46f, 418.76f, 4.78f, kMatBrass, kBrassCol, true);
+    EmitBox(105.54f, 418.70f, 1.58f, 106.00f, 418.76f, 1.88f, kMatBrass, kBrassCol, true);
+    EmitBox(118.00f, 418.70f, 1.58f, 118.46f, 418.76f, 1.88f, kMatBrass, kBrassCol, true);
+    // Upper & lower recessed cyan-gold architectural bezel glow strips
+    EmitBox(106.15f, 418.74f, 4.38f, 117.85f, 418.81f, 4.48f, kMatForsetiGlow, 0xff8ceaff, true);
+    EmitBox(106.15f, 418.74f, 1.88f, 117.85f, 418.81f, 1.98f, kMatWarmGlow, kLightCol);
+    // Flanking vertical carved slate pilasters subdividing the honor roll tablet
+    EmitBox(108.95f, 418.78f, 2.02f, 109.25f, 418.84f, 4.34f, kMatSlatePier, kSlateCol);
+    EmitBox(114.75f, 418.78f, 2.02f, 115.05f, 418.84f, 4.34f, kMatSlatePier, kSlateCol);
+    // Central Forseti winged emblem chevron relief bars + luminous crest core
+    EmitBox(111.72f, 418.70f, 3.68f, 112.28f, 418.78f, 4.24f, kMatForsetiGlow, 0xffa8f2ff, true);
+    EmitBox(111.58f, 418.74f, 3.58f, 112.42f, 418.82f, 4.30f, kMatBrass, kBrassCol, true);
+    // Cascading symmetric wing chevron bars (3 pairs stepping outward from crest)
+    EmitBox(109.65f, 418.74f, 4.10f, 111.45f, 418.82f, 4.22f, kMatBrass, kBrassCol, true);
+    EmitBox(112.55f, 418.74f, 4.10f, 114.35f, 418.82f, 4.22f, kMatBrass, kBrassCol, true);
+    EmitBox(110.05f, 418.74f, 3.88f, 111.45f, 418.82f, 4.00f, kMatBrass, kBrassCol, true);
+    EmitBox(112.55f, 418.74f, 3.88f, 113.95f, 418.82f, 4.00f, kMatBrass, kBrassCol, true);
+    EmitBox(110.50f, 418.74f, 3.66f, 111.45f, 418.82f, 3.78f, kMatBrass, kBrassCol, true);
+    EmitBox(112.55f, 418.74f, 3.66f, 113.50f, 418.82f, 3.78f, kMatBrass, kBrassCol, true);
+    // Engraved horizontal brass inscription relief bands (staggered honor-roll typography rows)
+    EmitBox(106.55f, 418.75f, 3.34f, 117.45f, 418.82f, 3.44f, kMatBrass, kBrassCol);
+    EmitBox(107.10f, 418.75f, 3.04f, 116.90f, 418.82f, 3.13f, kMatBrass, kBrassCol);
+    EmitBox(106.75f, 418.75f, 2.74f, 117.25f, 418.82f, 2.83f, kMatBrass, kBrassCol);
+    EmitBox(107.55f, 418.75f, 2.44f, 116.45f, 418.82f, 2.53f, kMatBrass, kBrassCol);
+    EmitBox(108.45f, 418.75f, 2.14f, 115.55f, 418.82f, 2.23f, kMatBrass, kBrassCol);
+    // Side brass accent medallions inside the outer wings of the stele
+    EmitBox(106.60f, 418.75f, 3.74f, 108.40f, 418.82f, 4.14f, kMatBrass, kBrassCol);
+    EmitBox(106.85f, 418.71f, 3.84f, 108.15f, 418.76f, 4.04f, kMatPierLine, kIronCol);
+    EmitBox(115.60f, 418.75f, 3.74f, 117.40f, 418.82f, 4.14f, kMatBrass, kBrassCol);
+    EmitBox(115.85f, 418.71f, 3.84f, 117.15f, 418.76f, 4.04f, kMatPierLine, kIronCol);
+    // Twin dressed sentinel columns framing the North Memorial Stele
+    EmitDressedColumn(100.5f, 420.25f, 0.50f, 8.60f, kMatSlatePier, kMatBrass, kMatWarmGlow);
+    EmitDressedColumn(123.5f, 420.25f, 0.50f, 8.60f, kMatSlatePier, kMatBrass, kMatWarmGlow);
 
     SortMaterials();
 }
@@ -1475,10 +1423,11 @@ static void BuildDomeGroundCollar() {
 }
 
 static void SetupCitadelLightRig(IDirect3DDevice9 *dev) {
-    // Night rig for the starfield sky: a cool moon key, a deep blue sky fill and a
-    // faint warm lantern bounce, over a low ambient. The lantern pools themselves
-    // are baked into the vertex colours (kLightPools), so they stay warm under it.
-    dev->SetRenderState(D3DRS_AMBIENT, D3DCOLOR_XRGB(20, 25, 38));
+    // Sync Citadel real-time D3D lighting with Living Sandbox's active time-of-day
+    // (Daylight default, Sunset, or Night via Sandbox Toybox).
+    const int mode = PortCeLivingSandboxGetLightingMode
+        ? CeSandboxWorld::NormalizeLightingMode(PortCeLivingSandboxGetLightingMode())
+        : CeSandboxWorld::kLightDaylight;
 
     auto setDirLight = [&](DWORD idx, float dx, float dy, float dz,
                            float dr, float dg, float db,
@@ -1495,18 +1444,41 @@ static void SetupCitadelLightRig(IDirect3DDevice9 *dev) {
         dev->LightEnable(idx, TRUE);
     };
 
-    // Light 0: Cool moon key from the south-east
-    setDirLight(0, -kSunDirX, -kSunDirY, -kSunDirZ,
-                0.66f, 0.76f, 0.98f,
-                0.60f, 0.70f, 0.92f);
-    // Light 1: Deep blue night-sky fill from the opposite quarter
-    setDirLight(1,  0.76f, -0.48f,  0.42f,
-                0.13f, 0.19f, 0.33f,
-                0.08f, 0.12f, 0.22f);
-    // Light 2: Faint warm lantern up-bounce onto soffits & ceiling coffers
-    setDirLight(2,  0.18f,  0.26f, -0.94f,
-                0.22f, 0.16f, 0.09f,
-                0.00f, 0.00f, 0.00f);
+    if (mode == CeSandboxWorld::kLightDaylight) {
+        dev->SetRenderState(D3DRS_AMBIENT, D3DCOLOR_XRGB(92, 98, 110));
+        // Warm golden-hour afternoon key sun from SE + crisp sky-blue fill + sandstone bounce
+        setDirLight(0, -0.640f,  0.460f,  0.615f,
+                    1.00f, 0.94f, 0.82f,
+                    0.95f, 0.88f, 0.72f);
+        setDirLight(1,  0.76f, -0.48f,  0.42f,
+                    0.34f, 0.46f, 0.64f,
+                    0.18f, 0.24f, 0.36f);
+        setDirLight(2,  0.18f,  0.26f, -0.94f,
+                    0.26f, 0.22f, 0.16f,
+                    0.00f, 0.00f, 0.00f);
+    } else if (mode == CeSandboxWorld::kLightSunset) {
+        dev->SetRenderState(D3DRS_AMBIENT, D3DCOLOR_XRGB(58, 48, 62));
+        setDirLight(0, -0.780f,  0.460f,  0.424f,
+                    1.00f, 0.66f, 0.38f,
+                    0.95f, 0.62f, 0.34f);
+        setDirLight(1,  0.76f, -0.48f,  0.42f,
+                    0.24f, 0.24f, 0.42f,
+                    0.12f, 0.14f, 0.26f);
+        setDirLight(2,  0.18f,  0.26f, -0.94f,
+                    0.28f, 0.19f, 0.10f,
+                    0.00f, 0.00f, 0.00f);
+    } else {
+        dev->SetRenderState(D3DRS_AMBIENT, D3DCOLOR_XRGB(22, 28, 42));
+        setDirLight(0, -kSunDirX, -kSunDirY, -kSunDirZ,
+                    0.66f, 0.76f, 0.98f,
+                    0.60f, 0.70f, 0.92f);
+        setDirLight(1,  0.76f, -0.48f,  0.42f,
+                    0.13f, 0.19f, 0.33f,
+                    0.08f, 0.12f, 0.22f);
+        setDirLight(2,  0.18f,  0.26f, -0.94f,
+                    0.22f, 0.16f, 0.09f,
+                    0.00f, 0.00f, 0.00f);
+    }
 
     for (DWORD i = 3; i < 8; ++i) dev->LightEnable(i, FALSE);
 }
@@ -1886,18 +1858,12 @@ static void EnforceInteriorUnitCollisions() {
         FVector vel = t->GetVelocity();
         float x = pos.X, y = pos.Y;
         float vx = vel.X, vy = vel.Y;
-        // The Cinema roof is a floor, not a wall: its rule moves the body in height
-        // only, and it runs first, so a Jet-mode landing settles on the slab (clear
-        // of the wall boxes beneath it) instead of sinking through or being shoved
-        // off sideways.
-        float z = pos.Z;
-        float vz = vel.Z;
-        const RoofClamp roof = ResolveCinemaRoofHeight(x, y, &z, fz, height, cofg, &vz);
+        const float z = pos.Z;
         const bool pushed = ResolveInteriorCollision(gCitadel->solids, &x, &y, z, fz,
                                                      radius, height, cofg, &vx, &vy);
-        if (pushed || roof != kRoofClampNone) {
+        if (pushed) {
             t->MoveTo(FVector(x, y, z));
-            t->SetVelocity(FVector(vx, vy, vz));
+            t->SetVelocity(FVector(vx, vy, vel.Z));
         }
     };
 
@@ -1908,9 +1874,48 @@ static void EnforceInteriorUnitCollisions() {
             resolveThing(playerBe, kBattleEngineCollisionRadius, kBattleEngineCollisionHeight);
         }
     }
+    void *controlledPtr = PortCePlayUnitControlled ? PortCePlayUnitControlled() : NULL;
+    const float repelRadius = kDomeRadius + 2.0f;
+    const float pushRadius = kDomeRadius + 3.2f;
     ListIterator<CUnit> it(&WORLD.GetUnitNB());
     for (CUnit *u = it.First(); u; u = it.Next()) {
-        if (!u || u == static_cast<CUnit *>(playerBe)) continue;
+        if (!u || u == static_cast<CUnit *>(playerBe) || u->IsDying() || u->IsShuttingDown()) continue;
+        const bool isDriven = (controlledPtr && static_cast<void *>(u) == controlledPtr) ||
+                              (PortCePlayUnitIsDriven && PortCePlayUnitIsDriven(u) != 0);
+        if (isDriven) {
+            float r = u->GetRadius();
+            if (!std::isfinite(r) || r < 0.75f || r > 1.80f) r = kBattleEngineCollisionRadius;
+            resolveThing(u, r, kBattleEngineCollisionHeight);
+            continue;
+        }
+        // Physically repel non-player AI units (ground & air) outside the Sanctuary Shield Dome
+        // so no enemy can enter the ceasefire zone and fire on a disarmed player.
+        const FVector pos = u->GetPos();
+        const float dx = pos.X - kCenterX;
+        const float dy = pos.Y - kCenterY;
+        const float dz = pos.Z - fz;
+        const float horiz2 = dx * dx + dy * dy;
+        const bool insideShell = (dz >= -repelRadius && dz <= kDomeSkirtDepth) &&
+                                 ((dz >= 0.0f) ? (horiz2 < repelRadius * repelRadius)
+                                               : ((horiz2 + dz * dz) < repelRadius * repelRadius));
+        if (insideShell) {
+            const float hLen = std::sqrt(horiz2);
+            const float nx = hLen > 1e-3f ? (dx / hLen) : 0.7071f;
+            const float ny = hLen > 1e-3f ? (dy / hLen) : -0.7071f;
+            const float outX = kCenterX + nx * pushRadius;
+            const float outY = kCenterY + ny * pushRadius;
+            const float minGroundZ = CeSandboxWorld::HeightAt(outX, outY) - 1.5f;
+            const float outZ = (pos.Z > minGroundZ) ? minGroundZ : pos.Z;
+            FVector vel = u->GetVelocity();
+            const float inward = vel.X * nx + vel.Y * ny;
+            if (inward < 0.0f) {
+                vel.X -= nx * inward;
+                vel.Y -= ny * inward;
+            }
+            u->MoveTo(FVector(outX, outY, outZ));
+            u->SetVelocity(vel);
+            continue;
+        }
         float r = u->GetRadius();
         if (!std::isfinite(r) || r < 0.75f || r > 1.80f) r = kBattleEngineCollisionRadius;
         resolveThing(u, r, kBattleEngineCollisionHeight);
@@ -1927,78 +1932,62 @@ static void ClearBattleEngineWeaponChargeAndSlowMovement() {
     }
 }
 
-// Camera-only Cinema occupancy check cached once per render frame for
-// PortCeSanctuarySkipOutdoorWorld() (called 7x/frame from DXEngine.cpp / game.cpp),
-// avoiding repeated WORLD.GetUnitNB() list walks in render passes.
-static void RefreshCinemaCameraOccupancy() {
-    if (!gCitadel || !gCitadel->active) return;
-    const unsigned frame = PortPresentCount
-        ? PortPresentCount()
-        : static_cast<unsigned>(GAME.GetRenderFrameNumber());
-    if (gCitadel->cameraOccupancyValid && gCitadel->cameraOccupancyFrame == frame)
-        return;
-    const float fz = gCitadel->floorZ;
-    if (CCamera *cam = ENGINE.GetCameraForViewpoint(0)) {
-        const FVector eye = cam->GetPos();
-        if (IsFinite3(eye.X, eye.Y, eye.Z)) {
-            gCitadel->insideCinema = IsInsideCinema(eye.X, eye.Y, eye.Z, fz);
-            if (gCitadel->insideCinema) {
-                const FVector fwd = cam->GetOrientation().GetColumnY();
-                gCitadel->cinemaSeesPortal = CinemaCameraSeesSouthPortal(
-                    eye.X, eye.Y, eye.Z, fwd.X, fwd.Y, fwd.Z, fz, gCitadel->cinemaSeesPortal);
-            } else {
-                gCitadel->cinemaSeesPortal = true;
-            }
-        }
-    }
-    gCitadel->cameraOccupancyValid = true;
-    gCitadel->cameraOccupancyFrame = frame;
-}
-
-// Where the camera and the player's machine are, read now. The weapon gate asks
-// when the trigger is pulled and the sim tick updates every tick so a machine
-// stepping through the doorway never gets one frame of fire into the hall.
-static void RefreshCinemaOccupancy() {
-    if (!gCitadel || !gCitadel->active) return;
-    gCitadel->cameraOccupancyValid = false;
-    const float fz = gCitadel->floorZ;
-    if (CCamera *cam = ENGINE.GetCameraForViewpoint(0)) {
-        const FVector eye = cam->GetPos();
-        if (IsFinite3(eye.X, eye.Y, eye.Z)) {
-            gCitadel->insideCinema = IsInsideCinema(eye.X, eye.Y, eye.Z, fz);
-            if (gCitadel->insideCinema) {
-                const FVector fwd = cam->GetOrientation().GetColumnY();
-                gCitadel->cinemaSeesPortal = CinemaCameraSeesSouthPortal(
-                    eye.X, eye.Y, eye.Z, fwd.X, fwd.Y, fwd.Z, fz, gCitadel->cinemaSeesPortal);
-            } else {
-                gCitadel->cinemaSeesPortal = true;
-            }
-        }
-    }
-    // The player's machine is the unit they are piloting, when they pilot one (Play
-    // Any Unit): a Battle Engine left parked in the hall must not disarm a tank the
-    // player is driving outside, and a piloted unit inside it must be disarmed.
-    bool playerInside = false;
-    CUnit *driven = NULL;
-    if (PortCePlayUnitIsDriven) {
+// Resolves the player's currently controlled unit (Play Any Unit driven unit, else P0 Battle Engine)
+// and tracks whether it stands inside the Sanctuary Shield Dome ceasefire repair zone.
+static CUnit *ResolvePlayerMachineForDome() {
+    void *controlledPtr = PortCePlayUnitControlled ? PortCePlayUnitControlled() : NULL;
+    if (controlledPtr || PortCePlayUnitIsDriven) {
         ListIterator<CUnit> it(&WORLD.GetUnitNB());
         for (CUnit *u = it.First(); u; u = it.Next()) {
-            if (u && !u->IsDying() && !u->IsShuttingDown() && PortCePlayUnitIsDriven(u)) {
-                driven = u;
-                break;
+            if (!u || u->IsDying() || u->IsShuttingDown()) continue;
+            if ((controlledPtr && static_cast<void *>(u) == controlledPtr) ||
+                (PortCePlayUnitIsDriven && PortCePlayUnitIsDriven(u) != 0)) {
+                return u;
             }
         }
     }
-    if (driven) {
-        const FVector pos = driven->GetPos();
-        playerInside = IsInsideCinema(pos.X, pos.Y, pos.Z, fz);
-    } else if (CPlayer *pl = GAME.GetPlayer(0)) {
-        if (CBattleEngine *be = pl->GetBattleEngine()) {
-            const FVector pos = be->GetPos();
-            playerInside = IsInsideCinema(pos.X, pos.Y, pos.Z, fz);
+    if (CPlayer *pl = GAME.GetPlayer(0)) {
+        return pl->GetBattleEngine();
+    }
+    return NULL;
+}
+
+static void RefreshDomeOccupancy() {
+    if (!gCitadel || !gCitadel->active) return;
+    const float fz = gCitadel->floorZ;
+    bool inside = false;
+    if (CUnit *u = ResolvePlayerMachineForDome()) {
+        if (!u->IsDying() && !u->IsShuttingDown()) {
+            const FVector pos = u->GetPos();
+            inside = IsInsideDome(pos.X, pos.Y, pos.Z, fz);
         }
     }
-    gCitadel->playerInsideCinema = playerInside;
+    gCitadel->playerInsideDome = inside;
+}
+
+static void ApplySanctuaryRepairTick() {
+    if (!gCitadel || !gCitadel->active || !gCitadel->playerInsideDome) return;
+    CUnit *u = ResolvePlayerMachineForDome();
+    if (!u || u->IsDying() || u->IsShuttingDown()) return;
+    const float dt = CLOCK_TICK;
+    const float maxLife = u->GetMaxLife();
+    if (maxLife > 0.0f && u->mLife < maxLife) {
+        u->mLife += maxLife * 0.12f * dt;
+        if (u->mLife > maxLife) u->mLife = maxLife;
+    }
+    if (u->mMaxShields > 0.0f && u->mShields < u->mMaxShields) {
+        u->mShields += u->mMaxShields * 0.25f * dt;
+        if (u->mShields > u->mMaxShields) u->mShields = u->mMaxShields;
+    }
+    if (u->IsA(THING_TYPE_BATTLE_ENGINE)) {
+        CBattleEngine *be = static_cast<CBattleEngine *>(u);
+        const float maxEnergy = be->GetMaxEnergy();
+        if (maxEnergy > 0.0f && be->mEnergy < maxEnergy) {
+            be->mEnergy += maxEnergy * 0.30f * dt;
+            if (be->mEnergy > maxEnergy) be->mEnergy = maxEnergy;
+        }
+        be->Rearm(dt * 0.50f);
+    }
 }
 
 } // namespace
@@ -2074,7 +2063,6 @@ void RuntimeUpdate(float dtSeconds, bool paused,
         gCitadel->eyeX = eyeX;
         gCitadel->eyeY = eyeY;
         gCitadel->eyeZ = eyeZ;
-        gCitadel->insideCinema = IsInsideCinema(eyeX, eyeY, eyeZ, gCitadel->floorZ);
     }
     if (IsFinite3(aimX, aimY, aimZ) && (aimX * aimX + aimY * aimY + aimZ * aimZ) > 1e-8f) {
         gCitadel->aimX = aimX;
@@ -2094,15 +2082,18 @@ void RuntimeUpdate(float dtSeconds, bool paused,
 }
 
 // The simulation's share of the Citadel, once per game tick while unpaused:
-// units are pushed out of solid masonry, bodies on or under the Cinema roof are
-// held at its height, and the player's Cinema occupancy is brought up to date.
+// units are pushed out of solid masonry, dome ceasefire occupancy is refreshed,
+// and the player's machine repairs/rearms cleanly while sheltered inside the dome.
 void RuntimeTickSim() {
     if (!gCitadel || !gCitadel->active) return;
-    const bool wasDisarmed = CinemaDisarmsWeapons(gCitadel->playerInsideCinema, gCitadel->insideCinema);
+    const bool wasDisarmed = DomeDisarmsWeapons(gCitadel->playerInsideDome);
     EnforceInteriorUnitCollisions();
-    RefreshCinemaOccupancy();
-    if (!wasDisarmed && CinemaDisarmsWeapons(gCitadel->playerInsideCinema, gCitadel->insideCinema)) {
-        ClearBattleEngineWeaponChargeAndSlowMovement();
+    RefreshDomeOccupancy();
+    if (DomeDisarmsWeapons(gCitadel->playerInsideDome)) {
+        if (!wasDisarmed) {
+            ClearBattleEngineWeaponChargeAndSlowMovement();
+        }
+        ApplySanctuaryRepairTick();
     }
 }
 
@@ -2156,8 +2147,8 @@ bool RuntimeHandleFire(bool release, float value) {
         ClearBattleEngineWeaponChargeAndSlowMovement();
         return true;
     }
-    RefreshCinemaOccupancy();
-    if (CinemaDisarmsWeapons(gCitadel->playerInsideCinema, gCitadel->insideCinema)) {
+    RefreshDomeOccupancy();
+    if (DomeDisarmsWeapons(gCitadel->playerInsideDome)) {
         ClearBattleEngineWeaponChargeAndSlowMovement();
         return true;
     }
@@ -2170,8 +2161,8 @@ bool RuntimeIsInsideDome(float x, float y, float z) {
 }
 
 bool RuntimeIsInsideCinema(float x, float y, float z) {
-    const float fz = gCitadel ? gCitadel->floorZ : kFloorZ;
-    return IsInsideCinema(x, y, z, fz);
+    (void)x; (void)y; (void)z;
+    return false;
 }
 
 bool RuntimeCue(float eyeX, float eyeY, char *title, unsigned titleCap,
@@ -2191,11 +2182,11 @@ bool RuntimeCue(float eyeX, float eyeY, char *title, unsigned titleCap,
         return true;
     }
 
-    if (IsInsideCinema(eyeX, eyeY, gCitadel->eyeZ, gCitadel->floorZ)) {
-        std::snprintf(title, titleCap, "Sanctuary Screening Pavilion");
-        std::snprintf(line, lineCap, "Sealed acoustic theater overlooking the Citadel Rotunda.");
+    if (std::hypot(eyeX - kCenterX, eyeY - 415.5f) <= 6.5f) {
+        std::snprintf(title, titleCap, "Sanctuary North Memorial Overlook");
+        std::snprintf(line, lineCap, "Open-air commemorative wall overlooking the northern ridge.");
         if (note && noteCap)
-            std::snprintf(note, noteCap, "Exit south through the colonnade portal to rejoin the overlook.");
+            std::snprintf(note, noteCap, "Weapons stay offline inside the Sanctuary repair dome.");
         return true;
     }
 
@@ -2215,12 +2206,19 @@ bool RuntimeCue(float eyeX, float eyeY, char *title, unsigned titleCap,
         return true;
     }
 
+    if (gCitadel->playerInsideDome) {
+        std::snprintf(title, titleCap, "Sanctuary Ceasefire Repair Overlook");
+        std::snprintf(line, lineCap, "Shield dome active - weapons offline while hull and shields restore.");
+        if (note && noteCap)
+            std::snprintf(note, noteCap, "Exit down the south-east ramp or fly out to rejoin the battle.");
+        return true;
+    }
+
     return false;
 }
 
 static bool CitadelWithinDrawRange(float floorZ) {
     if (!gCitadel) return false;
-    if (gCitadel->insideCinema) return true;
     float ex = gCitadel->eyeX, ey = gCitadel->eyeY, ez = gCitadel->eyeZ;
     if (CCamera *cam = ENGINE.GetCameraForViewpoint(0)) {
         const FVector p = cam->GetPos();
@@ -2360,8 +2358,6 @@ void RuntimeDrawWorld() {
     }
 
     // Official Lost Toys Forseti & Muspell emblem murals inside West & East Memorial Alcoves.
-    // Kept visible even from inside the Cinema Pavilion so the open South colonnade portal
-    // frames the Rotunda cleanly instead of blocking the exit with an opaque curtain.
     DrawFactionEmblemMurals(dev);
 
     // Soft directional contact shadows grounded beneath every column, dais, plinth, and pier
@@ -2743,19 +2739,8 @@ extern "C" bool PortCeSanctuaryActive(void) {
 }
 
 extern "C" bool PortCeSanctuarySkipOutdoorWorld(void) {
-    if (!SanctuarySessionOpen())
-        return false;
-    // Asked 7x per render frame before outdoor passes: read camera once per frame (no WORLD walk).
-    CeSanctuaryCitadel::RefreshCinemaCameraOccupancy();
-    if (!CeSanctuaryCitadel::gCitadel->insideCinema)
-        return false;
-    if (CeSanctuaryCitadel::gCitadel->cinemaSeesPortal)
-        return false;
-    if (PortCePhotoOn())
-        return false;
-    if (PortCeCmdMapOpen && PortCeCmdMapOpen())
-        return false;
-    return true;
+    // The unfinished Cinema room is sealed and retired; never disable outdoor world rendering.
+    return false;
 }
 
 extern "C" bool PortCeSanctuaryInterceptRound(float prevX, float prevY, float prevZ,
@@ -2859,9 +2844,11 @@ extern "C" void PortCeSanctuaryRenderCinemaPlayer(int viewpoint) {
 extern "C" {
 void PortCeSanctuaryCitadelDeleteDeviceObjects(void) {
     CeSanctuaryCitadel::DeleteDeviceObjects();
+    if (PortCeLivingSandboxInvalidateStateBlock) PortCeLivingSandboxInvalidateStateBlock();
 }
 void PortCeSanctuaryCitadelInvalidateStateBlock(void) {
     CeSanctuaryCitadel::ReleaseCitadelStateBlock();
+    if (PortCeLivingSandboxInvalidateStateBlock) PortCeLivingSandboxInvalidateStateBlock();
 }
 }
 #else

@@ -38,10 +38,87 @@ enum {
 	kOidSquad = 28,                     // matches OID_CSquad in src/oids.h
 	kAllegianceForseti = 0,             // matches kForsetiAllegiance
 	kAllegianceMuspell = 1,             // matches kMuspellAllegiance
-	kSkyCubeIndex = 16,                 // starry moonlit coastal sky cube packed in 700_res_PC.aya
+	kSkyCubeIndex = 1,                  // crisp coastal daylight sky cube (cubes\cube01_*.tga)
+	kSkyCubeSunset = 4,                 // warm maritime sunset sky cube (cubes\cube04_*.tga)
+	kSkyCubeNight = 16,                 // starry moonlit night sky cube packed in 700_res_PC.aya
 	kWaterSetIndex = 0,                 // coastal ocean water set
 	kCaptureNodeCount = 5,
 };
+
+enum LightingMode {
+	kLightDaylight = 0,                 // crisp golden-hour / late-afternoon clear daylight (default)
+	kLightSunset = 1,                   // warm coastal sunset
+	kLightNight = 2,                    // cool moonlit night
+	kLightModeCount = 3,
+};
+
+struct LightingPreset {
+	const char *name;
+	uint8_t skyCubeIndex;
+	uint32_t fog;
+	uint32_t sun;
+	uint32_t antiSun;
+	uint32_t sunReflect;
+	uint32_t ambient;
+	uint32_t waterCol;
+	float fogDensity;
+	float sunPosX, sunPosY, sunPosZ;
+	uint8_t lightMin;
+	uint8_t lightMax;
+};
+
+inline int NormalizeLightingMode(int mode) {
+	if (mode < 0) return kLightDaylight;
+	return mode % kLightModeCount;
+}
+
+inline const LightingPreset &GetLightingPreset(int mode) {
+	static const LightingPreset kPresets[kLightModeCount] = {
+		// 0: Crisp late-afternoon / golden-hour daylight — vibrant terrain relief & unmistakable silhouettes
+		{
+			"DAYLIGHT",
+			static_cast<uint8_t>(kSkyCubeIndex),
+			0xffa8c8e2u, // clear sunlit coastal horizon haze
+			0xffffeac2u, // warm golden-hour key sunlight
+			0xff6284a8u, // crisp sky-blue shadow fill
+			0xfffff2d4u, // sunlit water specular glint
+			0xff687686u, // open-sky daylight ambient
+			0xff1c527cu, // sunlit coastal strait blue
+			0.00085f,
+			0.640f, -0.460f, -0.615f,
+			30u, 62u
+		},
+		// 1: Dramatic coastal sunset
+		{
+			"SUNSET",
+			static_cast<uint8_t>(kSkyCubeSunset),
+			0xff9a6458u,
+			0xffffa864u,
+			0xff3c3a5eu,
+			0xffffc68au,
+			0xff463e52u,
+			0xff1d3452u,
+			0.00125f,
+			0.780f, -0.460f, -0.424f,
+			22u, 56u
+		},
+		// 2: Cool moonlit night (uses archive-packed cube16)
+		{
+			"NIGHT",
+			static_cast<uint8_t>(kSkyCubeNight),
+			0xff1e2a40u,
+			0xff96b0dcu,
+			0xff1c263cu,
+			0xffa8c0e6u,
+			0xff222d44u,
+			0xff122842u,
+			0.00135f,
+			0.620f, -0.500f, -0.604f,
+			16u, 36u
+		},
+	};
+	return kPresets[NormalizeLightingMode(mode)];
+}
 
 // Z points DOWNWARD in engine world space (Z < kWaterLevel is above water).
 constexpr float kHeightScale = 1.0f / 512.0f;  // int16 [-28160, +28160] -> [-55 m, +55 m]
@@ -76,11 +153,19 @@ constexpr float kRampBottomX = 144.0f;
 constexpr float kRampBottomY = 316.0f;
 constexpr float kRampHalfWidth = 8.0f;
 
-// P0 player spawn and emergency Citadel recall pad facing SE toward (256, 256).
-constexpr float kPlayerSpawnX = 112.0f;
-constexpr float kPlayerSpawnY = 366.0f;
-constexpr float kPlayerSpawnZ = -34.0f;
-constexpr float kPlayerSpawnYaw = -2.2232f;    // (-sin(yaw), cos(yaw)) -> (+0.795, -0.607)
+// Optional Sanctuary Citadel overlook pad on the NW cliff (safe retreat & repair overlook).
+constexpr float kCitadelPadX = 112.0f;
+constexpr float kCitadelPadY = 366.0f;
+constexpr float kCitadelPadZ = -34.0f;
+constexpr float kCitadelPadYaw = -2.2232f;     // (-sin(yaw), cos(yaw)) -> (+0.795, -0.607)
+
+// P0 frontline starting spawn at FORSETI FORWARD (offset 9.2 m SW of node-0 beacon center
+// so the Battle Engine never spawns inside the relay pedestal or pillar) facing NE toward
+// CENTRAL CROSSROADS alongside friendly Forseti squads.
+constexpr float kPlayerSpawnX = 169.5f;
+constexpr float kPlayerSpawnY = 177.5f;
+constexpr float kPlayerSpawnZ = -18.0f;
+constexpr float kPlayerSpawnYaw = -0.7854f;    // (-sin(yaw), cos(yaw)) -> (+0.707, +0.707) NE
 
 // Sanctuary shield dome & director keep-out radii around (112, 392).
 constexpr float kCitadelDomeRadius = 56.0f;
@@ -476,11 +561,12 @@ inline float HeightAt(float x, float y) {
 		const float myOut = 1.0f - SmoothStepRange(186.0f, 224.0f, y);
 		float straitMask = mxIn * mxOut * myIn * myOut;
 
-		// Preserve a gentle coastal harbor bluff around (320, 200) so ground troops capture Node 3 dry.
+		// Preserve a generous dry coastal harbor bluff around (320, 200) covering the full
+		// 28 m capture ring so ground troops and the player never slip into water-recall slopes.
 		const float hdx = x - 320.0f;
 		const float hdy = y - 200.0f;
 		const float hDist = sqrtf(hdx * hdx + hdy * hdy);
-		const float harborCut = SmoothStepRange(18.0f, 34.0f, hDist);
+		const float harborCut = SmoothStepRange(31.0f, 46.0f, hDist);
 		straitMask *= harborCut;
 
 		if (straitMask > 0.001f) {
@@ -501,7 +587,9 @@ inline float HeightAt(float x, float y) {
 	flattenCircle(kMuspellHqX, kMuspellHqY, 26.0f, 42.0f, kBasePlateauZ);
 	for (unsigned i = 0; i < kCaptureNodeCount; ++i) {
 		const CaptureNodeSpec &n = CaptureNode(i);
-		flattenCircle(n.x, n.y, 12.0f, 24.0f, n.targetZ);
+		const float flatR = (i == 3u) ? 28.0f : 14.0f;
+		const float blendR = (i == 3u) ? 38.0f : 26.0f;
+		flattenCircle(n.x, n.y, flatR, blendR, n.targetZ);
 	}
 
 	// 6. Elevated Sanctuary Museum Citadel Flank Plateau (NW flank).
@@ -571,7 +659,7 @@ inline float HeightAt(float x, float y) {
 	}
 
 	// 8. Re-assert exact flat terrace inside [72..152] x [352..432] so Citadel
-	//    architecture, Archive Pedestal, and Cinema Room always sit dead-level.
+	//    architecture, Archive Pedestal, and North Memorial Overlook sit dead-level.
 	if (IsOnCitadelTerrace(x, y)) {
 		z = kCitadelFloorZ;
 	}
@@ -607,7 +695,8 @@ inline void FillHeightSamples(int16_t *outSamples) {
 	}
 }
 
-inline uint8_t ComputeCellLight(int x, int y, float sunX, float sunY, float sunZ) {
+inline uint8_t ComputeCellLight(int x, int y, float sunX, float sunY, float sunZ,
+                                int lightingMode = kLightDaylight) {
 	const float x0 = static_cast<float>(x > 0 ? x - 1 : 0);
 	const float x1 = static_cast<float>(x < kCells - 1 ? x + 1 : kCells - 1);
 	const float y0 = static_cast<float>(y > 0 ? y - 1 : 0);
@@ -625,11 +714,12 @@ inline uint8_t ComputeCellLight(int x, int y, float sunX, float sunY, float sunZ
 	float ndotl = nx * lx + ny * ly + nz * lz;
 	if (ndotl < 0.0f) ndotl = 0.0f;
 	if (ndotl > 1.0f) ndotl = 1.0f;
-	// Grade terrain lightmap to cool moonlit night [14..30] so the battlefield
-	// harmonizes with the starry moon skybox (kSkyCubeIndex 16) and glowing Citadel.
-	const int shade = static_cast<int>(14.0f + ndotl * 16.0f + 0.5f);
-	if (shade < 14) return 14u;
-	if (shade > 32) return 32u;
+	const LightingPreset &preset = GetLightingPreset(lightingMode);
+	const float lo = static_cast<float>(preset.lightMin);
+	const float hi = static_cast<float>(preset.lightMax);
+	const int shade = static_cast<int>(lo + ndotl * (hi - lo) + 0.5f);
+	if (shade < static_cast<int>(preset.lightMin)) return preset.lightMin;
+	if (shade > static_cast<int>(preset.lightMax)) return preset.lightMax;
 	return static_cast<uint8_t>(shade);
 }
 
@@ -656,11 +746,11 @@ struct WorldPlan {
 	unsigned unitCount;
 };
 
-// Initial combined-arms deployment so frame 1 showcases the Citadel overlook
-// looking straight down across an active Forseti vs Muspell battle across the
-// valley, West Ridge, Central Crossroads, and SE coastal strait.
+// Initial combined-arms deployment so frame 1 puts the player at FORSETI FORWARD
+// facing NE right beside friendly armor toward an active Forseti vs Muspell clash
+// at Central Crossroads, West Ridge, Coastal Harbor, and the SE coastal strait.
 inline unsigned BuildDefaultOrderOfBattle(UnitSpawnSpec *outUnits, unsigned capacity) {
-	if (!outUnits || capacity < 28u) return 0u;
+	if (!outUnits || capacity < 32u) return 0u;
 	unsigned n = 0u;
 	auto addGround = [&](const char *actor, const char *def, int alleg, float x, float y, float yaw) {
 		const float z = HeightAt(x, y);
@@ -675,29 +765,33 @@ inline unsigned BuildDefaultOrderOfBattle(UnitSpawnSpec *outUnits, unsigned capa
 	static constexpr float kYawE  = -1.5708f; // (+1, 0)
 	static constexpr float kYawW  =  1.5708f; // (-1, 0)
 
-	// Forseti HQ core & base perimeter defenses (SW plateau)
+	// Forseti HQ core & base / forward-outpost perimeter defenses (SW plateau + FORSETI FORWARD)
 	addGround("ce.sb.hq.forseti",       kUnitForsetiHq,       kAllegianceForseti, kForsetiHqX, kForsetiHqY, kYawNE);
 	addGround("ce.sb.turret.f1",        kUnitFlakTurret,      kAllegianceForseti, 130.0f, 122.0f, kYawNE);
 	addGround("ce.sb.turret.f2",        kUnitCannonTurret,    kAllegianceForseti, 122.0f, 132.0f, kYawNE);
+	addGround("ce.sb.turret.f.fwd1",    kUnitFlakTurret,      kAllegianceForseti, 162.0f, 198.0f, kYawNE);
+	addGround("ce.sb.turret.f.fwd2",    kUnitCannonTurret,    kAllegianceForseti, 190.0f, 170.0f, kYawNE);
 
-	// Forseti initial combined-arms vanguard advancing from Forseti Forward toward Crossroads
-	addGround("ce.sb.f.broadsword.1",   kUnitBroadsword,      kAllegianceForseti, 184.0f, 196.0f, kYawNE);
-	addGround("ce.sb.f.broadsword.2",   kUnitBroadsword,      kAllegianceForseti, 198.0f, 184.0f, kYawNE);
-	addGround("ce.sb.f.sabre.1",        kUnitSabre,           kAllegianceForseti, 212.0f, 224.0f, kYawNE);
+	// Forseti initial combined-arms vanguard flanking player at Forseti Forward toward Crossroads & flanks
+	addGround("ce.sb.f.broadsword.1",   kUnitBroadsword,      kAllegianceForseti, 186.0f, 198.0f, kYawNE);
+	addGround("ce.sb.f.broadsword.2",   kUnitBroadsword,      kAllegianceForseti, 198.0f, 186.0f, kYawNE);
+	addGround("ce.sb.f.sabre.1",        kUnitSabre,           kAllegianceForseti, 214.0f, 224.0f, kYawNE);
 	addGround("ce.sb.f.sabre.2",        kUnitSabre,           kAllegianceForseti, 224.0f, 214.0f, kYawNE);
-	addGround("ce.sb.f.beam.1",         kUnitBeamTank,        kAllegianceForseti, 206.0f, 256.0f, kYawNE);
-	addGround("ce.sb.f.arty.1",         kUnitPlasmaArtillery, kAllegianceForseti, 168.0f, 176.0f, kYawNE);
+	addGround("ce.sb.f.beam.1",         kUnitBeamTank,        kAllegianceForseti, 204.0f, 254.0f, kYawNE);
+	addGround("ce.sb.f.arty.1",         kUnitPlasmaArtillery, kAllegianceForseti, 162.0f, 172.0f, kYawNE);
 	addGround("ce.sb.f.troop.1",        kUnitForsetiTrooper,  kAllegianceForseti, 218.0f, 232.0f, kYawNE);
 	addGround("ce.sb.f.troop.2",        kUnitForsetiTrooper,  kAllegianceForseti, 228.0f, 222.0f, kYawNE);
 	addAir   ("ce.sb.f.venom.1",        kUnitVenom,           kAllegianceForseti, 190.0f, 210.0f, -46.0f, kYawNE);
 	addAir   ("ce.sb.f.wildcat.1",      kUnitWildcatJason,    kAllegianceForseti, 214.0f, 200.0f, -50.0f, kYawNE);
 
-	// Muspell HQ core & base perimeter defenses (NE plateau)
+	// Muspell HQ core & base / forward-outpost perimeter defenses (NE plateau + MUSPELL FORWARD)
 	addGround("ce.sb.hq.muspell",       kUnitMuspellHq,       kAllegianceMuspell, kMuspellHqX, kMuspellHqY, kYawSW);
 	addGround("ce.sb.turret.m1",        kUnitFlakTurret,      kAllegianceMuspell, 382.0f, 388.0f, kYawSW);
 	addGround("ce.sb.turret.m2",        kUnitSamSite,         kAllegianceMuspell, 388.0f, 378.0f, kYawSW);
+	addGround("ce.sb.turret.m.fwd1",    kUnitFlakTurret,      kAllegianceMuspell, 350.0f, 314.0f, kYawSW);
+	addGround("ce.sb.turret.m.fwd2",    kUnitCannonTurret,    kAllegianceMuspell, 322.0f, 342.0f, kYawSW);
 
-	// Muspell initial combined-arms vanguard advancing from Muspell Forward toward Crossroads
+	// Muspell initial combined-arms vanguard advancing from Muspell Forward toward Crossroads & flanks
 	addGround("ce.sb.m.htank.1",        kUnitHeavyGunTank,    kAllegianceMuspell, 318.0f, 314.0f, kYawSW);
 	addGround("ce.sb.m.htank.2",        kUnitHeavyGunTank,    kAllegianceMuspell, 304.0f, 326.0f, kYawSW);
 	addGround("ce.sb.m.gtank.1",        kUnitGunTank,         kAllegianceMuspell, 286.0f, 282.0f, kYawSW);

@@ -124,14 +124,21 @@ int main() {
         Need(!InterceptIncomingSegment(112.0f + 56.5f, 300.0f, -34.0f, 112.0f + 56.5f, 480.0f, -34.0f, kFloorZ, &hx, &hy, &hz),
              "exterior near-miss passes freely");
 
-        // Outgoing fire originating inside Sanctuary passes cleanly outward!
-        Need(!InterceptIncomingSegment(112.0f, 366.0f, -36.0f, 260.0f, 210.0f, -15.0f, kFloorZ, &hx, &hy, &hz),
-             "player outgoing fire from overlook pad passes cleanly outward");
-        Need(!InterceptIncomingSegment(112.0f, 392.0f, -36.0f, 112.0f, 392.0f, -130.0f, kFloorZ, &hx, &hy, &hz),
-             "player outgoing AA fire straight through dome apex passes cleanly");
+        // Symmetric dome barrier (no one-way dome exploit): outgoing fire crossing out is stopped on shell!
+        Need(InterceptIncomingSegment(112.0f, 366.0f, -36.0f, 260.0f, 210.0f, -15.0f, kFloorZ, &hx, &hy, &hz),
+             "outgoing ballistic fire from overlook pad is blocked by symmetric shield dome");
+        Need(Near(DistToCenter3D(hx, hy, hz), kDomeRadius, 0.15f) ||
+             Near(std::hypot(hx - kCenterX, hy - kCenterY), kDomeRadius, 0.15f),
+             "outgoing ballistic round stops cleanly on dome shell");
+        Need(InterceptIncomingSegment(112.0f, 392.0f, -36.0f, 112.0f, 392.0f, -130.0f, kFloorZ, &hx, &hy, &hz),
+             "outgoing AA fire straight through dome apex is blocked by symmetric shield dome");
+        Need(Near(hz, -90.0f, 2e-2f), "outgoing vertical fire stops at dome apex Z=-90");
+        // Strictly interior segment stays inside (does not cross shell).
+        Need(!InterceptIncomingSegment(112.0f, 385.0f, -36.0f, 112.0f, 395.0f, -36.0f, kFloorZ, &hx, &hy, &hz),
+             "strictly interior segment does not trigger shell crossing");
     }
 
-    // 4. Randomized property sweep: 2,000 incoming ballistic shots -> ZERO penetrations!
+    // 4. Randomized property sweep: 2,000 incoming + 1,000 outgoing ballistic shots -> ZERO penetrations!
     {
         uint32_t rng = 0x5A4C7019u;
         for (unsigned i = 0; i < 2000u; ++i) {
@@ -165,9 +172,32 @@ int main() {
             const bool onSkirtBot = (Near(hz, kFloorZ + kDomeSkirtDepth, 0.05f) && dh <= kDomeRadius + 0.15f);
             Need(onHemi || onSkirtWall || onSkirtBot, "ballistic hit lies on dome exterior shell");
         }
+        // 1,000 randomized outgoing shots from inside dome aimed outside -> ZERO escapes!
+        for (unsigned i = 0; i < 1000u; ++i) {
+            const float sx = kCenterX + RandRange(rng, -28.0f, 28.0f);
+            const float sy = kCenterY + RandRange(rng, -28.0f, 28.0f);
+            const float sz = kFloorZ - RandRange(rng, 0.0f, 28.0f);
+            Need(IsInsideDome(sx, sy, sz), "outgoing fuzz origin is inside dome");
+            const float az = RandRange(rng, 0.0f, 6.2831853f);
+            const float el = RandRange(rng, -0.15f, 1.48f);
+            const float rOut = RandRange(rng, kDomeRadius + 5.0f, 220.0f);
+            const float ex = kCenterX + std::cos(el) * std::cos(az) * rOut;
+            const float ey = kCenterY + std::cos(el) * std::sin(az) * rOut;
+            const float ez = kFloorZ - std::sin(el) * rOut;
+            if (IsInsideDome(ex, ey, ez)) continue;
+            float hx = 0.0f, hy = 0.0f, hz = 0.0f;
+            Need(InterceptIncomingSegment(sx, sy, sz, ex, ey, ez, kFloorZ, &hx, &hy, &hz),
+                 "randomized outgoing ballistic shot must be blocked by symmetric dome");
+            const float d3 = DistToCenter3D(hx, hy, hz);
+            const float dh = std::hypot(hx - kCenterX, hy - kCenterY);
+            const bool onHemi = (hz <= kFloorZ + 0.05f && Near(d3, kDomeRadius, 0.15f));
+            const bool onSkirtWall = (hz >= kFloorZ - 0.05f && hz <= kFloorZ + kDomeSkirtDepth + 0.05f && Near(dh, kDomeRadius, 0.15f));
+            const bool onSkirtBot = (Near(hz, kFloorZ + kDomeSkirtDepth, 0.05f) && dh <= kDomeRadius + 0.15f);
+            Need(onHemi || onSkirtWall || onSkirtBot, "outgoing ballistic hit lies on dome shell");
+        }
     }
 
-    // 5. Hitscan laser/beam clamping: zero penetration, exact pullback outside dome, outgoing beams pass.
+    // 5. Hitscan laser/beam clamping: zero incoming OR outgoing penetration across the dome shell.
     {
         float vx = -220.0f, vy = 0.0f, vz = 0.0f;
         float hx = 0.0f, hy = 0.0f, hz = 0.0f;
@@ -186,15 +216,17 @@ int main() {
         Need(!IsInsideDome(168.01f + cvx, 392.0f + cvy, -34.0f + cvz),
              "point-blank clamped beam stays strictly outside dome");
 
-        // Outgoing player laser beam from inside Sanctuary passes untouched.
+        // Outgoing laser beam from inside Sanctuary crossing outward is clamped inside dome!
         float ovx = 180.0f, ovy = -120.0f, ovz = 25.0f;
-        Need(!ClampIncomingBeam(112.0f, 366.0f, -36.0f, &ovx, &ovy, &ovz, kFloorZ, &hx, &hy, &hz),
-             "outgoing beam from inside dome passes untouched");
-        Need(Near(ovx, 180.0f) && Near(ovy, -120.0f) && Near(ovz, 25.0f),
-             "outgoing beam velocity preserved");
+        Need(ClampIncomingBeam(112.0f, 366.0f, -36.0f, &ovx, &ovy, &ovz, kFloorZ, &hx, &hy, &hz),
+             "outgoing beam from inside dome is clamped by symmetric shield");
+        Need(IsInsideDome(112.0f + ovx, 366.0f + ovy, -36.0f + ovz),
+             "clamped outgoing beam endpoint stays strictly inside dome");
+        Need(std::hypot(ovx, ovy) < std::hypot(180.0f, -120.0f),
+             "outgoing beam length was shortened at shell");
     }
 
-    // 6. Randomized property sweep: 1,500 incoming hitscan beams -> ZERO penetrations!
+    // 6. Randomized property sweep: 1,500 incoming + 500 outgoing hitscan beams -> ZERO penetrations!
     {
         uint32_t rng = 0xC0DEC0DEu;
         for (unsigned i = 0; i < 1500u; ++i) {
@@ -221,6 +253,21 @@ int main() {
                 Need(!IsInsideDome(sx + vx * f, sy + vy * f, sz + vz * f),
                      "clamped beam segment never penetrates dome");
             }
+        }
+        for (unsigned i = 0; i < 500u; ++i) {
+            const float sx = kCenterX + RandRange(rng, -24.0f, 24.0f);
+            const float sy = kCenterY + RandRange(rng, -24.0f, 24.0f);
+            const float sz = kFloorZ - RandRange(rng, 1.0f, 24.0f);
+            const float az = RandRange(rng, 0.0f, 6.2831853f);
+            const float el = RandRange(rng, 0.0f, 1.45f);
+            float vx = std::cos(el) * std::cos(az) * 180.0f;
+            float vy = std::cos(el) * std::sin(az) * 180.0f;
+            float vz = -std::sin(el) * 180.0f;
+            float hx = 0.0f, hy = 0.0f, hz = 0.0f;
+            Need(ClampIncomingBeam(sx, sy, sz, &vx, &vy, &vz, kFloorZ, &hx, &hy, &hz),
+                 "randomized outgoing beam must be clamped");
+            Need(IsInsideDome(sx + vx, sy + vy, sz + vz),
+                 "clamped outgoing beam endpoint never escapes dome");
         }
     }
 
@@ -252,20 +299,15 @@ int main() {
         Need(ActiveRippleCount(rb) == 0u, "all ripples expire cleanly at 0.65 s");
     }
 
-    // 8. Sealed Cinema Pavilion outdoor-draw-skip bounds.
+    // 8. Retired Cinema Pavilion: outdoor-draw-skip is permanently disabled everywhere.
     {
-        Need(IsInsideCinema(112.0f, 418.0f, -36.0f), "cinema center is inside skip volume");
-        Need(IsInsideCinema(98.5f, 411.5f, -34.0f), "cinema min corner is inside");
-        Need(IsInsideCinema(125.5f, 427.5f, -44.0f), "cinema max corner / ceiling is inside");
-        Need(IsInsideCinema(112.0f, 420.0f, -32.0f), "cinema floor skirt bound Z=-32 is inside");
-        Need(!IsInsideCinema(98.4f, 418.0f, -36.0f), "outside west cinema wall returns false");
-        Need(!IsInsideCinema(125.6f, 418.0f, -36.0f), "outside east cinema wall returns false");
-        Need(!IsInsideCinema(112.0f, 411.4f, -36.0f), "south doorway threshold returns false");
-        Need(!IsInsideCinema(112.0f, 427.6f, -36.0f), "behind north screen wall returns false");
-        Need(!IsInsideCinema(112.0f, 418.0f, -44.2f), "above cinema roof returns false");
-        Need(!IsInsideCinema(112.0f, 418.0f, -31.8f), "below cinema floor returns false");
+        Need(!IsInsideCinema(112.0f, 418.0f, -36.0f), "retired cinema center never disables outdoor world");
+        Need(!IsInsideCinema(98.5f, 411.5f, -34.0f), "retired cinema min corner never disables outdoor world");
+        Need(!IsInsideCinema(125.5f, 427.5f, -44.0f), "retired cinema max corner never disables outdoor world");
         Need(!IsInsideCinema(112.0f, 366.0f, -36.0f), "overlook launch pad does NOT skip outdoor world");
         Need(!IsInsideCinema(112.0f, 392.0f, -36.0f), "rotunda pedestal does NOT skip outdoor world");
+        Need(CinemaCameraSeesSouthPortal(112.0f, 418.0f, -36.0f, 0.0f, 1.0f, 0.0f, kFloorZ, false),
+             "retired portal visibility helper always keeps outdoor world visible");
     }
 
     // 9. Archive Pedestal pose wiring & world-to-local ray-picking roundtrip!
@@ -381,11 +423,11 @@ int main() {
              "DomePerimeterGroundZ shifts cleanly with custom floorZ");
     }
 
-    // 11. Interior SolidBox walkability collision (piers, Cinema walls, Archive Pedestal,
-    //     alcoves, pools, balustrades) with doorway/ramp/pad clearance & Jet flyover.
+    // 11. Interior SolidBox walkability collision (piers, North Memorial Wall & Stele,
+    //     Archive Pedestal, alcoves, pools, balustrades) with ramp/pad/plaza clearance & Jet flyover.
     {
         const SolidLayout solids = MakeInteriorSolidLayout();
-        Need(solids.count >= 40u && solids.count <= kMaxSolidBoxes,
+        Need(solids.count >= 35u && solids.count <= kMaxSolidBoxes,
              "interior solid layout populates all citadel structures within fixed capacity");
 
         const float walkZ = kFloorZ - 1.9f; // ground Walker with COfGHeight = 1.9 m
@@ -396,10 +438,8 @@ int main() {
              "South Overlook Launch Pad is clear");
         Need(IsInteriorPointClear(solids, 128.0f, 354.5f, walkZ, kFloorZ, r, kBattleEngineCollisionHeight, 1.9f),
              "SE Grand Access Ramp opening is clear");
-        Need(IsInteriorPointClear(solids, kCenterX, 410.0f, walkZ, kFloorZ, r, kBattleEngineCollisionHeight, 1.9f),
-             "North Cinema 5 m South doorway is clear for Walker entry");
-        Need(IsInteriorPointClear(solids, kCenterX, 418.0f, walkZ, kFloorZ, r, kBattleEngineCollisionHeight, 1.9f),
-             "North Cinema center aisle is clear");
+        Need(IsInteriorPointClear(solids, kCenterX, 412.0f, walkZ, kFloorZ, r, kBattleEngineCollisionHeight, 1.9f),
+             "open-air plaza south of North Memorial Stele is clear");
         Need(IsInteriorPointClear(solids, kCenterX, 388.2f, walkZ, kFloorZ, r, kBattleEngineCollisionHeight, 1.9f),
              "visitor stance in front of Archive Pedestal control rail is clear");
 
@@ -414,19 +454,22 @@ int main() {
                  "resolved pedestal position is strictly clear");
         }
 
-        // Walking into Cinema South-West & East enclosure walls pushes out cleanly.
+        // Walking into the finished North Memorial Wall / Stele or North Overlook Balustrade pushes out cleanly,
+        // while the 4.6 m promenade behind the wall stays comfortably passable for the Battle Engine.
         {
-            float x = 104.0f, y = 410.2f, vx = 0.0f, vy = 4.0f;
+            Need(IsInteriorPointClear(solids, kCenterX, 424.8f, walkZ, kFloorZ, r, kBattleEngineCollisionHeight, 1.9f),
+                 "4.6 m north promenade behind North Memorial Wall is comfortably passable");
+            float x = 112.0f, y = 418.2f, vx = 0.0f, vy = 4.0f;
             Need(ResolveInteriorCollision(solids, &x, &y, walkZ, kFloorZ, r, kBattleEngineCollisionHeight, 1.9f, &vx, &vy),
-                 "Cinema South-West wall blocks exterior pass-through");
+                 "North Memorial Wall blocks pass-through");
             Need(IsInteriorPointClear(solids, x, y, walkZ, kFloorZ, r, kBattleEngineCollisionHeight, 1.9f),
-                 "resolved Cinema South-West wall position is strictly clear");
+                 "resolved North Memorial Wall position is strictly clear");
 
-            float ex = 125.5f, ey = 418.0f, evx = 4.0f, evy = 1.0f;
-            Need(ResolveInteriorCollision(solids, &ex, &ey, walkZ, kFloorZ, r, kBattleEngineCollisionHeight, 1.9f, &evx, &evy),
-                 "Cinema East enclosure wall blocks clipping");
-            Need(IsInteriorPointClear(solids, ex, ey, walkZ, kFloorZ, r, kBattleEngineCollisionHeight, 1.9f),
-                 "resolved Cinema East wall position is strictly clear");
+            float bx = 92.0f, by = kNorthBalustradeY - 0.2f, bvx = 1.0f, bvy = 3.0f;
+            Need(ResolveInteriorCollision(solids, &bx, &by, walkZ, kFloorZ, r, kBattleEngineCollisionHeight, 1.9f, &bvx, &bvy),
+                 "North Overlook Balustrade blocks cliff pass-through");
+            Need(IsInteriorPointClear(solids, bx, by, walkZ, kFloorZ, r, kBattleEngineCollisionHeight, 1.9f),
+                 "resolved North Balustrade position is strictly clear");
         }
 
         // Walking into a Rotunda Emitter Pylon and a Flank Colonnade Pier pushes out cleanly.
@@ -444,107 +487,35 @@ int main() {
                  "resolved Flank Colonnade Pier position is clear");
         }
 
-        // Jet mode flying 6 m above terrace clears low pedestal/pools/balustrades but still respects 9.6 m Cinema walls!
+        // Jet mode flying 6 m above terrace clears low pedestal/pools/balustrades; 8 m clears North Memorial Wall.
         {
             const float midJetZ = kFloorZ - 1.9f - 6.0f;
             Need(IsInteriorPointClear(solids, kCenterX, kCenterY, midJetZ, kFloorZ, r, kBattleEngineCollisionHeight, 1.9f),
                  "Jet mode flying 6 m up clears central Archive Pedestal");
             Need(IsInteriorPointClear(solids, 99.0f, 371.0f, midJetZ, kFloorZ, r, kBattleEngineCollisionHeight, 1.9f),
                  "Jet mode flying 6 m up clears reflecting pools");
-            Need(!IsInteriorPointClear(solids, 104.0f, 410.2f, midJetZ, kFloorZ, r, kBattleEngineCollisionHeight, 1.9f),
-                 "Jet mode flying 6 m up still collides with 10.65 m Cinema enclosure wall");
+            Need(!IsInteriorPointClear(solids, 112.0f, 420.2f, kFloorZ - 1.9f - 4.0f, kFloorZ, r, kBattleEngineCollisionHeight, 1.9f),
+                 "Jet mode flying 4 m up still collides with 6.20 m North Memorial Wall");
 
-            const float highJetZ = kFloorZ - 1.9f - 12.0f;
-            Need(IsInteriorPointClear(solids, 104.0f, 410.2f, highJetZ, kFloorZ, r, kBattleEngineCollisionHeight, 1.9f),
-                 "Jet mode flying 12 m up clears Cinema roof cleanly");
+            const float highJetZ = kFloorZ - 1.9f - 9.0f;
+            Need(IsInteriorPointClear(solids, 112.0f, 420.2f, highJetZ, kFloorZ, r, kBattleEngineCollisionHeight, 1.9f),
+                 "Jet mode flying 9 m up clears North Memorial Wall cleanly");
         }
     }
 
-    // 12. Cinema roof height rule (Z points DOWN; heights are above the terrace floor).
+    // 12. Retired Cinema roof clamp is a safe no-op over the open-air north overlook.
     {
-        const float h = kBattleEngineCollisionHeight;
-        const float cofg = 1.9f;
-        auto worldZForFeet = [&](float feetH) { return kFloorZ - (feetH + cofg); };
-        auto feetOf = [&](float worldZ) { return (kFloorZ - worldZ) - cofg; };
-        Need(Near(kCinemaRoofMinX, 97.4f) && Near(kCinemaRoofMaxX, 126.6f) &&
-             Near(kCinemaRoofMinY, 409.4f) && Near(kCinemaRoofMaxY, 428.6f) &&
-             Near(kCinemaRoofBottomH, 9.0f) && Near(kCinemaRoofTopH, 10.65f),
-             "Cinema roof slab bounds match contract");
-
-        // A Jet descending onto the roof: feet inside the slab are stood on its top; falling speed is cancelled.
-        {
-            float z = worldZForFeet(9.8f), vz = 6.0f;
-            Need(ResolveCinemaRoofHeight(112.0f, 419.0f, &z, kFloorZ, h, cofg, &vz) == kRoofClampLanded,
-                 "feet inside the roof slab land on the roof");
-            Need(feetOf(z) >= kCinemaRoofTopH && feetOf(z) <= kCinemaRoofTopH + 0.05f && Near(vz, 0.0f),
-                 "landing rests just above the slab top with no falling speed");
-            // Resting there is stable: the next tick changes nothing, and gravity sinking it a little re-lands it.
-            float z2 = z, vz2 = 0.0f;
-            Need(ResolveCinemaRoofHeight(112.0f, 419.0f, &z2, kFloorZ, h, cofg, &vz2) == kRoofClampNone && Near(z2, z),
-                 "a body resting on the roof is left alone");
-            float z3 = z + 0.4f, vz3 = 2.0f;
-            Need(ResolveCinemaRoofHeight(112.0f, 419.0f, &z3, kFloorZ, h, cofg, &vz3) == kRoofClampLanded &&
-                 Near(z3, z) && Near(vz3, 0.0f), "gravity sag is put back on the slab top");
-            // Taking off again is never held down.
-            float z4 = z, vz4 = -8.0f;
-            Need(ResolveCinemaRoofHeight(112.0f, 419.0f, &z4, kFloorZ, h, cofg, &vz4) == kRoofClampNone && Near(vz4, -8.0f),
-                 "lifting off the roof keeps its climb speed");
-        }
-        // Every part of the slab holds, across the footprint and the slab's whole thickness.
-        for (float x = kCinemaRoofMinX + 0.1f; x < kCinemaRoofMaxX; x += 2.9f) {
-            for (float y = kCinemaRoofMinY + 0.1f; y < kCinemaRoofMaxY; y += 2.7f) {
-                for (float feet = kCinemaRoofBottomH; feet < kCinemaRoofTopH; feet += 0.33f) {
-                    float z = worldZForFeet(feet), vz = 4.0f;
-                    Need(ResolveCinemaRoofHeight(x, y, &z, kFloorZ, h, cofg, &vz) == kRoofClampLanded &&
-                         feetOf(z) >= kCinemaRoofTopH && vz == 0.0f, "roof holds everywhere on the slab");
-                }
-            }
-        }
-        // On the roof a body is clear of every wall box beneath it: no sideways shove.
-        {
-            const SolidLayout solids = MakeInteriorSolidLayout();
-            float z = worldZForFeet(10.2f);
-            Need(ResolveCinemaRoofHeight(99.0f, 419.0f, &z, kFloorZ, h, cofg) == kRoofClampLanded, "lands over the West wall");
-            Need(IsInteriorPointClear(solids, 99.0f, 419.0f, z, kFloorZ, kBattleEngineCollisionRadius, h, cofg),
-                 "a body standing on the roof is clear of the wall boxes below");
-            float x = 99.0f, y = 419.0f;
-            Need(!ResolveInteriorCollision(solids, &x, &y, z, kFloorZ, kBattleEngineCollisionRadius, h, cofg),
-                 "no horizontal push for a body standing on the roof");
-        }
-        // Inside the hall: a walker is untouched; a Jet rising into the soffit is held just under it.
-        {
-            float z = worldZForFeet(0.0f), vz = 0.0f;
-            Need(ResolveCinemaRoofHeight(112.0f, 419.0f, &z, kFloorZ, h, cofg, &vz) == kRoofClampNone &&
-                 Near(z, worldZForFeet(0.0f)), "a walker on the Cinema floor is untouched");
-            float zj = worldZForFeet(7.0f), vzj = -5.0f;
-            Need(ResolveCinemaRoofHeight(112.0f, 419.0f, &zj, kFloorZ, h, cofg, &vzj) == kRoofClampUnderSoffit,
-                 "a head inside the slab from below is caught by the soffit");
-            Need(feetOf(zj) + h <= kCinemaRoofBottomH && feetOf(zj) + h > kCinemaRoofBottomH - 0.05f && Near(vzj, 0.0f),
-                 "the body is held just under the ceiling with no climb speed");
-            Need(IsInsideCinema(112.0f, 419.0f, zj), "a body held under the soffit is still inside the Cinema");
-        }
-        // Outside the footprint, above the roof and bad input: nothing happens.
-        {
-            float z = worldZForFeet(9.8f);
-            Need(ResolveCinemaRoofHeight(96.9f, 419.0f, &z, kFloorZ, h, cofg) == kRoofClampNone, "West of the slab: no clamp");
-            Need(ResolveCinemaRoofHeight(112.0f, 408.9f, &z, kFloorZ, h, cofg) == kRoofClampNone, "South of the slab: no clamp");
-            Need(ResolveCinemaRoofHeight(112.0f, 429.1f, &z, kFloorZ, h, cofg) == kRoofClampNone, "North of the slab: no clamp");
-            Need(Near(z, worldZForFeet(9.8f)), "a miss leaves the height alone");
-            float zh = worldZForFeet(14.0f);
-            Need(ResolveCinemaRoofHeight(112.0f, 419.0f, &zh, kFloorZ, h, cofg) == kRoofClampNone, "flying over the roof: no clamp");
-            float zn = std::nanf("");
-            Need(ResolveCinemaRoofHeight(112.0f, 419.0f, &zn, kFloorZ, h, cofg) == kRoofClampNone, "NaN height refused");
-            Need(ResolveCinemaRoofHeight(112.0f, 419.0f, NULL, kFloorZ, h, cofg) == kRoofClampNone, "null height refused");
-            float zz = worldZForFeet(9.8f);
-            Need(ResolveCinemaRoofHeight(112.0f, 419.0f, &zz, kFloorZ, 0.0f, cofg) == kRoofClampNone, "zero body height refused");
-        }
+        float z = kFloorZ - 11.7f, vz = 6.0f;
+        Need(ResolveCinemaRoofHeight(112.0f, 419.0f, &z, kFloorZ, kBattleEngineCollisionHeight, 1.9f, &vz) == kRoofClampNone,
+             "retired Cinema roof clamp never traps aircraft over north overlook");
+        Need(Near(z, kFloorZ - 11.7f) && Near(vz, 6.0f),
+             "retired Cinema roof clamp leaves altitude and velocity untouched");
     }
 
-    // 13. Cinema weapon disarm: the machine OR the camera inside the hall is enough.
-    Need(!CinemaDisarmsWeapons(false, false), "armed outside the Cinema");
-    Need(CinemaDisarmsWeapons(true, false), "machine inside, camera still trailing outside: disarmed");
-    Need(CinemaDisarmsWeapons(false, true), "camera inside, machine at the door: disarmed");
-    Need(CinemaDisarmsWeapons(true, true), "both inside: disarmed");
+    // 13. Sanctuary Dome ceasefire disarm: weapons are disabled while inside the protective dome.
+    Need(!DomeDisarmsWeapons(false), "armed outside the Sanctuary Shield Dome");
+    Need(DomeDisarmsWeapons(true), "disarmed inside the Sanctuary Shield Dome ceasefire zone");
+    Need(!CinemaDisarmsWeapons(true, true), "retired Cinema disarm helper is inert");
 
     // 14. Dome seen from inside: overhead glass nearly gone, ribs at 40%, horizon band at full strength.
     {
@@ -613,17 +584,20 @@ MUTANTS = [
      "if (dz >= 0.0f) return horiz2 <= r2;",
      "if (dz >= 0.0f) return false;"),
     ("segment-skip-hemisphere",
-     "if (ClipIntervalQuadLeq0(a, b, c, &t0, &t1) &&\n            ClipIntervalSlab(oz, dz, -double(kDomeRadius), 0.0, &t0, &t1)) {",
-     "if (false && ClipIntervalQuadLeq0(a, b, c, &t0, &t1) &&\n            ClipIntervalSlab(oz, dz, -double(kDomeRadius), 0.0, &t0, &t1)) {"),
+     "        if (ClipIntervalQuadLeq0(a, b, c, &t0, &t1) &&\n            ClipIntervalSlab(oz, dz, -double(kDomeRadius), 0.0, &t0, &t1)) {\n            found = true;\n            bestT = t0;",
+     "        if (false && ClipIntervalQuadLeq0(a, b, c, &t0, &t1) &&\n            ClipIntervalSlab(oz, dz, -double(kDomeRadius), 0.0, &t0, &t1)) {\n            found = true;\n            bestT = t0;"),
     ("segment-skip-skirt",
-     "if (ClipIntervalQuadLeq0(a, b, c, &t0, &t1) &&\n            ClipIntervalSlab(oz, dz, 0.0, double(kDomeSkirtDepth), &t0, &t1)) {",
-     "if (false && ClipIntervalQuadLeq0(a, b, c, &t0, &t1) &&\n            ClipIntervalSlab(oz, dz, 0.0, double(kDomeSkirtDepth), &t0, &t1)) {"),
+     "        if (ClipIntervalQuadLeq0(a, b, c, &t0, &t1) &&\n            ClipIntervalSlab(oz, dz, 0.0, double(kDomeSkirtDepth), &t0, &t1)) {\n            if (!found || t0 < bestT) {",
+     "        if (false && ClipIntervalQuadLeq0(a, b, c, &t0, &t1) &&\n            ClipIntervalSlab(oz, dz, 0.0, double(kDomeSkirtDepth), &t0, &t1)) {\n            if (!found || t0 < bestT) {"),
     ("segment-pick-exit-t",
      "found = true;\n            bestT = t0;",
      "found = true;\n            bestT = t1;"),
-    ("intercept-blocks-outgoing",
-     "if (IsInsideDome(prevX, prevY, prevZ, floorZ))\n        return false;",
-     "if (false && IsInsideDome(prevX, prevY, prevZ, floorZ))\n        return false;"),
+    ("intercept-leaks-outgoing",
+     "        return SegmentExitDome(prevX, prevY, prevZ, curX, curY, curZ, floorZ,\n                               NULL, outHitX, outHitY, outHitZ);",
+     "        return false;"),
+    ("beam-leaks-outgoing",
+     "        if (!SegmentExitDome(startX, startY, startZ,\n                             startX + vx, startY + vy, startZ + vz,\n                             floorZ, &tHit, &hx, &hy, &hz)) {",
+     "        return false;\n        if (!SegmentExitDome(startX, startY, startZ,\n                             startX + vx, startY + vy, startZ + vz,\n                             floorZ, &tHit, &hx, &hy, &hz)) {"),
     ("beam-no-pullback",
      "float tSafe = segLen > 1e-5f ? (tHit - kBeamPullback / segLen) : 0.0f;",
      "float tSafe = segLen > 1e-5f ? (tHit + 0.5f / segLen) : 0.0f;"),
@@ -636,9 +610,9 @@ MUTANTS = [
     ("ripple-ignores-pause",
      "if (!rb || paused || !(dtSeconds > 0.0f) || !std::isfinite(dtSeconds)) return;",
      "if (!rb || !(dtSeconds > 0.0f) || !std::isfinite(dtSeconds)) return;"),
-    ("cinema-leaks-south",
-     "y >= kCinemaMinY && y <= kCinemaMaxY &&",
-     "y >= 360.0f && y <= kCinemaMaxY &&"),
+    ("cinema-still-skips-outdoor",
+     "inline bool IsInsideCinema(float x, float y, float z, float floorZ = kFloorZ) {\n    (void)x; (void)y; (void)z; (void)floorZ;\n    return false;\n}",
+     "inline bool IsInsideCinema(float x, float y, float z, float floorZ = kFloorZ) {\n    (void)x; (void)y; (void)z; (void)floorZ;\n    return true;\n}"),
     ("pedestal-wrong-aim-z",
      "if (outLocalAimZ) *outLocalAimZ = -aimZ;",
      "if (outLocalAimZ) *outLocalAimZ = aimZ;"),
@@ -654,30 +628,15 @@ MUTANTS = [
     ("collision-skips-pedestal",
      "AddSolidBox(&out, kCenterX - 2.06f, kCenterY - 2.06f,",
      "if (false) AddSolidBox(&out, kCenterX - 2.06f, kCenterY - 2.06f,"),
-    ("collision-blocks-cinema-door",
-     "AddSolidBox(&out, 109.5f,  409.20f, 114.5f,  410.90f, 5.20f, 10.65f);",
-     "AddSolidBox(&out, 109.5f,  409.20f, 114.5f,  410.90f, 0.0f, 10.65f);"),
+    ("collision-skips-north-memorial",
+     "AddSolidBox(&out, kNorthMemorialMinX, kNorthMemorialMinY,",
+     "if (false) AddSolidBox(&out, kNorthMemorialMinX, kNorthMemorialMinY,"),
     ("collision-no-push-out",
      "x += nx * (pen + kCollisionPushEps);",
      "(void)pen;"),
-    ("roof-falls-through",
-     "if (feetH >= kCinemaRoofBottomH && feetH < kCinemaRoofTopH) {",
-     "if (false && feetH >= kCinemaRoofBottomH && feetH < kCinemaRoofTopH) {"),
-    ("roof-lands-inside-slab",
-     "*ioWorldZ = floorZ - (kCinemaRoofTopH + kEps + cofg);",
-     "*ioWorldZ = floorZ - (kCinemaRoofBottomH + kEps + cofg);"),
-    ("roof-keeps-falling-speed",
-     "if (ioVz && *ioVz > 0.0f) *ioVz = 0.0f;   // Z points down: positive is falling",
-     "(void)ioVz;"),
-    ("roof-ignores-footprint",
-     "if (x < kCinemaRoofMinX || x > kCinemaRoofMaxX || y < kCinemaRoofMinY || y > kCinemaRoofMaxY)\n        return kRoofClampNone;",
-     "(void)x; (void)y;"),
-    ("roof-no-soffit",
-     "if (feetH < kCinemaRoofBottomH && headH > kCinemaRoofBottomH) {",
-     "if (false && feetH < kCinemaRoofBottomH && headH > kCinemaRoofBottomH) {"),
-    ("disarm-camera-only",
-     "return playerInside || cameraInside;",
-     "return cameraInside;"),
+    ("dome-ceasefire-disabled",
+     "inline bool DomeDisarmsWeapons(bool playerInsideDome) {\n    return playerInsideDome;\n}",
+     "inline bool DomeDisarmsWeapons(bool playerInsideDome) {\n    (void)playerInsideDome;\n    return false;\n}"),
     ("dome-ribs-full-inside",
      "const float interior = 0.40f + 0.60f * DomeHorizonBand(elev01);",
      "const float interior = 1.0f + 0.0f * DomeHorizonBand(elev01);"),
@@ -812,13 +771,11 @@ def main():
           and "CE_PROJ_BEAM_CLAMP" in patch_0394_txt
           and "PortCeSanctuaryProjectileIntercept(" in cit_cpp
           and "LT.D3D_Clear(0, NULL, D3DCLEAR_TARGET, 0x000a0c12, 1.0f, 0L);" in patch_txt)
-    check("citadel splits South balustrade & retaining skirt around SE ramp, keeps South Cinema portal open, guards SkipOutdoorWorld & keys, and renders 3P player in Cinema",
+    check("citadel splits South balustrade & retaining skirt around SE ramp, builds North Memorial Overlook, guards keys, and renders 3P player",
           "EmitBalustradeX(354.5f,  75.0f, 119.5f" in cit_cpp
           and "EmitBalustradeX(354.5f, 136.5f, 149.0f" in cit_cpp
-          and "kCinemaWallMinY - 0.20f" in cit_cpp
+          and "EmitBalustradeX(kNorthBalustradeY, 75.0f, 149.0f" in cit_cpp
           and "yDoor = 410.65f" not in cit_cpp
-          and "PortCePhotoOn()" in cit_cpp
-          and "PortCeCmdMapOpen()" in cit_cpp
           and "kDikSpace" not in cit_cpp
           and "CeArchivePedestal::kDikTab && !CeArchivePedestal::RuntimeIsAimingControl()" in cit_cpp
           and "PortCeSanctuaryRenderCinemaPlayer(viewpoint);" in patch_txt
@@ -860,14 +817,14 @@ def main():
           and "zMid = gz - 0.15f;" in draw_dome_fn
           and "zTop = gz - 3.20f;" in draw_dome_fn
           and "const bool onSkirt = (rip.z > cz);" in draw_dome_fn)
-    check("citadel emits North kMatBrass cornice trim, enforces interior SolidBox walkability collision, and suppresses Cinema weapon fire",
+    check("citadel emits North kMatBrass cornice trim, enforces interior SolidBox collision, and enforces dome ceasefire disarm",
           "EmitBox(72.7f, 431.3f, -0.45f, 151.3f, 431.7f, -0.05f, kMatBrass, kBrassCol);" in cit_cpp
           and "gCitadel->solids = MakeInteriorSolidLayout();" in cit_cpp
           and "EnforceInteriorUnitCollisions();" in cit_cpp
           and "ResolveInteriorCollision(gCitadel->solids," in cit_cpp
-          and "if (CinemaDisarmsWeapons(gCitadel->playerInsideCinema, gCitadel->insideCinema)) {\n        ClearBattleEngineWeaponChargeAndSlowMovement();\n        return true;\n    }" in cit_cpp)
+          and "if (DomeDisarmsWeapons(gCitadel->playerInsideDome)) {\n        ClearBattleEngineWeaponChargeAndSlowMovement();\n        return true;\n    }" in cit_cpp)
 
-    # 2b. Collision is simulation, occupancy is read fresh, the roof is a height rule, the terrace is lit for night.
+    # 2b. Collision & ceasefire repair run in sim tick, outdoor world is never skipped, and lighting syncs with sandbox time-of-day.
     def body(src, start, end):
         a = src.index(start)
         return src[a:src.index(end, a)]
@@ -877,7 +834,7 @@ def main():
     fire_fn = body(cit_cpp, "bool RuntimeHandleFire(bool release, float value) {", "bool RuntimeIsInsideDome(")
     skip_fn = body(cit_cpp, 'extern "C" bool PortCeSanctuarySkipOutdoorWorld(void) {', 'extern "C" bool PortCeSanctuaryInterceptRound(')
     enforce_fn = body(cit_cpp, "static void EnforceInteriorUnitCollisions() {", "static void ClearBattleEngineWeaponChargeAndSlowMovement() {")
-    cam_occ_fn = body(cit_cpp, "static void RefreshCinemaCameraOccupancy() {", "static void RefreshCinemaOccupancy() {")
+    resolve_fn = body(cit_cpp, "static CUnit *ResolvePlayerMachineForDome() {", "static void RefreshDomeOccupancy() {")
     sandbox_cpp = (GAME / "ce_sandbox_director.cpp").read_text()
     sb_tick = body(sandbox_cpp, 'extern "C" void PortCeLivingSandboxTickPre(void) {', 'extern "C" void PortCeLivingSandboxDrawWorld(')
     sb_draw = body(sandbox_cpp, 'extern "C" void PortCeLivingSandboxDrawWorld(', 'extern "C" bool PortCeLivingSandboxKey(')
@@ -888,31 +845,28 @@ def main():
           and "CeSanctuaryCitadel::RuntimeTickSim();" in sb_tick
           and "RuntimeTickSim" not in sb_draw
           and sb_tick.index("GAME.IsPaused()") < sb_tick.index("CeSanctuaryCitadel::RuntimeTickSim();"))
-    check("Cinema occupancy is read fresh at sim/trigger and camera-only memoized in outdoor-draw skip",
-          "RefreshCinemaOccupancy();" in tick_fn
-          and skip_fn.index("RefreshCinemaCameraOccupancy();") < skip_fn.index("gCitadel->insideCinema")
-          and "RefreshCinemaOccupancy(" not in skip_fn
-          and "WORLD.GetUnitNB" not in cam_occ_fn
-          and "cameraOccupancyFrame" in cam_occ_fn
-          and fire_fn.index("RefreshCinemaOccupancy();") < fire_fn.index("CinemaDisarmsWeapons(")
-          and "ENGINE.GetCameraForViewpoint(0)" in cit_cpp
-          and "gCitadel->playerInsideCinema = playerInside;" in cit_cpp)
-    occupancy_fn = body(cit_cpp, "static void RefreshCinemaOccupancy() {", "} // namespace")
-    check("the player's machine for the Cinema disarm is the unit they pilot, else their Battle Engine",
-          "PortCePlayUnitIsDriven(u)" in occupancy_fn
-          and occupancy_fn.index("if (driven) {") < occupancy_fn.index("pl->GetBattleEngine()")
-          and "driven->GetPos()" in occupancy_fn)
-    check("Cinema roof is a height clamp applied before the horizontal push-out, with no ceiling SolidBox",
-          enforce_fn.index("ResolveCinemaRoofHeight(") < enforce_fn.index("ResolveInteriorCollision(")
+    check("retired Cinema never skips outdoor world and dome ceasefire/repair refreshes in sim tick and fire hook",
+          "return false;" in skip_fn
+          and "gCitadel->insideCinema" not in skip_fn
+          and "RefreshDomeOccupancy();" in tick_fn
+          and "ApplySanctuaryRepairTick();" in tick_fn
+          and fire_fn.index("RefreshDomeOccupancy();") < fire_fn.index("DomeDisarmsWeapons("))
+    check("the player's machine for dome ceasefire & repair is the unit they pilot, else their Battle Engine",
+          "PortCePlayUnitControlled" in resolve_fn
+          and "PortCePlayUnitIsDriven(u)" in resolve_fn
+          and resolve_fn.index("PortCePlayUnitIsDriven(u)") < resolve_fn.index("pl->GetBattleEngine()"))
+    check("interior collision applies solid push-out & AI dome repulsion without Cinema roof SolidBoxes, and forwards device-reset invalidation to sandbox beacons",
+          "ResolveInteriorCollision(" in enforce_fn
+          and "repelRadius = kDomeRadius + 2.0f" in enforce_fn
           and "t->MoveTo(FVector(x, y, z));" in enforce_fn
+          and "PortCeLivingSandboxInvalidateStateBlock()" in cit_cpp
           and re.search(r"AddSolidBox\(&out,[^;]*kCinemaRoof", cit_h) is None)
     rig_fn = body(cit_cpp, "static void SetupCitadelLightRig(IDirect3DDevice9 *dev) {", "static void RestoreEngineRenderState(")
-    amb = re.search(r"D3DRS_AMBIENT, D3DCOLOR_XRGB\((\d+), (\d+), (\d+)\)", rig_fn)
-    key = re.search(r"setDirLight\(0,[^;]*?\n\s*([0-9.]+)f, ([0-9.]+)f, ([0-9.]+)f,", rig_fn)
-    check("citadel is lit for its starfield sky: low cool ambient, moon key bluer than it is red, baked lantern pools",
-          amb is not None and key is not None
-          and max(int(v) for v in amb.groups()) <= 40 and int(amb.group(3)) > int(amb.group(1))
-          and float(key.group(3)) > float(key.group(1)) + 0.2
+    check("citadel lighting syncs dynamically with Living Sandbox Daylight/Sunset/Night presets and retains baked lantern pools",
+          "PortCeLivingSandboxGetLightingMode" in rig_fn
+          and "CeSandboxWorld::kLightDaylight" in rig_fn
+          and "CeSandboxWorld::kLightSunset" in rig_fn
+          and "D3DCOLOR_XRGB(92, 98, 110)" in rig_fn
           and "kLightPools[]" in cit_cpp
           and "AddLightPools(wx, wy, lz, isFloor, isVertical, &lightR, &lightG, &lightB);" in cit_cpp
           and "{kSignalMastX, kSignalMastY," in cit_cpp)
@@ -929,6 +883,14 @@ def main():
           and "mx + 0.50f" in cit_cpp
           and "my + 0.28f" in cit_cpp
           and "kSignalMastHeight, kMatForsetiGlow" in cit_cpp)
+    stele_start = cit_cpp.index("6. Finished Open-Air North Memorial Wall")
+    stele_sec = cit_cpp[stele_start:cit_cpp.index("SortMaterials();", stele_start)]
+    check("north memorial stele has carved slate tablet, mitered brass frame rails, Forseti chevron crest, engraved inscription bands, and plinth glow accents",
+          "EmitBox(105.9f, 418.82f, 1.80f, 118.1f, 418.91f, 4.55f, kMatBrass" not in stele_sec
+          and "kMatPierLine, kIronCol" in stele_sec
+          and "kMatForsetiGlow" in stele_sec
+          and "kMatWarmGlow, kLightCol" in stele_sec
+          and stele_sec.count("kMatBrass, kBrassCol") >= 16)
 
     sys.path.insert(0, str(PORT))
     sys.path.insert(0, str(PORT / "tools"))

@@ -15,6 +15,9 @@
 #include "ce_museum_exhibition_host.h"
 #include "ce_museum_world.h"
 #include "ce_museum_textures.h"
+namespace CeMuseumTextures {
+IDirect3DTexture9 *GetFoundersSteleTex();
+}
 #include "ce_museum_tour.h"
 #include "ce_museum_turntable.h"
 #include "ce_museum_art.h"
@@ -326,7 +329,9 @@ static inline float SmoothStep(float e0, float e1, float x) {
 static DWORD ModulateRgb(DWORD base, float rMul, float gMul, float bMul) {
     auto ch = [](DWORD v, unsigned sh, float mul) -> DWORD {
         const float f = float((v >> sh) & 255u) * mul;
-        const int iv = f <= 0.0f ? 0 : f >= 255.0f ? 255 : int(f + 0.5f);
+        int iv = int(f + 0.5f);
+        if (iv < 0) iv = 0;
+        if (iv > 255) iv = 255;
         return static_cast<DWORD>(iv) << sh;
     };
     return (base & 0xff000000u) | ch(base, 16, rMul) | ch(base, 8, gMul) | ch(base, 0, bMul);
@@ -440,6 +445,11 @@ static DWORD BakeGrandVertexColour(float wx, float wy, float wz,
     if (rid == kRoomCourtyard) {
         // Golden afternoon coastal sunshine bathing the open courtyard terrace
         lightR *= 1.10f; lightG *= 1.05f; lightB *= 0.95f;
+        // Architectural lintel & portico soffit undersides sit in cool overhang shadow
+        if (isCeiling && lz > 3.5f) {
+            ao *= 0.62f;
+            lightR *= 0.88f; lightG *= 0.92f; lightB *= 1.02f;
+        }
         // Deep sculpted portico overhang shadow directly in front of the South Colonnade wall
         if (ly > 16.8f && lz < 7.8f) {
             const float shade = 0.66f + 0.34f * SmoothStep(20.0f, 16.8f, ly);
@@ -1101,7 +1111,7 @@ static void EmitSweptRibY(float y0, float y1, const float xPts[4], const float z
     }
 }
 
-// Flat walkable floor inlay quad (for angled Hangar flight-deck chevrons & tactical markings).
+// Flat walkable floor inlay quad (for angled Hangar flight-deck chevrons, annular rings, & tactical markings).
 static void EmitFloorQuad(float ax, float ay, float bx, float by,
                           float cx, float cy, float dx, float dy,
                           float lift, float floorZ, Material mat, DWORD col) {
@@ -1118,6 +1128,144 @@ static void EmitFloorQuad(float ax, float ay, float bx, float by,
     if (!gPtr->overflow) {
         AddLitTriangle(i0, i1, i2, mat);
         AddLitTriangle(i0, i2, i3, mat);
+    }
+}
+
+static void EmitFloorTri(float ax, float ay, float bx, float by, float cx, float cy,
+                         float lift, float floorZ, Material mat, DWORD col) {
+    if (!gPtr) return;
+    const float wz = floorZ - lift;
+    const CeHallPoint wa = CeMuseumExhibitionHost::World({ax, ay});
+    const CeHallPoint wb = CeMuseumExhibitionHost::World({bx, by});
+    const CeHallPoint wc = CeMuseumExhibitionHost::World({cx, cy});
+    const uint32_t i0 = AddLitVertex(wa.x, wa.y, wz, 0.0f, 0.0f, -1.0f, mat, col);
+    const uint32_t i1 = AddLitVertex(wb.x, wb.y, wz, 0.0f, 0.0f, -1.0f, mat, col);
+    const uint32_t i2 = AddLitVertex(wc.x, wc.y, wz, 0.0f, 0.0f, -1.0f, mat, col);
+    if (!gPtr->overflow) {
+        AddLitTriangle(i0, i1, i2, mat);
+    }
+}
+
+// True non-overlapping 8-sided annular ring [rIn..rOut] at height zTop with optional outer/inner vertical risers.
+static void LocalOctagonRing(float cx, float cy, float rIn, float rOut, float zTop,
+                             float floorZ, Material mat, DWORD col = 0xffffffff,
+                             float outerWallZ0 = -1.0f, float innerWallZ0 = -1.0f) {
+    if (!gPtr || !(rOut > rIn + 1e-4f && rIn > 0.01f)) return;
+    constexpr unsigned sides = 8u;
+    constexpr float kPi8 = 3.14159265f / 8.0f;
+    constexpr float kStep = 6.283185307f / 8.0f;
+    float ix[8], iy[8], ox[8], oy[8];
+    for (unsigned i = 0u; i < sides; ++i) {
+        const float a = kPi8 + float(i) * kStep;
+        const float ca = std::cos(a), sa = std::sin(a);
+        ix[i] = cx + ca * rIn;  iy[i] = cy + sa * rIn;
+        ox[i] = cx + ca * rOut; oy[i] = cy + sa * rOut;
+    }
+    for (unsigned i = 0u; i < sides; ++i) {
+        const unsigned j = (i + 1u) % sides;
+        EmitFloorQuad(ix[i], iy[i], ox[i], oy[i], ox[j], oy[j], ix[j], iy[j], zTop, floorZ, mat, col);
+        if (outerWallZ0 >= 0.0f && zTop > outerWallZ0 + 1e-4f) {
+            const float mx = 0.5f * (ox[i] + ox[j]) - cx;
+            const float my = 0.5f * (oy[i] + oy[j]) - cy;
+            const float ml = std::hypot(mx, my);
+            EmitIndexedVerticalWall(ox[i], oy[i], ox[j], oy[j], outerWallZ0, zTop, floorZ,
+                                    ml > 1e-5f ? mx / ml : 1.0f, ml > 1e-5f ? my / ml : 0.0f, mat, col);
+        }
+        if (innerWallZ0 >= 0.0f && zTop > innerWallZ0 + 1e-4f) {
+            const float mx = 0.5f * (ix[i] + ix[j]) - cx;
+            const float my = 0.5f * (iy[i] + iy[j]) - cy;
+            const float ml = std::hypot(mx, my);
+            EmitIndexedVerticalWall(ix[j], iy[j], ix[i], iy[i], innerWallZ0, zTop, floorZ,
+                                    ml > 1e-5f ? -mx / ml : -1.0f, ml > 1e-5f ? -my / ml : 0.0f, mat, col);
+        }
+    }
+}
+
+// Regular octagon disc (circumradius R) decomposed into 4 exact convex pentagons strictly outside a cardinal cross
+// (|x - cx| <= crossHalf or |y - cy| <= crossHalf) — zero XY overlap with cross bars, optional outer risers.
+static void EmitOctagonDiscWithCrossCutout(float cx, float cy, float radius, float crossHalf, float zTop,
+                                           float floorZ, Material mat, DWORD col, float outerWallZ0 = -1.0f) {
+    if (!gPtr || !(radius > 0.05f)) return;
+    constexpr float kCosPi8 = 0.9238795325f;
+    constexpr float kSinPi8 = 0.3826834324f;
+    const float a = radius * kCosPi8;
+    const float b = radius * kSinPi8;
+    if (!(crossHalf < b - 1e-4f)) return;
+    for (int sx = -1; sx <= 1; sx += 2) {
+        for (int sy = -1; sy <= 1; sy += 2) {
+            const float fx = float(sx), fy = float(sy);
+            const float p0x = cx + fx * crossHalf, p0y = cy + fy * crossHalf;
+            const float p1x = cx + fx * a,         p1y = cy + fy * crossHalf;
+            const float p2x = cx + fx * a,         p2y = cy + fy * b;
+            const float p3x = cx + fx * b,         p3y = cy + fy * a;
+            const float p4x = cx + fx * crossHalf, p4y = cy + fy * a;
+            EmitFloorQuad(p0x, p0y, p1x, p1y, p2x, p2y, p3x, p3y, zTop, floorZ, mat, col);
+            EmitFloorTri(p0x, p0y, p3x, p3y, p4x, p4y, zTop, floorZ, mat, col);
+            if (outerWallZ0 >= 0.0f && zTop > outerWallZ0 + 1e-4f) {
+                EmitIndexedVerticalWall(p1x, p1y, p2x, p2y, outerWallZ0, zTop, floorZ, fx, 0.0f, mat, col);
+                EmitIndexedVerticalWall(p2x, p2y, p3x, p3y, outerWallZ0, zTop, floorZ, fx * 0.70710678f, fy * 0.70710678f, mat, col);
+                EmitIndexedVerticalWall(p3x, p3y, p4x, p4y, outerWallZ0, zTop, floorZ, 0.0f, fy, mat, col);
+            }
+        }
+    }
+}
+
+// Regular annular octagon ring [rIn..rOut] strictly outside a cardinal cross — 3 exact convex trapezoids per quadrant.
+static void EmitOctagonRingWithCrossCutout(float cx, float cy, float rIn, float rOut, float crossHalf, float zTop,
+                                           float floorZ, Material mat, DWORD col) {
+    if (!gPtr || !(rOut > rIn + 1e-4f && rIn > 0.05f)) return;
+    constexpr float kCosPi8 = 0.9238795325f;
+    constexpr float kSinPi8 = 0.3826834324f;
+    const float a1 = rIn * kCosPi8,  b1 = rIn * kSinPi8;
+    const float a2 = rOut * kCosPi8, b2 = rOut * kSinPi8;
+    if (!(crossHalf < b1 - 1e-4f)) return;
+    for (int sx = -1; sx <= 1; sx += 2) {
+        for (int sy = -1; sy <= 1; sy += 2) {
+            const float fx = float(sx), fy = float(sy);
+            const float i1x = cx + fx * a1, i1y = cy + fy * crossHalf;
+            const float i2x = cx + fx * a1, i2y = cy + fy * b1;
+            const float i3x = cx + fx * b1, i3y = cy + fy * a1;
+            const float i4x = cx + fx * crossHalf, i4y = cy + fy * a1;
+            const float o1x = cx + fx * a2, o1y = cy + fy * crossHalf;
+            const float o2x = cx + fx * a2, o2y = cy + fy * b2;
+            const float o3x = cx + fx * b2, o3y = cy + fy * a2;
+            const float o4x = cx + fx * crossHalf, o4y = cy + fy * a2;
+            EmitFloorQuad(i1x, i1y, o1x, o1y, o2x, o2y, i2x, i2y, zTop, floorZ, mat, col);
+            EmitFloorQuad(i2x, i2y, o2x, o2y, o3x, o3y, i3x, i3y, zTop, floorZ, mat, col);
+            EmitFloorQuad(i3x, i3y, o3x, o3y, o4x, o4y, i4x, i4y, zTop, floorZ, mat, col);
+        }
+    }
+}
+
+// Exact non-overlapping corner spandrels filling [cx-hx..cx+hx] x [cy-hy..cy+hy] outside an inscribed
+// regular octagon (circumradius octR) and outside cardinal compass rays (|x-cx| <= crossHalf or |y-cy| <= crossHalf).
+static void EmitRectMinusOctagonAndCross(float cx, float cy, float hx, float hy, float octR, float crossHalf,
+                                         float zTop, float floorZ, Material mat, DWORD col) {
+    if (!gPtr) return;
+    constexpr float kCosPi8 = 0.9238795325f;
+    constexpr float kSinPi8 = 0.3826834324f;
+    const float a = octR * kCosPi8;
+    const float b = octR * kSinPi8;
+    if (!(hx > a + 1e-4f && hy > a + 1e-4f && crossHalf < b - 1e-4f)) return;
+    for (int sx = -1; sx <= 1; sx += 2) {
+        for (int sy = -1; sy <= 1; sy += 2) {
+            const float fx = float(sx), fy = float(sy);
+            // 1. Side lower rect: u in [a, hx], v in [crossHalf, b]
+            EmitFloorQuad(cx + fx * a,  cy + fy * crossHalf,
+                          cx + fx * hx, cy + fy * crossHalf,
+                          cx + fx * hx, cy + fy * b,
+                          cx + fx * a,  cy + fy * b, zTop, floorZ, mat, col);
+            // 2. Chamfer corner trapezoid: v in [b, a], octagon diagonal (a,b)->(b,a) out to u = hx
+            EmitFloorQuad(cx + fx * a,  cy + fy * b,
+                          cx + fx * hx, cy + fy * b,
+                          cx + fx * hx, cy + fy * a,
+                          cx + fx * b,  cy + fy * a, zTop, floorZ, mat, col);
+            // 3. Upper corner rect: u in [crossHalf, hx], v in [a, hy]
+            EmitFloorQuad(cx + fx * crossHalf, cy + fy * a,
+                          cx + fx * hx,        cy + fy * a,
+                          cx + fx * hx,        cy + fy * hy,
+                          cx + fx * crossHalf, cy + fy * hy, zTop, floorZ, mat, col);
+        }
     }
 }
 
@@ -1244,13 +1392,13 @@ void DressedColumn(float cx, float cy, float half, float height, float floorZ,
 }
 
 void RunnerStripX(float x0, float x1, float cy, float halfW, float floorZ) {
-    LocalFloorGrid(x0, cy - halfW, x1, cy + halfW, 0.034f, floorZ, kMatInlay, 2.5f, 0xffd0d6dc);
+    LocalFloorGrid(x0, cy - halfW, x1, cy + halfW, 0.038f, floorZ, kMatInlay, 2.5f, 0xffd0d6dc);
     LocalFloorGrid(x0, cy - halfW - 0.11f, x1, cy - halfW, 0.044f, floorZ, kMatTrim, 3.0f, kBrass);
     LocalFloorGrid(x0, cy + halfW, x1, cy + halfW + 0.11f, 0.044f, floorZ, kMatTrim, 3.0f, kBrass);
 }
 
 void RunnerStripY(float cx, float y0, float y1, float halfW, float floorZ) {
-    LocalFloorGrid(cx - halfW, y0, cx + halfW, y1, 0.034f, floorZ, kMatInlay, 2.5f, 0xffd0d6dc);
+    LocalFloorGrid(cx - halfW, y0, cx + halfW, y1, 0.038f, floorZ, kMatInlay, 2.5f, 0xffd0d6dc);
     LocalFloorGrid(cx - halfW - 0.11f, y0, cx - halfW, y1, 0.044f, floorZ, kMatTrim, 3.0f, kBrass);
     LocalFloorGrid(cx + halfW, y0, cx + halfW + 0.11f, y1, 0.044f, floorZ, kMatTrim, 3.0f, kBrass);
 }
@@ -1259,12 +1407,14 @@ void TurntablePlinth(float cx, float cy, float half, float topZ, float floorZ,
                      bool tiered = false, Material accentGlow = kMatCount, Material bodyMat = kMatPlinth) {
     AddContactShadow(cx, cy, half, half, tiered ? 1.55f : 1.05f, floorZ, tiered ? 0.056f : 0.052f, tiered ? 0.48f : 0.44f);
     if (tiered) {
-        // Monumental Courtyard Hero Dais: ceremonial octagonal mosaic inlay + 4-step stone/brass plinth + corner lantern bollards!
-        LocalFloorGrid(cx - half - 1.15f, cy - half - 1.15f, cx + half + 1.15f, cy + half + 1.15f, 0.032f, floorZ, kMatInlay, 2.0f, 0xffc8d0d8);
-        LocalFloorGrid(cx - half - 1.28f, cy - half - 1.28f, cx + half + 1.28f, cy - half - 1.15f, 0.042f, floorZ, kMatTrim, 2.5f, kBrass);
-        LocalFloorGrid(cx - half - 1.28f, cy + half + 1.15f, cx + half + 1.28f, cy + half + 1.28f, 0.042f, floorZ, kMatTrim, 2.5f, kBrass);
-        LocalFloorGrid(cx - half - 1.28f, cy - half - 1.15f, cx - half - 1.15f, cy + half + 1.15f, 0.042f, floorZ, kMatTrim, 2.5f, kBrass);
-        LocalFloorGrid(cx + half + 1.15f, cy - half - 1.15f, cx + half + 1.28f, cy + half + 1.15f, 0.042f, floorZ, kMatTrim, 2.5f, kBrass);
+        // Monumental Courtyard Hero Dais: hollow basalt surround flush with Courtyard loop runners' inner brass rails
+        // (exact clear interior [-3.59..3.59] x [7.31..13.69], zero overlap with runners or plinth box!).
+        const float inX0 = cx - half - 1.09f, inX1 = cx + half + 1.09f;
+        const float inY0 = cy - half - 0.69f, inY1 = cy + half + 0.69f;
+        LocalFloorGrid(inX0, inY0, inX1, cy - half, 0.038f, floorZ, kMatInlay, 2.0f, 0xffc8d0d8);
+        LocalFloorGrid(inX0, cy + half, inX1, inY1, 0.038f, floorZ, kMatInlay, 2.0f, 0xffc8d0d8);
+        LocalFloorGrid(inX0, cy - half, cx - half, cy + half, 0.038f, floorZ, kMatInlay, 2.0f, 0xffc8d0d8);
+        LocalFloorGrid(cx + half, cy - half, inX1, cy + half, 0.038f, floorZ, kMatInlay, 2.0f, 0xffc8d0d8);
 
         LocalBox(cx - half, cy - half, 0.02f, cx + half, cy + half, 0.34f, floorZ, kMatPierBase, kSlate);
         LocalBox(cx - half * 0.94f, cy - half * 0.94f, 0.34f, cx + half * 0.94f, cy + half * 0.94f, 0.72f, floorZ, kMatWall, 0xfff0ece2);
@@ -1272,7 +1422,8 @@ void TurntablePlinth(float cx, float cy, float half, float topZ, float floorZ,
         LocalOctagonTier(cx, cy, half * 0.92f, 0.76f, topZ - 0.14f, floorZ, bodyMat, 0xffe4eaee, false);
         LocalOctagonTier(cx, cy, half * 0.95f, topZ - 0.18f, topZ - 0.10f, floorZ, kMatWarmGlow, kLight, false);
         LocalOctagonTier(cx, cy, half * 0.97f, topZ - 0.10f, topZ - 0.02f, floorZ, kMatTrim, kBrass, false);
-        LocalOctagonTier(cx, cy, half * 0.90f, topZ - 0.06f, topZ, floorZ, kMatPlinthTop, kSlate, true);
+        LocalOctagonRing(cx, cy, half * 0.90f, half * 0.97f, topZ - 0.02f, floorZ, kMatTrim, kBrass);
+        LocalOctagonTier(cx, cy, half * 0.90f, topZ - 0.02f, topZ, floorZ, kMatPlinthTop, kSlate, true);
         // Sculpted corner memorial bollards on the four corners of the hero dais
         for (int sx = -1; sx <= 1; sx += 2) {
             for (int sy = -1; sy <= 1; sy += 2) {
@@ -1466,12 +1617,14 @@ void BuildGrandComplex(float floorZ) {
     balustradeX( -6.0f, -15.5f, -3.5f);
     balustradeX( -6.0f,   3.5f, 15.5f);
 
-    // Sculpted Coastal Return Arch behind arrival (y = -5.4)
+    // Sculpted Coastal Return Arch behind arrival (y = -5.4) with shaded slate-stone coffered soffit
     DressedColumn(-3.10f, -5.4f, 0.46f, 4.7f, floorZ);
     DressedColumn( 3.10f, -5.4f, 0.46f, 4.7f, floorZ);
-    LocalBox(-3.75f, -5.90f, 4.70f, 3.75f, -4.90f, 5.40f, floorZ, kMatHeader, 0xfff5f1e8, true);
+    LocalBox(-3.75f, -5.90f, 4.70f, 3.75f, -4.90f, 5.40f, floorZ, kMatHeader, 0xffe6dfd4, true);
     LocalBox(-3.82f, -5.95f, 4.90f, 3.82f, -4.85f, 5.10f, floorZ, kMatTrim, kBrass, true);
-    LocalBox(-2.40f, -5.82f, 4.66f, 2.40f, -4.98f, 4.74f, floorZ, kMatWarmGlow, kLight, true);
+    LocalBox(-2.52f, -5.78f, 4.62f, 2.52f, -5.02f, 4.70f, floorZ, kMatPier, 0xff92a0ac, true);
+    LocalBox(-2.60f, -5.84f, 4.65f, 2.60f, -5.78f, 4.70f, floorZ, kMatTrim, kBrass, true);
+    LocalBox(-2.60f, -5.02f, 4.65f, 2.60f, -4.96f, 4.70f, floorZ, kMatTrim, kBrass, true);
 
     // Flanking sunlit reflecting pools with luminous turquoise underwater rim strips & water feature plinths
     for (int side = -1; side <= 1; side += 2) {
@@ -1574,18 +1727,28 @@ void BuildGrandComplex(float floorZ) {
     // =========================================================================
     LocalFloorGrid(-16.0f, 20.0f, 16.0f, 52.0f, 0.02f, floorZ, kMatFloor, 2.0f);
 
-    // Central Brass Compass Rose & Rotunda Mosaic Floor Inlay at (0, 36.0) — outer north border flush with y = 41.0 runners!
-    LocalFloorGrid(-5.20f, 30.04f, 5.20f, 41.96f, 0.032f, floorZ, kMatInlay, 2.0f, 0xffd0d6dc);
-    LocalFloorGrid(-5.50f, 29.74f, 5.50f, 30.04f, 0.042f, floorZ, kMatTrim, 3.0f, kBrass);
-    LocalFloorGrid(-5.50f, 41.96f, 5.50f, 42.26f, 0.042f, floorZ, kMatTrim, 3.0f, kBrass);
-    LocalFloorGrid(-5.50f, 30.04f, -5.20f, 41.96f, 0.042f, floorZ, kMatTrim, 3.0f, kBrass);
-    LocalFloorGrid( 5.20f, 30.04f,  5.50f, 41.96f, 0.042f, floorZ, kMatTrim, 3.0f, kBrass);
-    // Inner octagonal honed marble rotunda medallion around the Archive Centerpiece Pedestal
-    LocalOctagonTier(0.0f, 36.0f, 4.25f, 0.02f, 0.068f, floorZ, kMatPlinth, 0xffeef2f5, true);
-    // Cardinal brass compass beams radiating across the rotunda medallion (split N-S arm cleanly around E-W arm)
-    LocalFloorGrid(-5.0f, 35.72f, 5.0f, 36.28f, 0.076f, floorZ, kMatTrim, 2.5f, kBrass);
-    LocalFloorGrid(-0.28f, 30.24f, 0.28f, 35.72f, 0.076f, floorZ, kMatTrim, 2.5f, kBrass);
-    LocalFloorGrid(-0.28f, 36.28f, 0.28f, 41.76f, 0.076f, floorZ, kMatTrim, 2.5f, kBrass);
+    // Central Brass Compass Rose & Rotunda Mosaic Floor Inlay at (0, 36.0) — true non-overlapping spandrels & stepped compass!
+    {
+        constexpr float kCosPi8 = 0.9238795325f;
+        const float rInRot = 4.25f * kCosPi8;
+        LocalFloorGrid(-5.50f, 29.74f, 5.50f, 30.04f, 0.044f, floorZ, kMatTrim, 3.0f, kBrass);
+        LocalFloorGrid(-5.50f, 41.96f, 5.50f, 42.26f, 0.044f, floorZ, kMatTrim, 3.0f, kBrass);
+        LocalFloorGrid(-5.50f, 30.04f, -5.20f, 41.96f, 0.044f, floorZ, kMatTrim, 3.0f, kBrass);
+        LocalFloorGrid( 5.20f, 30.04f,  5.50f, 41.96f, 0.044f, floorZ, kMatTrim, 3.0f, kBrass);
+        EmitRectMinusOctagonAndCross(0.0f, 36.0f, 5.20f, 5.96f, 4.25f, 0.28f, 0.038f, floorZ, kMatInlay, 0xffd0d6dc);
+        // Outer cardinal brass rays flush with outer frame (0.044 m, zero floating gap!)
+        LocalFloorGrid(-5.20f, 35.72f, -rInRot, 36.28f, 0.044f, floorZ, kMatTrim, 2.5f, kBrass);
+        LocalFloorGrid( rInRot, 35.72f,  5.20f, 36.28f, 0.044f, floorZ, kMatTrim, 2.5f, kBrass);
+        LocalFloorGrid(-0.28f, 30.04f,  0.28f, 36.0f - rInRot, 0.044f, floorZ, kMatTrim, 2.5f, kBrass);
+        LocalFloorGrid(-0.28f, 36.0f + rInRot, 0.28f, 41.96f, 0.044f, floorZ, kMatTrim, 2.5f, kBrass);
+        // Raised octagonal honed marble rotunda medallion cleanly cut around cardinal brass compass beams
+        EmitOctagonDiscWithCrossCutout(0.0f, 36.0f, 4.25f, 0.28f, 0.068f, floorZ, kMatPlinth, 0xffeef2f5, 0.02f);
+        // Inner cardinal brass compass beams grounded to 0.02 m with solid stepped edges (pedestal to octagon rim)
+        LocalBox(-rInRot, 35.72f, 0.02f, -1.98f, 36.28f, 0.072f, floorZ, kMatTrim, kBrass);
+        LocalBox( 1.98f, 35.72f, 0.02f,  rInRot, 36.28f, 0.072f, floorZ, kMatTrim, kBrass);
+        LocalBox(-0.28f, 36.0f - rInRot, 0.02f, 0.28f, 34.02f, 0.072f, floorZ, kMatTrim, kBrass);
+        LocalBox(-0.28f, 37.98f, 0.02f, 0.28f, 36.0f + rInRot, 0.072f, floorZ, kMatTrim, kBrass);
+    }
 
     // Flush, non-overlapping floor runners connecting Rotunda to ALL 6 Atrium portals (unified 1.45 m spine!)
     RunnerStripY(0.0f, 20.00f, 29.74f, 1.45f, floorZ);      // South -> Courtyard (flush 1.45 m at y = 20.0!)
@@ -1597,25 +1760,41 @@ void BuildGrandComplex(float floorZ) {
 
     // GRAND ATRIUM ROTUNDA CENTERPIECE PEDESTAL at (0.0, 36.0), footprint [-2.0, 34.0]..[2.0, 38.0], height 1.05m
     AddContactShadow(0.0f, 36.0f, 2.00f, 2.00f, 1.45f, floorZ, 0.082f, 0.50f);
-    LocalBox(-2.00f, 34.00f, 0.068f, 2.00f, 38.00f, 0.22f, floorZ, kMatPierBase, kSlate);
-    LocalOctagonTier(0.0f, 36.0f, 1.98f, 0.22f, 0.56f, floorZ, kMatPlinth, 0xfff2f5f8, true);
-    LocalOctagonTier(0.0f, 36.0f, 2.00f, 0.48f, 0.56f, floorZ, kMatTrim, kBrass, false);
+    LocalBox(-2.00f, 34.00f, 0.02f, 2.00f, 38.00f, 0.22f, floorZ, kMatPierBase, kSlate);
+    LocalOctagonTier(0.0f, 36.0f, 1.98f, 0.22f, 0.48f, floorZ, kMatPlinth, 0xfff2f5f8, false);
+    LocalOctagonTier(0.0f, 36.0f, 2.00f, 0.48f, 0.56f, floorZ, kMatTrim, kBrass, true);
     LocalBox(-1.60f, 34.40f, 0.56f, 1.60f, 37.60f, 0.94f, floorZ, kMatPlinth, 0xffeef2f6);
     LocalBox(-1.64f, 34.36f, 0.88f, 1.64f, 37.64f, 0.96f, floorZ, kMatWarmGlow, kLight);
     LocalBox(-1.68f, 34.32f, 0.96f, 1.68f, 37.68f, 1.03f, floorZ, kMatTrim, kBrass);
     LocalBox(-1.60f, 34.40f, 0.98f, 1.60f, 37.60f, 1.05f, floorZ, kMatPlinthTop, kSlate);
 
-    // North Atrium Heritage Plinths (Aquila Blazer Siege Config & Lost Toys Panorama Monument)
+    // North Atrium Heritage Plinths (BE:A Unit-04S 'Sniper' & Founders Commemorative Stele)
     TurntablePlinth(-5.4f, 48.0f, 1.25f, 0.95f, floorZ, false, kMatForsetiGlow, kMatPlinth);
     TurntablePlinth( 5.4f, 48.0f, 1.25f, 0.95f, floorZ, false, kMatWarmGlow, kMatPlinth);
+    // Static sculpted brass-and-slate Founders Commemorative Stele crowning the NE heritage plinth
+    LocalBox(4.68f, 47.28f, 0.95f, 6.12f, 48.72f, 1.15f, floorZ, kMatPierBase, kSlate);
+    LocalBox(4.64f, 47.24f, 1.15f, 6.16f, 48.76f, 1.23f, floorZ, kMatTrim, kBrass);
+    LocalBox(4.86f, 47.68f, 1.23f, 5.94f, 48.32f, 2.55f, floorZ, kMatPierBase, 0xff1c242cu);
+    // Brushed-brass plaque bezel rails framing the engraved commemorative inscription faces (South & North)
+    for (int face = -1; face <= 1; face += 2) {
+        const float yIn  = face < 0 ? 47.640f : 48.320f;
+        const float yOut = face < 0 ? 47.680f : 48.360f;
+        LocalBox(4.91f, yIn, 1.33f, 5.89f, yOut, 1.37f, floorZ, kMatTrim, kBrass, true);
+        LocalBox(4.91f, yIn, 2.41f, 5.89f, yOut, 2.45f, floorZ, kMatTrim, kBrass, true);
+        LocalBox(4.91f, yIn, 1.37f, 4.95f, yOut, 2.41f, floorZ, kMatTrim, kBrass);
+        LocalBox(5.85f, yIn, 1.37f, 5.89f, yOut, 2.41f, floorZ, kMatTrim, kBrass);
+    }
+    LocalBox(4.84f, 47.66f, 2.55f, 5.96f, 48.34f, 2.65f, floorZ, kMatWarmGlow, kLight);
+    LocalBox(4.76f, 47.60f, 2.65f, 6.04f, 48.40f, 2.78f, floorZ, kMatTrim, kBrass);
+    LocalOctagonTier(5.4f, 48.0f, 0.30f, 2.78f, 3.05f, floorZ, kMatTrim, kBrass, true);
 
     // Sleek relocated West Entrance Flank Directory Console at (kDirectoryX = -5.4, kDirectoryY = 26.8)
     {
         const float dx = CeMuseumTour::kDirectoryX;
         const float dy = CeMuseumTour::kDirectoryY;
         AddContactShadow(dx, dy, 1.65f, 0.35f, 0.72f, floorZ, 0.054f, 0.44f);
-        LocalFloorGrid(dx - 1.95f, dy - 0.65f, dx + 1.95f, dy + 0.65f, 0.034f, floorZ, kMatInlay, 2.0f, 0xffd0d6dc);
-        LocalBox(dx - 1.60f, dy - 0.32f, 0.034f, dx + 1.60f, dy + 0.32f, 0.18f, floorZ, kMatPierBase, kSlate);
+        LocalFloorGrid(dx - 1.95f, dy - 0.65f, dx + 1.95f, dy + 0.65f, 0.038f, floorZ, kMatInlay, 2.0f, 0xffd0d6dc);
+        LocalBox(dx - 1.60f, dy - 0.32f, 0.038f, dx + 1.60f, dy + 0.32f, 0.18f, floorZ, kMatPierBase, kSlate);
         LocalBox(dx - 1.46f, dy - 0.22f, 0.18f, dx + 1.46f, dy + 0.22f, 0.98f, floorZ, kMatStand, kSlate);
         LocalBox(dx - 1.50f, dy - 0.26f, 0.94f, dx + 1.50f, dy + 0.26f, 1.00f, floorZ, kMatWarmGlow, kLight);
         LocalBox(dx - 1.62f, dy - 0.32f, 1.00f, dx + 1.62f, dy + 0.32f, 1.13f, floorZ, kMatTrim, kBrass);
@@ -1648,8 +1827,8 @@ void BuildGrandComplex(float floorZ) {
     LocalBox( 7.8f, 28.2f, 13.0f,  8.3f, 43.8f, 14.8f, floorZ, kMatPierCap, 0xfff6f2ea, true);
     LocalBox(-7.8f, 28.18f, 13.12f,  7.8f, 28.34f, 13.38f, floorZ, kMatWarmGlow, kLight, true);
     LocalBox(-7.8f, 43.66f, 13.12f,  7.8f, 43.82f, 13.38f, floorZ, kMatWarmGlow, kLight, true);
-    LocalBox(-7.82f, 28.3f, 13.12f, -7.66f, 43.7f, 13.38f, floorZ, kMatWarmGlow, kLight, true);
-    LocalBox( 7.66f, 28.3f, 13.12f,  7.82f, 43.7f, 13.38f, floorZ, kMatWarmGlow, kLight, true);
+    LocalBox(-7.82f, 28.34f, 13.12f, -7.66f, 43.66f, 13.38f, floorZ, kMatWarmGlow, kLight, true);
+    LocalBox( 7.66f, 28.34f, 13.12f,  7.82f, 43.66f, 13.38f, floorZ, kMatWarmGlow, kLight, true);
     for (float pos = -4.0f; pos <= 4.1f; pos += 4.0f) {
         LocalBox(-7.8f, 36.0f + pos - 0.14f, 13.8f, 7.8f, 36.0f + pos + 0.14f, 14.35f, floorZ, kMatTrim, kBrass, true);
         const float segY[5] = {28.2f, 31.86f, 35.86f, 39.86f, 43.8f};
@@ -1661,21 +1840,30 @@ void BuildGrandComplex(float floorZ) {
     }
     AddGlassQuad(-7.8f, 28.2f, 14.15f, 0x26dff2ff,  7.8f, 28.2f, 14.15f, 0x38fff3d6,
                   7.8f, 43.8f, 14.15f, 0x26d8eeff, -7.8f, 43.8f, 14.15f, 0x20c8e4fc, floorZ);
-    // Sculpted ceiling coffer beams tying the 4 clerestory columns into the North/South/East/West walls
-    LocalBox(-15.7f, 27.85f, 12.65f, -8.2f, 28.55f, 13.48f, floorZ, kMatPier, kSlate, true);
-    LocalBox(  8.2f, 27.85f, 12.65f, 15.7f, 28.55f, 13.48f, floorZ, kMatPier, kSlate, true);
-    LocalBox(-15.7f, 43.45f, 12.65f, -8.2f, 44.15f, 13.48f, floorZ, kMatPier, kSlate, true);
-    LocalBox(  8.2f, 43.45f, 12.65f, 15.7f, 44.15f, 13.48f, floorZ, kMatPier, kSlate, true);
-    LocalBox(-8.55f, 20.3f, 12.65f, -7.85f, 28.2f, 13.48f, floorZ, kMatPier, kSlate, true);
-    LocalBox( 7.85f, 20.3f, 12.65f,  8.55f, 28.2f, 13.48f, floorZ, kMatPier, kSlate, true);
-    LocalBox(-8.55f, 43.8f, 12.65f, -7.85f, 51.7f, 13.48f, floorZ, kMatPier, kSlate, true);
-    LocalBox( 7.85f, 43.8f, 12.65f,  8.55f, 51.7f, 13.48f, floorZ, kMatPier, kSlate, true);
+    // Sculpted ceiling coffer beams tying the 4 clerestory columns cleanly into the lantern curb & perimeter walls
+    LocalBox(-15.7f, 27.85f, 12.65f, -8.30f, 28.55f, 13.48f, floorZ, kMatPier, kSlate, true);
+    LocalBox(  8.30f, 27.85f, 12.65f, 15.7f, 28.55f, 13.48f, floorZ, kMatPier, kSlate, true);
+    LocalBox(-15.7f, 43.45f, 12.65f, -8.30f, 44.15f, 13.48f, floorZ, kMatPier, kSlate, true);
+    LocalBox(  8.30f, 43.45f, 12.65f, 15.7f, 44.15f, 13.48f, floorZ, kMatPier, kSlate, true);
+    LocalBox(-8.55f, 20.3f, 12.65f, -7.85f, 27.70f, 13.48f, floorZ, kMatPier, kSlate, true);
+    LocalBox( 7.85f, 20.3f, 12.65f,  8.55f, 27.70f, 13.48f, floorZ, kMatPier, kSlate, true);
+    LocalBox(-8.55f, 44.30f, 12.65f, -7.85f, 51.7f, 13.48f, floorZ, kMatPier, kSlate, true);
+    LocalBox( 7.85f, 44.30f, 12.65f,  8.55f, 51.7f, 13.48f, floorZ, kMatPier, kSlate, true);
 
     // Atrium South Wall interior gold dado frieze & slate skirting (>= 2 cm clear of Portal 0 columns, recessed 2 cm behind shaft face 20.44)
     LocalBox(-15.68f, 20.30f, 6.0f, -6.38f, 20.42f, 6.45f, floorZ, kMatTrim, kBrass, true);
     LocalBox(  6.38f, 20.30f, 6.0f, 15.68f, 20.42f, 6.45f, floorZ, kMatTrim, kBrass, true);
     LocalBox(-15.68f, 20.30f, 0.02f, -6.54f, 20.40f, 0.45f, floorZ, kMatPierBase, kSlate);
     LocalBox(  6.54f, 20.30f, 0.02f, 15.68f, 20.40f, 0.45f, floorZ, kMatPierBase, kSlate);
+    // Atrium South Wall East: Snug eye-level Lost Toys Team Panorama Mural surround (x [6.82..15.08], z [1.36..2.48]).
+    // Staggered off wall y = 20.30: 5 cm slate mat y = 20.305..20.345 -> mural quad y = 20.370 (+25 mm proud!).
+    LocalBox(6.905f, 20.305f, 1.445f, 14.995f, 20.345f, 2.395f, floorZ, kMatPierBase, 0xff161c22u, true);
+    LocalBox(6.820f, 20.305f, 1.360f, 15.080f, 20.405f, 1.440f, floorZ, kMatTrim, kBrass, true);
+    LocalBox(6.820f, 20.305f, 2.400f, 15.080f, 20.405f, 2.480f, floorZ, kMatTrim, kBrass, true);
+    LocalBox(6.820f, 20.305f, 1.440f,  6.900f, 20.405f, 2.400f, floorZ, kMatTrim, kBrass);
+    LocalBox(15.000f, 20.305f, 1.440f, 15.080f, 20.405f, 2.400f, floorZ, kMatTrim, kBrass);
+    LocalBox(7.25f,  20.32f,  2.62f,  14.65f,  20.52f,  2.70f,  floorZ, kMatTrim, kBrass, true);
+    LocalBox(7.35f,  20.36f,  2.54f,  14.55f,  20.48f,  2.62f,  floorZ, kMatWarmGlow, kLight, true);
 
     // Atrium West Wall (x = -16.0): cohesive warm limestone with matching continuous gold dado frieze;
     // Forseti steel-blue accent is focused strictly on the Forseti Wing portal frame.
@@ -1768,7 +1956,7 @@ void BuildGrandComplex(float floorZ) {
         const float northY[4] = {51.65f, 50.85f, 48.60f, 51.65f};
         const float northZ[4] = { 4.40f,  4.40f, 10.20f, 10.45f};
         EmitSweptRibX(rx - 0.34f, rx + 0.34f, northY, northZ, floorZ, kMatForsetiTrim, 0xff5a8eb8);
-        LocalBox(rx - 0.34f, 32.8f, 9.70f, rx + 0.34f, 49.2f, 10.48f, floorZ, kMatForsetiTrim, 0xff5a8eb8, true);
+        LocalBox(rx - 0.31f, 32.8f, 9.70f, rx + 0.31f, 49.2f, 10.48f, floorZ, kMatForsetiTrim, 0xff5a8eb8, true);
         LocalBox(rx - 0.14f, 33.4f, 9.58f, rx + 0.14f, 48.6f, 9.72f, floorZ, kMatForsetiGlow, 0xff78ecff, true);
     }
     // Forseti West Apse Monumental Framing Niche (official Lost Toys Forseti Mural renders inside!)
@@ -1780,13 +1968,17 @@ void BuildGrandComplex(float floorZ) {
     LocalBox(-43.38f, 36.32f, 5.72f, -43.26f, 45.68f, 5.92f, floorZ, kMatForsetiGlow, 0xff78ecff, true);
     LocalBox(-43.38f, 36.32f, 0.85f, -43.26f, 45.68f, 1.05f, floorZ, kMatForsetiGlow, 0xff78ecff);
 
-    // Forseti Ceiling strictly within [-44..-16] x [30..52] with central skylight clerestory spine
+    // Forseti Ceiling strictly within [-44..-16] x [30..52] with fully end-capped central skylight clerestory spine
     Ceiling(floorZ, -44.0f, 30.0f, -16.0f, 39.2f, 10.5f, kMatCeiling);
     Ceiling(floorZ, -44.0f, 42.8f, -16.0f, 52.0f, 10.5f, kMatCeiling);
-    LocalBox(-42.5f, 39.1f, 10.25f, -17.0f, 39.32f, 11.2f, floorZ, kMatPierCap, 0xffffffff, true);
-    LocalBox(-42.5f, 42.68f, 10.25f, -17.0f, 42.9f, 11.2f, floorZ, kMatPierCap, 0xffffffff, true);
-    AddGlassQuad(-42.4f, 39.3f, 10.95f, 0x38cdeeff, -17.1f, 39.3f, 10.95f, 0x38e4f6ff,
-                 -17.1f, 42.7f, 10.95f, 0x38cdeeff, -42.4f, 42.7f, 10.95f, 0x38bce6ff, floorZ);
+    Ceiling(floorZ, -44.0f, 39.2f, -42.5f, 42.8f, 10.5f, kMatCeiling);
+    Ceiling(floorZ, -17.0f, 39.2f, -16.0f, 42.8f, 10.5f, kMatCeiling);
+    LocalBox(-42.72f, 39.10f, 10.25f, -16.78f, 39.32f, 11.20f, floorZ, kMatPierCap, 0xffffffff, true);
+    LocalBox(-42.72f, 42.68f, 10.25f, -16.78f, 42.90f, 11.20f, floorZ, kMatPierCap, 0xffffffff, true);
+    LocalBox(-42.72f, 39.32f, 10.25f, -42.40f, 42.68f, 11.20f, floorZ, kMatPierCap, 0xffffffff, true);
+    LocalBox(-17.10f, 39.32f, 10.25f, -16.78f, 42.68f, 11.20f, floorZ, kMatPierCap, 0xffffffff, true);
+    AddGlassQuad(-42.42f, 39.30f, 10.95f, 0x38cdeeff, -17.08f, 39.30f, 10.95f, 0x38e4f6ff,
+                 -17.08f, 42.70f, 10.95f, 0x38cdeeff, -42.42f, 42.70f, 10.95f, 0x38bce6ff, floorZ);
 
     // Six Forseti native bay plinths + 2 West Apse + 4 inter-bay Goodie turntable plinths (12 total!)
     for (unsigned i = 0; i < kNativeBayCount; ++i) {
@@ -1857,16 +2049,16 @@ void BuildGrandComplex(float floorZ) {
         const float bx = mButtressX[i];
         DressedColumn(bx, 30.72f, 0.46f, 3.85f, floorZ, kMatMuspellIron, kMatMuspellTrim);
         DressedColumn(bx, 51.28f, 0.46f, 3.85f, floorZ, kMatMuspellIron, kMatMuspellTrim);
-        LocalBox(bx - 0.10f, 31.12f, 0.90f, bx + 0.10f, 31.26f, 3.65f, floorZ, kMatMuspellGlow, 0xffff9a38);
-        LocalBox(bx - 0.10f, 50.74f, 0.90f, bx + 0.10f, 50.88f, 3.65f, floorZ, kMatMuspellGlow, 0xffff9a38);
+        LocalBox(bx - 0.10f, 31.12f, 0.90f, bx + 0.10f, 31.23f, 3.20f, floorZ, kMatMuspellGlow, 0xffff9a38);
+        LocalBox(bx - 0.10f, 50.77f, 0.90f, bx + 0.10f, 50.88f, 3.20f, floorZ, kMatMuspellGlow, 0xffff9a38);
         const float sKneeY[4] = {30.35f, 31.45f, 34.30f, 30.35f};
         const float sKneeZ[4] = { 3.60f,  3.60f,  9.60f, 10.45f};
         EmitSweptRibX(bx - 0.44f, bx + 0.44f, sKneeY, sKneeZ, floorZ, kMatMuspellIron, 0xff464044);
         const float nKneeY[4] = {51.65f, 50.55f, 47.70f, 51.65f};
         const float nKneeZ[4] = { 3.60f,  3.60f,  9.60f, 10.45f};
         EmitSweptRibX(bx - 0.44f, bx + 0.44f, nKneeY, nKneeZ, floorZ, kMatMuspellIron, 0xff464044);
-        LocalBox(bx - 0.44f, 33.4f, 9.25f, bx + 0.44f, 48.6f, 10.48f, floorZ, kMatMuspellIron, 0xff423c40, true);
-        LocalBox(bx - 0.50f, 33.4f, 9.35f, bx + 0.50f, 48.6f, 9.55f, floorZ, kMatMuspellTrim, 0xffa86030, true);
+        LocalBox(bx - 0.41f, 33.4f, 9.25f, bx + 0.41f, 48.6f, 10.48f, floorZ, kMatMuspellIron, 0xff423c40, true);
+        LocalBox(bx - 0.47f, 33.36f, 9.35f, bx + 0.47f, 48.64f, 9.55f, floorZ, kMatMuspellTrim, 0xffa86030, true);
         LocalBox(bx - 0.12f, 34.0f, 9.15f, bx + 0.12f, 48.0f, 9.28f, floorZ, kMatMuspellGlow, 0xffff9a38, true);
     }
     // East Apse forged-iron Dominion monolith panel with framing molten-amber channels (official Muspell Mural renders inside!)
@@ -1894,29 +2086,32 @@ void BuildGrandComplex(float floorZ) {
     // 5. AVIATION & NAVAL HANGAR (North High-Bay: x [-20, 20], y [52, 78], 15.5 m)
     // =========================================================================
     LocalFloorGrid(-20.0f, 52.0f, 20.0f, 78.0f, 0.02f, floorZ, kMatFloor, 2.0f);
-    // Flush non-overlapping floor runners terminating cleanly at the central octagon (r = 4.95 m)
-    RunnerStripY(0.0f, 52.00f, 60.05f, 1.45f, floorZ);
-    RunnerStripY(0.0f, 69.95f, 73.20f, 1.45f, floorZ);
-    RunnerStripX(-8.55f, -4.95f, 65.0f, 1.05f, floorZ);
-    RunnerStripX( 4.95f,  6.48f, 65.0f, 1.05f, floorZ);
-
-    // Hangar Flight-Deck Architectural Floor Composition (strict monotonic floor Z: 0.020 -> 0.032..0.036 -> 0.042..0.046 -> shadows >= 0.052)
+    // Flush non-overlapping floor runners terminating cleanly at the exact octagon inradius (4.95 * cos(pi/8) = 4.573 m)
     {
-        LocalOctagonTier(0.0f, 65.0f, 4.75f, 0.02f, 0.038f, floorZ, kMatInlay, 0xffcfd6dc, true);
-        LocalOctagonTier(0.0f, 65.0f, 4.95f, 0.02f, 0.034f, floorZ, kMatTrim, kBrass, true);
-        LocalOctagonTier(0.0f, 65.0f, 3.15f, 0.02f, 0.042f, floorZ, kMatPlinth, 0xffeef2f5, true);
-        LocalOctagonTier(0.0f, 65.0f, 1.40f, 0.02f, 0.046f, floorZ, kMatInlay, 0xffc6d0d8, true);
-        LocalFloorGrid(-3.0f, 64.86f, 3.0f, 65.14f, 0.049f, floorZ, kMatTrim, 2.0f, kBrass);
-        LocalFloorGrid(-0.14f, 62.0f, 0.14f, 64.86f, 0.049f, floorZ, kMatTrim, 2.0f, kBrass);
-        LocalFloorGrid(-0.14f, 65.14f, 0.14f, 68.0f, 0.049f, floorZ, kMatTrim, 2.0f, kBrass);
+        constexpr float kCosPi8 = 0.9238795325f;
+        const float rInOuter = 4.95f * kCosPi8;
+        const float rInMarble = 3.15f * kCosPi8;
+        RunnerStripY(0.0f, 52.00f, 65.0f - rInOuter, 1.45f, floorZ);
+        RunnerStripY(0.0f, 65.0f + rInOuter, 73.20f, 1.45f, floorZ);
+        RunnerStripX(-8.55f, -rInOuter, 65.0f, 1.05f, floorZ);
+        RunnerStripX( rInOuter,  6.48f, 65.0f, 1.05f, floorZ);
+
+        // Hangar Flight-Deck Architectural Floor Composition: true non-overlapping annular rings & split cross
+        LocalOctagonRing(0.0f, 65.0f, 4.75f, 4.95f, 0.044f, floorZ, kMatTrim, kBrass, 0.02f, 0.038f);
+        LocalOctagonRing(0.0f, 65.0f, 3.15f, 4.75f, 0.038f, floorZ, kMatInlay, 0xffcfd6dc);
+        EmitOctagonRingWithCrossCutout(0.0f, 65.0f, 1.40f, 3.15f, 0.14f, 0.040f, floorZ, kMatPlinth, 0xffeef2f5);
+        EmitOctagonDiscWithCrossCutout(0.0f, 65.0f, 1.40f, 0.14f, 0.038f, floorZ, kMatInlay, 0xffc6d0d8);
+        LocalFloorGrid(-rInMarble, 64.86f, rInMarble, 65.14f, 0.046f, floorZ, kMatTrim, 2.0f, kBrass);
+        LocalFloorGrid(-0.14f, 65.0f - rInMarble, 0.14f, 64.86f, 0.046f, floorZ, kMatTrim, 2.0f, kBrass);
+        LocalFloorGrid(-0.14f, 65.14f, 0.14f, 65.0f + rInMarble, 0.046f, floorZ, kMatTrim, 2.0f, kBrass);
 
         const float chevY[3] = {54.4f, 57.2f, 71.4f};
         for (unsigned ci = 0; ci < 3u; ++ci) {
             const float cy = chevY[ci];
             EmitFloorQuad(-1.60f, cy + 1.05f, -1.60f, cy + 0.55f, -4.40f, cy - 0.85f, -4.40f, cy - 0.35f,
-                          0.034f, floorZ, kMatInlay, 0xffced6de);
+                          0.038f, floorZ, kMatInlay, 0xffced6de);
             EmitFloorQuad( 1.60f, cy + 1.05f,  4.40f, cy - 0.35f,  4.40f, cy - 0.85f,  1.60f, cy + 0.55f,
-                          0.034f, floorZ, kMatInlay, 0xffced6de);
+                          0.038f, floorZ, kMatInlay, 0xffced6de);
             EmitFloorQuad(-1.60f, cy + 1.22f, -1.60f, cy + 1.05f, -4.40f, cy - 0.35f, -4.40f, cy - 0.18f,
                           0.044f, floorZ, kMatTrim, kBrass);
             EmitFloorQuad( 1.60f, cy + 1.22f,  4.40f, cy - 0.18f,  4.40f, cy - 0.35f,  1.60f, cy + 1.05f,
@@ -1926,11 +2121,12 @@ void BuildGrandComplex(float floorZ) {
         // West Aviation Taxiway Apron Border framing the double-row aviation gallery cleanly along x = -8.40
         LocalFloorGrid(-8.55f, 54.0f, -8.41f, 63.84f, 0.044f, floorZ, kMatTrim, 2.5f, kBrass);
         LocalFloorGrid(-8.55f, 66.16f, -8.41f, 76.0f, 0.044f, floorZ, kMatTrim, 2.5f, kBrass);
-        LocalFloorGrid(-13.8f, 64.86f, -8.55f, 65.14f, 0.034f, floorZ, kMatInlay, 2.5f, 0xffced6de);
+        LocalFloorGrid(-13.8f, 64.86f, -8.55f, 64.95f, 0.038f, floorZ, kMatInlay, 2.5f, 0xffced6de);
+        LocalFloorGrid(-13.8f, 65.05f, -8.55f, 65.14f, 0.038f, floorZ, kMatInlay, 2.5f, 0xffced6de);
         LocalFloorGrid(-13.8f, 64.95f, -8.55f, 65.05f, 0.044f, floorZ, kMatForsetiGlow, 2.5f, 0xff78ecff);
 
-        // East Naval Drydock Promenade Apron framing the West viewing edge of the Reflecting Pool (strictly below 0.052f contact shadows!)
-        LocalFloorGrid(6.6f, 55.6f, 8.6f, 74.4f, 0.034f, floorZ, kMatInlay, 2.5f, 0xffced6de);
+        // East Naval Drydock Promenade Apron framing the West viewing edge of the Reflecting Pool (strictly non-overlapping!)
+        LocalFloorGrid(6.62f, 55.62f, 8.60f, 74.38f, 0.038f, floorZ, kMatInlay, 2.5f, 0xffced6de);
         LocalFloorGrid(6.48f, 55.48f, 6.62f, 74.52f, 0.044f, floorZ, kMatTrim, 2.5f, kBrass);
         LocalFloorGrid(6.62f, 55.48f, 8.75f, 55.62f, 0.044f, floorZ, kMatTrim, 2.5f, kBrass);
         LocalFloorGrid(6.62f, 74.38f, 8.75f, 74.52f, 0.044f, floorZ, kMatTrim, 2.5f, kBrass);
@@ -2001,9 +2197,9 @@ void BuildGrandComplex(float floorZ) {
         EmitSweptRibY(y - 0.36f, y + 0.36f, eRibX, eRibZ, floorZ, kMatPier, kSlate);
 
         LocalBox(-14.2f, y - 0.22f, 11.48f, 14.2f, y + 0.22f, 11.82f, floorZ, kMatPier, kSlate, true);
-        LocalBox(-14.2f, y - 0.26f, 11.42f, 14.2f, y + 0.26f, 11.52f, floorZ, kMatTrim, kBrass, true);
+        LocalBox(-14.18f, y - 0.26f, 11.42f, 14.18f, y + 0.26f, 11.52f, floorZ, kMatTrim, kBrass, true);
         LocalBox(-19.5f, y - 0.24f, 13.75f, 19.5f, y + 0.24f, 14.15f, floorZ, kMatPier, kSlate, true);
-        LocalBox(-19.5f, y - 0.28f, 13.68f, 19.5f, y + 0.28f, 13.80f, floorZ, kMatTrim, kBrass, true);
+        LocalBox(-19.48f, y - 0.28f, 13.68f, 19.48f, y + 0.28f, 13.80f, floorZ, kMatTrim, kBrass, true);
         LocalBox(-19.5f, y - 0.22f, 15.05f, 19.5f, y + 0.22f, 15.45f, floorZ, kMatPier, kSlate, true);
         for (float tx = -12.0f; tx <= 12.1f; tx += 4.0f) {
             LocalBox(tx - 0.12f, y - 0.14f, 11.82f, tx + 0.12f, y + 0.14f, 13.75f, floorZ, kMatPier, kSlate);
@@ -2133,7 +2329,7 @@ void BuildGrandComplex(float floorZ) {
     RunnerStripX(37.41f, 40.00f, 14.5f, 1.15f, floorZ);
     // West facade wall sealing Concept Art Gallery from Courtyard (strictly non-overlapping corners!)
     LocalBox(16.0f - w, 10.0f + w, 0.0f, 16.0f + w, 20.0f - w, 8.5f, floorZ, kMatWall, 0xfff5f1e8);
-    LocalBox(15.35f, 10.35f, 8.05f, 16.35f, 19.70f, 8.68f, floorZ, kMatPierCap, 0xfff8f4eb, true);
+    LocalBox(15.35f, 10.35f, 8.05f, 16.35f, 19.68f, 8.68f, floorZ, kMatPierCap, 0xfff8f4eb, true);
     // Exterior West brass frieze clamped >= 2 cm clear of column shafts (10.25, 15.00 +/- 0.36) and recessed behind column face 15.26
     LocalBox(15.54f, 10.63f, 5.20f, 15.70f, 14.62f, 5.58f, floorZ, kMatTrim, kBrass, true);
     LocalBox(15.54f, 15.38f, 5.20f, 15.70f, 19.68f, 5.58f, floorZ, kMatTrim, kBrass, true);
@@ -2152,7 +2348,7 @@ void BuildGrandComplex(float floorZ) {
     // East wall shared with Screening Room (full 9.5 m height): portal y [11.7..17.3] + matching exterior coastal return
     LocalBox(40.0f - w, 7.0f, 0.0f, 40.0f + w, 11.7f, 9.5f, floorZ, kMatWall);
     // Matching exterior coastal cornice + brass frieze along y = 7.0..10.0 on the Screening Room west return!
-    LocalBox(39.35f, 7.07f, 8.92f, 40.0f + w, 10.05f, 9.60f, floorZ, kMatPierCap, 0xfff8f4eb, true);
+    LocalBox(39.35f, 7.07f, 8.92f, 40.0f - w, 10.05f, 9.60f, floorZ, kMatPierCap, 0xfff8f4eb, true);
     LocalBox(39.50f, 6.72f, 5.20f, 39.70f,     9.72f, 5.58f, floorZ, kMatTrim, kBrass, true);
     PortalFrameY(40.0f, 11.7f, 17.3f, 4.6f, 9.5f, floorZ, kMatTrim, kMatWarmGlow);
     LocalBox(40.0f - w, 17.3f, 0.0f, 40.0f + w, 29.0f, 9.5f, floorZ, kMatWall);
@@ -2179,7 +2375,7 @@ void BuildGrandComplex(float floorZ) {
     RunnerStripX(-36.0f, -16.0f, 24.0f, 1.00f, floorZ);
     // East facade wall sealing Early Designs Vault from Courtyard (strictly non-overlapping corners!)
     LocalBox(-16.0f - w, 10.0f + w, 0.0f, -16.0f + w, 20.0f - w, 8.5f, floorZ, kMatWall, 0xfff5f1e8);
-    LocalBox(-16.35f, 10.35f, 8.05f, -15.35f, 19.70f, 8.68f, floorZ, kMatPierCap, 0xfff8f4eb, true);
+    LocalBox(-16.35f, 10.35f, 8.05f, -15.35f, 19.68f, 8.68f, floorZ, kMatPierCap, 0xfff8f4eb, true);
     // Exterior East brass frieze clamped >= 2 cm clear of column shafts (10.25, 15.00 +/- 0.36) and recessed behind column face -15.26
     LocalBox(-15.70f, 10.63f, 5.20f, -15.54f, 14.62f, 5.58f, floorZ, kMatTrim, kBrass, true);
     LocalBox(-15.70f, 15.38f, 5.20f, -15.54f, 19.68f, 5.58f, floorZ, kMatTrim, kBrass, true);
@@ -2287,6 +2483,56 @@ void DrawPortalSignboards(IDirect3DDevice9 *dev) {
                                     gPtr->signIdxCount / 3u, gPtr->signIndices,
                                     D3DFMT_INDEX16, gPtr->signVerts, sizeof(SignTexVertex));
     }
+}
+
+static void DrawFoundersStelePlaque(IDirect3DDevice9 *dev, float floorZ) {
+    if (!gGrandMode || !dev) return;
+    if (gCurrentWing != CeMuseumTour::kWingAtrium && gCurrentWing != CeMuseumTour::kWingHangar) return;
+    IDirect3DTexture9 *tex = CeMuseumTextures::GetFoundersSteleTex();
+    const float wx0 = CeMuseumWorld::kEntranceX + 4.95f;
+    const float wx1 = CeMuseumWorld::kEntranceX + 5.85f;
+    const float wyS = CeMuseumWorld::kEntranceY + 47.652f;
+    const float wyN = CeMuseumWorld::kEntranceY + 48.348f;
+    const float zTop = floorZ - 2.41f;
+    const float zBot = floorZ - 1.37f;
+    const DWORD cTop = 0xffffffffu;
+    const DWORD cBot = 0xffeae4d8u;
+
+    // South face (facing Atrium -Y: viewer looking +Y sees wx0 on left, wx1 on right -> u 0..1)
+    // North face (facing Hangar +Y: viewer looking -Y sees wx1 on left, wx0 on right -> u 0..1)
+    const SignTexVertex quads[12] = {
+        {wx0, wyS, zTop, cTop, 0.0f, 0.0f}, {wx1, wyS, zTop, cTop, 1.0f, 0.0f}, {wx1, wyS, zBot, cBot, 1.0f, 1.0f},
+        {wx0, wyS, zTop, cTop, 0.0f, 0.0f}, {wx1, wyS, zBot, cBot, 1.0f, 1.0f}, {wx0, wyS, zBot, cBot, 0.0f, 1.0f},
+        {wx1, wyN, zTop, cTop, 0.0f, 0.0f}, {wx0, wyN, zTop, cTop, 1.0f, 0.0f}, {wx0, wyN, zBot, cBot, 1.0f, 1.0f},
+        {wx1, wyN, zTop, cTop, 0.0f, 0.0f}, {wx0, wyN, zBot, cBot, 1.0f, 1.0f}, {wx1, wyN, zBot, cBot, 0.0f, 1.0f},
+    };
+    dev->SetRenderState(D3DRS_LIGHTING, FALSE);
+    dev->SetRenderState(D3DRS_ZENABLE, D3DZB_TRUE);
+    dev->SetRenderState(D3DRS_ZWRITEENABLE, TRUE);
+    dev->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE);
+    dev->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE);
+    dev->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
+    dev->SetTexture(1, NULL);
+    dev->SetTextureStageState(0, D3DTSS_TEXCOORDINDEX, 0);
+    dev->SetTextureStageState(0, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_DISABLE);
+    dev->SetTextureStageState(1, D3DTSS_COLOROP, D3DTOP_DISABLE);
+    dev->SetTextureStageState(1, D3DTSS_ALPHAOP, D3DTOP_DISABLE);
+    SetMuseumAnisoSampler(dev);
+    dev->SetFVF(D3DFVF_XYZ | D3DFVF_DIFFUSE | D3DFVF_TEX1);
+    if (tex) {
+        dev->SetTexture(0, tex);
+        dev->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_MODULATE);
+        dev->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
+        dev->SetTextureStageState(0, D3DTSS_COLORARG2, D3DTA_DIFFUSE);
+        dev->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_DISABLE);
+    } else {
+        dev->SetTexture(0, NULL);
+        dev->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1);
+        dev->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TFACTOR);
+        dev->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_DISABLE);
+        dev->SetRenderState(D3DRS_TEXTUREFACTOR, 0xff161c22u);
+    }
+    dev->DrawPrimitiveUP(D3DPT_TRIANGLELIST, 4u, quads, sizeof(SignTexVertex));
 }
 
 void DrawDirectoryButtons(IDirect3DDevice9 *dev, float floorZ) {
@@ -3309,6 +3555,16 @@ extern "C" bool PortCeMuseumInteractiveCard(float x, float y, float fx, float fy
     if (CeMuseumArt::RuntimeCue(local.x, local.y, fx, fy, gCurrentWing,
                                 title, titleCap, line, lineCap, note, noteCap))
         return true;
+    if (gCurrentWing == CeMuseumTour::kWingAtrium) {
+        CeMuseumExhibition::Grand::StaticMonumentCue stele = {};
+        if (CeMuseumExhibition::Grand::FoundersSteleRuntimeCue(
+                local.x, local.y, fx, fy, CeMuseumExhibition::Grand::kRoomAtrium, &stele)) {
+            std::snprintf(title, titleCap, "%s", stele.title);
+            std::snprintf(line, lineCap, "%s", stele.caption);
+            if (note && noteCap) std::snprintf(note, noteCap, "%s", stele.category);
+            return true;
+        }
+    }
     return false;
 }
 
@@ -3483,71 +3739,121 @@ static void EnsureOceanGpuBuffers(IDirect3DDevice9 *dev) {
         if (gHallGpu.oceanIb) { gHallGpu.oceanIb->Release(); gHallGpu.oceanIb = NULL; }
     }
 
-    // Build sculpted distant coastal headlands & sea-stacks resting cleanly on oceanZ = 5.5 m
-    // so the outdoor courtyard feels grounded in a real sunlit Battle Engine Aquila archipelago!
+    // Build sculpted distant coastal headlands & forested sea-stacks resting cleanly on oceanZ = 5.5 m
+    // sorted strictly far-to-near (backdrop draws with Z-test disabled) so near stacks cleanly occlude distant ridges.
     struct IslandRidge {
-        float azDeg;    // azimuth around visitor (0 = East, -90 = South courtyard vista, 180 = West)
-        float dist;     // metres from origin
-        float halfArc;  // angular half-span in degrees
-        float peakH;    // peak elevation above ocean surface (metres)
-        float mist;     // atmospheric coastal haze blend [0..1]
+        float azDeg;       // azimuth around visitor (0 = East, -90 = South courtyard vista, 180 = West)
+        float dist;        // metres from origin (strictly descending far -> near!)
+        float halfArc;     // angular half-span in degrees
+        float peakH;       // peak elevation above ocean surface (metres)
+        float mist;        // atmospheric coastal haze blend [0..1]
+        float uPhase;      // per-island horizontal texture phase offset
+        float peak1Pos;    // primary peak location along silhouette [0..1]
+        float peak1W;      // primary peak variance width
+        float peak2Pos;    // secondary peak location along silhouette [0..1]
+        float peak2H;      // secondary peak relative amplitude
+        float peak2W;      // secondary peak variance width
+        float shoulderPos; // tertiary ridge/shoulder position [0..1]
+        float shoulderH;   // tertiary shoulder relative amplitude
+        float flankPow;    // silhouette flank steepness exponent
+        float waterOff;    // subtle per-island waterline vertical stagger (metres)
     };
     static const IslandRidge kIslands[] = {
-        {-132.0f, 128.0f, 14.0f, 22.0f, 0.24f}, // SW dramatic sea-stack headland
-        {-102.0f, 165.0f, 16.0f, 17.0f, 0.42f}, // SSW distant coastal island ridge
-        { -74.0f, 142.0f, 13.0f, 26.0f, 0.30f}, // SSE sunlit limestone cliff headland
-        { -42.0f, 118.0f, 11.0f, 19.0f, 0.20f}, // SE rocky bay breakwater stack
-        {-166.0f, 152.0f, 15.0f, 21.0f, 0.36f}, // WSW distant archipelago ridge
-        { -12.0f, 160.0f, 14.0f, 16.0f, 0.40f}, // ESE headland cape
-        {  34.0f, 172.0f, 12.0f, 18.0f, 0.46f}, // ENE far sea-stack
-        { 148.0f, 168.0f, 14.0f, 20.0f, 0.44f}, // WNW far rocky island
+        { -86.0f, 218.0f, 23.0f, 23.0f, 0.62f, 0.17f, 0.28f, 0.048f, 0.74f, 0.64f, 0.062f, 0.51f, 0.24f, 0.62f, -0.18f}, // S far misty double-saddle archipelago
+        {-149.0f, 206.0f, 19.0f, 21.0f, 0.58f, 0.63f, 0.72f, 0.044f, 0.31f, 0.52f, 0.036f, 0.52f, 0.30f, 0.68f,  0.10f}, // SW far horizon island chain
+        {  34.0f, 176.0f, 10.5f, 20.0f, 0.46f, 0.41f, 0.46f, 0.018f, 0.74f, 0.22f, 0.024f, 0.28f, 0.16f, 0.88f, -0.12f}, // ENE tall solitary pinnacle stack
+        { 148.0f, 169.0f, 15.0f, 19.0f, 0.44f, 0.83f, 0.42f, 0.075f, 0.66f, 0.56f, 0.068f, 0.24f, 0.46f, 0.52f,  0.15f}, // WNW wide flat-topped table bluff
+        {-106.0f, 162.0f, 18.0f, 17.5f, 0.42f, 0.29f, 0.24f, 0.038f, 0.58f, 0.54f, 0.052f, 0.78f, 0.32f, 0.64f, -0.22f}, // SSW low sloping coastal ridge
+        { -12.0f, 155.0f, 13.5f, 18.0f, 0.40f, 0.55f, 0.64f, 0.034f, 0.28f, 0.48f, 0.040f, 0.48f, 0.36f, 0.72f,  0.08f}, // ESE terraced headland cape
+        {-166.0f, 148.0f, 15.0f, 22.0f, 0.36f, 0.71f, 0.33f, 0.026f, 0.76f, 0.86f, 0.030f, 0.55f, 0.20f, 0.78f, -0.14f}, // WSW rugged twin-tooth ridge
+        { -71.0f, 139.0f, 15.5f, 27.5f, 0.30f, 0.12f, 0.26f, 0.030f, 0.50f, 0.62f, 0.044f, 0.72f, 0.42f, 0.58f,  0.22f}, // SSE steep eastern cliff & long wooded west tail
+        {-134.0f, 126.0f, 13.5f, 24.5f, 0.24f, 0.48f, 0.71f, 0.022f, 0.39f, 0.66f, 0.018f, 0.22f, 0.34f, 0.84f, -0.26f}, // SW jagged western crag & needle stack
+        { -43.0f, 115.0f, 11.0f, 18.5f, 0.20f, 0.91f, 0.55f, 0.024f, 0.26f, 0.40f, 0.020f, 0.76f, 0.28f, 0.80f,  0.30f}, // SE compact rocky breakwater stack
     };
     constexpr unsigned kIslandCount = sizeof(kIslands) / sizeof(kIslands[0]);
-    constexpr unsigned kProfileSegs = 6u; // 7 stations along ridge -> 6 bay-facing quads (12 tris) per island
-    OceanVertex hVerts[kIslandCount * (kProfileSegs + 1u) * 2u];
-    uint16_t hIndices[kIslandCount * kProfileSegs * 6u];
-    unsigned hv = 0, hi = 0;
-    const DWORD mistCol = 0xffcde4f2u;
-    const DWORD rockBase = 0xff6b7a82u;
-    const DWORD rockCrest = 0xffd2c7b2u;
-    for (unsigned k = 0; k < kIslandCount; ++k) {
-        const IslandRidge &ir = kIslands[k];
-        const uint16_t vStart = static_cast<uint16_t>(hv);
-        for (unsigned s = 0; s <= kProfileSegs; ++s) {
-            const float f = float(s) / float(kProfileSegs); // 0..1 across ridge
-            const float ang = (ir.azDeg + (f * 2.0f - 1.0f) * ir.halfArc) * (3.14159265f / 180.0f);
-            const float ca = std::cos(ang), sa = std::sin(ang);
-            // Asymmetric craggy coastal headland profile tapering cleanly into the water at both ends
-            const float env = std::sin(f * 3.14159265f);
-            const float crag = 0.78f + 0.22f * std::sin(f * 9.42478f + float(k) * 1.3f);
-            const float elev = ir.peakH * env * crag;
-            const float baseR = ir.dist - 6.0f * env;
-            const float crestR = ir.dist + 5.0f * env;
-            const float sunDot = Clamp01(0.55f + 0.45f * (-ca * kSunDirX - sa * kSunDirY));
-            const DWORD litBase = LerpColour(rockBase, mistCol, ir.mist + 0.14f);
-            const DWORD litCrest = LerpColour(LerpColour(rockBase, rockCrest, sunDot), mistCol, ir.mist);
-            const float uCoord = f * 4.5f;
-            hVerts[hv++] = OceanVertex{ca * baseR, sa * baseR, oceanZ + 0.35f, litBase, uCoord, 2.0f};
-            hVerts[hv++] = OceanVertex{ca * crestR, sa * crestR, oceanZ - elev, litCrest, uCoord, 0.0f};
+    constexpr unsigned kProfileSegs = 36u;
+    constexpr unsigned kHeightRows = 5u;
+    constexpr unsigned kCols = kProfileSegs + 1u;
+    constexpr unsigned kRows = kHeightRows + 1u;
+    const unsigned maxHVerts = kIslandCount * kCols * kRows;
+    const unsigned maxHIndices = kIslandCount * kProfileSegs * kHeightRows * 6u;
+    OceanVertex *hVerts = static_cast<OceanVertex *>(std::malloc(maxHVerts * sizeof(OceanVertex)));
+    uint16_t *hIndices = static_cast<uint16_t *>(std::malloc(maxHIndices * sizeof(uint16_t)));
+    unsigned hv = 0u, hi = 0u;
+    if (hVerts && hIndices) {
+        constexpr float kPi = 3.14159265f;
+        constexpr float kDeg2Rad = kPi / 180.0f;
+        for (unsigned k = 0u; k < kIslandCount; ++k) {
+            const IslandRidge &ir = kIslands[k];
+            const uint16_t vStart = static_cast<uint16_t>(hv);
+            const float arcMetres = ir.dist * (2.0f * ir.halfArc * kDeg2Rad);
+            for (unsigned s = 0u; s <= kProfileSegs; ++s) {
+                const float f = float(s) / float(kProfileSegs);
+                const float ang = (ir.azDeg + (f * 2.0f - 1.0f) * ir.halfArc) * kDeg2Rad;
+                const float ca = std::cos(ang), sa = std::sin(ang);
+                const float env = std::sin(f * kPi);
+                const float envPow = env > 0.0f ? std::pow(env, ir.flankPow) : 0.0f;
+                // Distinct per-island asymmetric ridge profile tapering organically into the ocean at both flanks
+                const float d1 = f - ir.peak1Pos;
+                const float d2 = f - ir.peak2Pos;
+                const float d3 = f - ir.shoulderPos;
+                const float p1 = std::exp(-(d1 * d1) / ir.peak1W);
+                const float p2 = ir.peak2H * std::exp(-(d2 * d2) / ir.peak2W);
+                const float p3 = ir.shoulderH * std::exp(-(d3 * d3) / 0.038f);
+                const float crag = 0.34f + 0.66f * (p1 + p2 + p3)
+                                 + 0.09f * std::sin(f * (15.70796f + float(k % 3u) * 3.14159f) + ir.uPhase * 6.2831853f)
+                                 + 0.05f * std::cos(f * (28.27433f + float(k % 4u) * 4.71239f) + float(k) * 1.9f);
+                const float elev = ir.peakH * envPow * (crag > 0.14f ? crag : 0.14f);
+                const float sunDot = Clamp01(0.55f + 0.45f * (-ca * kSunDirX - sa * kSunDirY));
+                const float uCoord = ir.uPhase + (arcMetres * f) / 28.0f;
+                const float bayWave = 4.5f * std::sin(f * 9.42478f + ir.uPhase * 6.2831853f);
+                for (unsigned r = 0u; r <= kHeightRows; ++r) {
+                    const float h = float(r) / float(kHeightRows); // 0 = waterline, 1 = ridge crest
+                    const float rad = ir.dist + (-5.5f + 13.5f * h + bayWave * (1.0f - h)) * envPow;
+                    const float vz = (r == 0u) ? (oceanZ + 0.45f + ir.waterOff)
+                                               : (oceanZ + ir.waterOff * (1.0f - h) - elev * std::pow(h, 0.88f));
+                    const float vCoord = 0.996f - 0.992f * h; // strictly inside [0..1] for V-clamped cliff stratification
+                    const float shade = 0.74f + 0.26f * sunDot * (0.65f + 0.35f * h);
+                    const float rTint = Clamp01(shade * (0.98f + 0.05f * sunDot));
+                    const float gTint = Clamp01(shade * (0.97f + 0.03f * sunDot));
+                    const float bTint = Clamp01(shade * (0.95f + 0.06f * (1.0f - sunDot)));
+                    const float effMist = Clamp01(ir.mist + (1.0f - h) * 0.12f);
+                    // Clamp AFTER float->int so /QIfist x87 FE_TONEAREST (255.5f -> 256) never overflows channels.
+                    auto toByte = [](float x) -> DWORD {
+                        const int v = static_cast<int>(Clamp01(x) * 255.0f + 0.5f);
+                        return static_cast<DWORD>(v < 0 ? 0 : (v > 255 ? 255 : v));
+                    };
+                    const DWORD alphaB = toByte(1.0f - effMist);
+                    const DWORD rB = toByte(rTint);
+                    const DWORD gB = toByte(gTint);
+                    const DWORD bB = toByte(bTint);
+                    const DWORD litCol = (alphaB << 24u) | (rB << 16u) | (gB << 8u) | bB;
+                    hVerts[hv++] = OceanVertex{ca * rad, sa * rad, vz, litCol, uCoord, vCoord};
+                }
+            }
+            for (unsigned s = 0u; s < kProfileSegs; ++s) {
+                for (unsigned r = 0u; r < kHeightRows; ++r) {
+                    const uint16_t a0 = static_cast<uint16_t>(vStart + s * kRows + r);
+                    const uint16_t a1 = static_cast<uint16_t>(a0 + 1u);
+                    const uint16_t b0 = static_cast<uint16_t>(vStart + (s + 1u) * kRows + r);
+                    const uint16_t b1 = static_cast<uint16_t>(b0 + 1u);
+                    hIndices[hi++] = a0; hIndices[hi++] = a1; hIndices[hi++] = b1;
+                    hIndices[hi++] = a0; hIndices[hi++] = b1; hIndices[hi++] = b0;
+                }
+            }
         }
-        for (unsigned s = 0; s < kProfileSegs; ++s) {
-            const uint16_t b0 = static_cast<uint16_t>(vStart + s * 2u);
-            const uint16_t c0 = static_cast<uint16_t>(b0 + 1u);
-            const uint16_t b1 = static_cast<uint16_t>(b0 + 2u);
-            const uint16_t c1 = static_cast<uint16_t>(b0 + 3u);
-            hIndices[hi++] = b0; hIndices[hi++] = c0; hIndices[hi++] = c1;
-            hIndices[hi++] = b0; hIndices[hi++] = c1; hIndices[hi++] = b1;
+        if (UploadManagedVb(dev, hVerts, hv * sizeof(OceanVertex), D3DFVF_XYZ | D3DFVF_DIFFUSE | D3DFVF_TEX1,
+                            &gHallGpu.headlandVb) &&
+            UploadManagedIb(dev, hIndices, hi * sizeof(uint16_t), D3DFMT_INDEX16, &gHallGpu.headlandIb)) {
+            gHallGpu.headlandVertCount = hv;
+            gHallGpu.headlandIdxCount = hi;
+        } else {
+            if (gHallGpu.headlandVb) { gHallGpu.headlandVb->Release(); gHallGpu.headlandVb = NULL; }
+            if (gHallGpu.headlandIb) { gHallGpu.headlandIb->Release(); gHallGpu.headlandIb = NULL; }
         }
     }
-    if (UploadManagedVb(dev, hVerts, hv * sizeof(OceanVertex), D3DFVF_XYZ | D3DFVF_DIFFUSE | D3DFVF_TEX1,
-                        &gHallGpu.headlandVb) &&
-        UploadManagedIb(dev, hIndices, hi * sizeof(uint16_t), D3DFMT_INDEX16, &gHallGpu.headlandIb)) {
-        gHallGpu.headlandVertCount = hv;
-        gHallGpu.headlandIdxCount = hi;
-    } else {
-        if (gHallGpu.headlandVb) { gHallGpu.headlandVb->Release(); gHallGpu.headlandVb = NULL; }
-        if (gHallGpu.headlandIb) { gHallGpu.headlandIb->Release(); gHallGpu.headlandIb = NULL; }
-    }
+    std::free(hVerts);
+    std::free(hIndices);
 }
 
 extern "C" void PortCeMuseumAuthoredBackdrop() {
@@ -3678,22 +3984,49 @@ extern "C" void PortCeMuseumAuthoredBackdrop() {
         dev->DrawIndexedPrimitive(D3DPT_TRIANGLELIST, 0, 0, gHallGpu.oceanVertCount, 0, gHallGpu.oceanIdxCount / 3u);
     }
 
-    // 3. Render GPU-buffered sculpted coastal headlands & sea-stacks resting on the bay horizon.
+    // 3. Render GPU-buffered sculpted coastal headlands & forested sea-stacks with horizon mist & pine crown feathering.
     if (gHallGpu.headlandVb && gHallGpu.headlandIb && gHallGpu.headlandIdxCount >= 3u) {
-        IDirect3DTexture9 *rockTex = CeMuseumTextures::Get(CE_MUSEUM_TEX_LIMESTONE_WALL);
-        dev->SetTexture(0, rockTex);
-        dev->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
+        IDirect3DTexture9 *coastalTex = CeMuseumTextures::GetCoastalTerrainTex();
+        dev->SetTexture(0, coastalTex);
+        dev->SetTexture(1, NULL);
+        dev->SetRenderState(D3DRS_TEXTUREFACTOR, 0xffcde4f2u);
         dev->SetTextureStageState(0, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_DISABLE);
         dev->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP);
         dev->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
-        dev->SetTextureStageState(0, D3DTSS_COLOROP, rockTex ? D3DTOP_MODULATE : D3DTOP_SELECTARG1);
-        dev->SetTextureStageState(0, D3DTSS_COLORARG1, rockTex ? D3DTA_TEXTURE : D3DTA_DIFFUSE);
-        dev->SetTextureStageState(0, D3DTSS_COLORARG2, D3DTA_DIFFUSE);
-        dev->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_DISABLE);
+        dev->SetSamplerState(0, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
+        dev->SetSamplerState(0, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
+        dev->SetSamplerState(0, D3DSAMP_MIPFILTER, D3DTEXF_LINEAR);
+        if (coastalTex) {
+            dev->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
+            dev->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
+            dev->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
+            dev->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_MODULATE);
+            dev->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
+            dev->SetTextureStageState(0, D3DTSS_COLORARG2, D3DTA_DIFFUSE);
+            dev->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1);
+            dev->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
+            // Stage 1: blend sun-lit rock/pine toward coastal horizon mist via vertex diffuse alpha (1 - mist).
+            dev->SetTextureStageState(1, D3DTSS_COLOROP, D3DTOP_BLENDDIFFUSEALPHA);
+            dev->SetTextureStageState(1, D3DTSS_COLORARG1, D3DTA_CURRENT);
+            dev->SetTextureStageState(1, D3DTSS_COLORARG2, D3DTA_TFACTOR);
+            dev->SetTextureStageState(1, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1);
+            dev->SetTextureStageState(1, D3DTSS_ALPHAARG1, D3DTA_CURRENT);
+        } else {
+            dev->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
+            dev->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_BLENDDIFFUSEALPHA);
+            dev->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_DIFFUSE);
+            dev->SetTextureStageState(0, D3DTSS_COLORARG2, D3DTA_TFACTOR);
+            dev->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_DISABLE);
+            dev->SetTextureStageState(1, D3DTSS_COLOROP, D3DTOP_DISABLE);
+            dev->SetTextureStageState(1, D3DTSS_ALPHAOP, D3DTOP_DISABLE);
+        }
         dev->SetFVF(D3DFVF_XYZ | D3DFVF_DIFFUSE | D3DFVF_TEX1);
         dev->SetStreamSource(0, gHallGpu.headlandVb, 0, sizeof(OceanVertex));
         dev->SetIndices(gHallGpu.headlandIb);
         dev->DrawIndexedPrimitive(D3DPT_TRIANGLELIST, 0, 0, gHallGpu.headlandVertCount, 0, gHallGpu.headlandIdxCount / 3u);
+        dev->SetTextureStageState(1, D3DTSS_COLOROP, D3DTOP_DISABLE);
+        dev->SetTextureStageState(1, D3DTSS_ALPHAOP, D3DTOP_DISABLE);
+        dev->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
     }
     dev->SetRenderState(D3DRS_FOGENABLE, FALSE);
     dev->SetRenderState(D3DRS_RANGEFOGENABLE, FALSE);
@@ -3933,9 +4266,8 @@ extern "C" void PortCeMuseumHallDraw() {
         const bool hasSpec = (material.Specular.r > 0.0f || material.Specular.g > 0.0f || material.Specular.b > 0.0f);
         dev->SetRenderState(D3DRS_SPECULARENABLE, hasSpec ? TRUE : FALSE);
         dev->SetMaterial(&material);
-        // Depth-bias flat floor decals only — never 3D brass trim frames or 3D volumetric glow strips!
-        const bool isInlay = (m == kMatInlay || m == kMatNumeral);
-        const float bias = isInlay ? -0.00002f : 0.0f, slope = isInlay ? -1.0f : 0.0f;
+        // Zero depth bias on all opaque architecture (non-overlapping rings + >= 18 mm Z separation prevent Z-fighting).
+        const float bias = 0.0f, slope = 0.0f;
         dev->SetRenderState(D3DRS_DEPTHBIAS,*reinterpret_cast<const DWORD *>(&bias));
         dev->SetRenderState(D3DRS_SLOPESCALEDEPTHBIAS,*reinterpret_cast<const DWORD *>(&slope));
         const unsigned numVerts = gPtr->maxVert[m] - gPtr->minVert[m] + 1u;
@@ -3961,7 +4293,7 @@ extern "C" void PortCeMuseumHallDraw() {
 
     // Alpha-blended radial soft contact-shadow decals beneath every plinth, pier, and monument!
     if (gPtr->shadowVertCount && gPtr->shadowIdxCount >= 3u) {
-        const float shadowBias = -0.00003f, shadowSlope = -1.0f;
+        const float shadowBias = 0.0f, shadowSlope = -0.5f;
         dev->SetRenderState(D3DRS_DEPTHBIAS, *reinterpret_cast<const DWORD *>(&shadowBias));
         dev->SetRenderState(D3DRS_SLOPESCALEDEPTHBIAS, *reinterpret_cast<const DWORD *>(&shadowSlope));
         dev->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
@@ -3995,6 +4327,7 @@ extern "C" void PortCeMuseumHallDraw() {
     CinemaScreen(dev);
     if (gGrandMode) {
         DrawPortalSignboards(dev);
+        DrawFoundersStelePlaque(dev, gGrandFloorZ);
         DrawFactionBanners(dev, gGrandFloorZ);
         CeMuseumArt::RuntimeDraw(gGrandFloorZ, false);
         CeMuseumDiorama::RuntimeDraw(gGrandFloorZ, false);

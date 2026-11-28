@@ -58,6 +58,7 @@ typedef struct CeOnlineUiHostOps {
     int  (*paste_clip)(char *out, int cap);
     int  (*get_be_config)(int level, int index, char *out, int cap);
     void (*exit_action)(int kind);
+    void (*draw_map_preview)(int level, float x0, float y0, float x1, float y1);
 } CeOnlineUiHostOps;
 
 void PortCeOnlineHostInitOps(const CeOnlineUiHostOps *ops);

@@ -86,12 +86,12 @@ def main():
     start = source.index('struct EditorGameAccess : CGame')
     end = source.index('bool EditorTrap(WORD key, int event);', start) + len('bool EditorTrap(WORD key, int event);')
     declarations = source[start:end]
-    names = ('SamePoint', 'SourceName', 'EditorNote', 'EditorNoticeSettle', 'EditorToolEnabled', 'EditorRefuse', 'Point', 'Vector', 'EditorBounds', 'EditorStandAbove', 'EditorStartClearance', 'EditorPlayerStartFit', 'EditorPlayerStartSupported', 'EditorStartRefusal', 'NativePosition', 'LiveActor', 'ApplyOne', 'EditorExit', 'EditorLeave',
+    names = ('SamePoint', 'SourceName', 'EditorNote', 'EditorNoticeSettle', 'EditorToolEnabled', 'EditorRefuse', 'Point', 'Vector', 'EditorBounds', 'EditorStandAbove', 'EditorStartClearance', 'EditorPlayerStartFit', 'EditorPlayerStartSupported', 'EditorStartRefusal', 'NativePosition', 'EditorPtrHash', 'EditorNameHash', 'EditorInvalidateActorMap', 'EditorRebuildActorMap', 'EditorSyncActorMap', 'EditorLookupRenderable', 'LiveActor', 'ApplyOne', 'EditorExit', 'EditorLeave',
              'EditorCopyCareerOptions', 'EditorRestoreCareer', 'EditorPrepareReload', 'EditorReturnToAuthoring', 'EditorApplyDocument', 'PortCeEditorPlaying', 'PortCeEditorResolveQuit',
              'PortCeEditorActive', 'PortCeEditorFilterSave', 'PortCeEditorWorldViewToken', 'PortCeEditorMessage', 'PortCeEditorMousePixels',
-             'PortCeEditorSuppressFlightHud', 'PortCeEditorDrawPosition', 'PortCeEditorBegin', 'PortCeEditorBeginWorld',
+             'PortCeEditorSuppressFlightHud', 'PortCeEditorSkipHeavyPasses', 'PortCeEditorForceLod', 'PortCeEditorDrawPosition', 'EditorEntryFencesOpen', 'EditorAcquireSession', 'PortCeEditorBegin', 'PortCeEditorBeginWorld',
              'PortCeEditorApplyPlayerStart', 'PortCeEditorObserveWorldObject', 'PortCeEditorApplyWorldObject', 'PortCeEditorEndWorld', 'EditorParkRefusal', 'PortCeEditorAfterLoad', 'EditorReachEntry', 'EditorUpdateReach', 'PortCeEditorFrame',
-             'PortCeEditorLevelEnd', 'PortCeEditorCancel', 'PortCeEditorTakeReturn', 'PortCeEditorMenuReturn')
+             'PortCeEditorLevelEnd', 'PortCeEditorCancel', 'PortCeEditorTakeReturn', 'PortCeEditorMenuReturn', 'PortCeProjectTakeSavedReturn', 'PortCeProjectSavedMessage', 'PortCeProjectStandaloneActive')
     functions = '\n'.join(definition(source, name) for name in names)
     texts = build.patched_text(('game.cpp', 'FrontEnd.cpp', 'actor.cpp', 'DXEngine.cpp'))
     # The same early guard the production game compiles. No generated game body is published.
@@ -210,7 +210,7 @@ def main():
         'draw-ignores-camera-owner': ('editor-lifecycle.private.inc', '!PortCeEditorWorldViewToken() || !GAME.IsPaused()', '!GAME.IsPaused()'),
         'draw-compares-raw-pointers': ('editor-lifecycle.private.inc', 'static_cast<const IRenderableThing *>(gEditorActors[i]) != thing',
                                        'static_cast<const void *>(gEditorActors[i]) != static_cast<const void *>(thing)'),
-        'draw-matches-any-thing': ('editor-lifecycle.private.inc', 'if (static_cast<const IRenderableThing *>(gEditorActors[i]) != thing) continue;', ''),
+        'draw-matches-any-thing': ('editor-lifecycle.private.inc', 'const int i = EditorLookupRenderable(thing);\n    if (i < 0 || static_cast<const IRenderableThing *>(gEditorActors[i]) != thing) return false;', 'const int i = 0;'),
         'draw-skips-liveness': ('editor-lifecycle.private.inc', 'CThing *actor = LiveActor(i);', 'CThing *actor = gEditorActors[i];'),
         'draw-skips-validity': ('editor-lifecycle.private.inc', 'if (!actor || !CeEditorState::Valid(Point(actor->GetPos()))) return false;',
                                 'if (!actor) return false;'),

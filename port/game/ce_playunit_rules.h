@@ -49,7 +49,8 @@ struct CePlayUnitFacts
 	bool turret;		// stationary gun emplacement or armed carrier/structure turret
 	bool aircraft;		// friendly aircraft (fighter, bomber, dropship, carrier)
 	bool naval;			// friendly naval vessel or landing craft
-	bool transport;		// carries unspawned embarked cargo (landing craft, dropship)
+	bool transport;		// carries embarked cargo or is a transport vessel/vehicle
+	bool mech;			// friendly walker / mech (CMech, CWarspite, CThunderHead, CGillM)
 };
 
 // How a class of unit is driven: the control law (what a go-to-point looks like, how fast the asked heading turns) and what the held fire does. The module reads every number
@@ -94,6 +95,7 @@ enum CePlayUnitClassId
 	CE_PLAYUNIT_CLASS_TURRET,
 	CE_PLAYUNIT_CLASS_AIRCRAFT,
 	CE_PLAYUNIT_CLASS_NAVAL,
+	CE_PLAYUNIT_CLASS_MECH,
 	CE_PLAYUNIT_CLASS_COUNT
 };
 
@@ -104,6 +106,7 @@ inline bool CePlayUnitArtilleryShape(const CePlayUnitFacts &f) { return f.vehicl
 inline bool CePlayUnitTurretShape(const CePlayUnitFacts &f) { return f.turret && !f.vehicle && !f.aircraft && !f.naval; }
 inline bool CePlayUnitAircraftShape(const CePlayUnitFacts &f) { return f.aircraft; }
 inline bool CePlayUnitNavalShape(const CePlayUnitFacts &f) { return f.naval && !f.aircraft; }
+inline bool CePlayUnitMechShape(const CePlayUnitFacts &f) { return f.mech && !f.aircraft && !f.naval; }
 
 inline const CePlayUnitClassRow *CePlayUnitClasses()
 {
@@ -115,13 +118,14 @@ inline const CePlayUnitClassRow *CePlayUnitClasses()
 		{"turret", true, CePlayUnitTurretShape, {0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 6u, 2u, true, 520.f, 2.f, 24, 0.8f, 2.5f, 0.f, 0.f, 0.f}},
 		{"aircraft", true, CePlayUnitAircraftShape, {60.f, 12.f, 1.8f, 1.4f, 12.f, 4.f, 4u, 2u, true, 640.f, 3.f, 16, 4.0f, 0.f, 0.6f, 0.f, 0.15f}},
 		{"naval", true, CePlayUnitNavalShape, {48.f, 8.f, 0.9f, 1.0f, 10.f, 3.f, 6u, 2u, true, 460.f, 2.f, 24, 1.0f, 2.0f, 0.35f, 0.45f, 0.2f}},
+		{"mech", true, CePlayUnitMechShape, {32.f, 6.f, 1.3f, 1.1f, 6.f, 2.f, 6u, 2u, true, 460.f, 1.5f, 24, 0.8f, 2.2f, 0.45f, 0.55f, 0.2f}},
 	};
 	return rows;
 }
 
 inline bool CePlayUnitNeedsNormalSquad(const CePlayUnitFacts &f)
 {
-	return f.vehicle && !f.deploys && !f.ordinaryFoot && !f.turret && !f.aircraft && !f.naval;
+	return f.vehicle && !f.deploys && !f.mech && !f.ordinaryFoot && !f.turret && !f.aircraft && !f.naval;
 }
 
 // What no class loosens: a friendly, living, armed-or-transport unit that no script, objective or lead unit owns
@@ -417,6 +421,36 @@ inline int CePlayUnitRange(const float *from, const float *to, float minRange, f
 	return CE_PLAYUNIT_RANGE_OK;
 }
 
+// Pulls an out-of-range point onto the weapon's maxRange sphere centered at `muzzle` along the camera ray
+// `rayStart + t * look` (t > 0) so turret convergence stays aligned with the center reticle even when the
+// camera is offset from the emitter. Returns false when no positive forward ray-sphere intersection exists.
+inline bool CePlayUnitClampToCameraRay(const float *rayStart, const float *look, const float *muzzle,
+                                       float maxRange, float *clamped, float waterZ = NAN)
+{
+	if (!rayStart || !look || !muzzle || !clamped ||
+	    !CePlayUnitFinite3(rayStart) || !CePlayUnitFinite3(look) || !CePlayUnitFinite3(muzzle) ||
+	    !isfinite(maxRange) || !(maxRange > 0.f))
+		return false;
+	const float l2 = look[0] * look[0] + look[1] * look[1] + look[2] * look[2];
+	if (!isfinite(l2) || !(l2 > 1e-6f)) return false;
+	const float invL = 1.f / sqrtf(l2);
+	const float lx = look[0] * invL, ly = look[1] * invL, lz = look[2] * invL;
+	const float ocx = rayStart[0] - muzzle[0];
+	const float ocy = rayStart[1] - muzzle[1];
+	const float ocz = rayStart[2] - muzzle[2];
+	const float b = ocx * lx + ocy * ly + ocz * lz;
+	const float c = ocx * ocx + ocy * ocy + ocz * ocz - maxRange * maxRange;
+	const float disc = b * b - c;
+	if (!isfinite(disc) || disc < 0.f) return false;
+	const float t = -b + sqrtf(disc);
+	if (!isfinite(t) || !(t > 0.f)) return false;
+	clamped[0] = rayStart[0] + lx * t;
+	clamped[1] = rayStart[1] + ly * t;
+	clamped[2] = rayStart[2] + lz * t;
+	if (isfinite(waterZ) && clamped[2] > waterZ) clamped[2] = waterZ;
+	return CePlayUnitFinite3(clamped);
+}
+
 // Whether the ground (and water surface when waterZ is finite) leaves the line from to open: at samples points between them (neither end) the surface may not rise more than
 // tolerance into the line. This is the terrain/water alone; a unit or a building in the way is not tested here (the shell meets it).
 inline bool CePlayUnitLineClear(const float *from, const float *to, int samples, float tolerance, CePlayUnitHeightFn height, void *context, float waterZ = NAN)
@@ -443,13 +477,13 @@ enum CePlayUnitFireState
 	CE_PLAYUNIT_FIRE_BLOCKED		// the ground rises into the line of fire
 };
 
-// haveGround: the view's ray has a point (the ground it reaches, or a point along it where it reaches none). range: what CePlayUnitRange said of that point: beyond the
-// weapon's reach the shot goes as far as the weapon reaches on the same line, so only a point inside its minimum, or no range at all, is out of range. weaponReady: the weapon is not between shots. armed: the unit stands ready to
-// discharge (the game's own second phase). arming: the unit has begun the arming that the game's first phase asks for.
+// haveGround: the view's ray has a point (the ground/entity it reaches, or a point along it where it reaches none). range: what CePlayUnitRange said of that point:
+// a point outside [minRange, maxRange] honestly reports OUT_OF_RANGE (the turret still tracks the clamped aim point while fire is held, without silently firing short).
+// weaponReady: the weapon is not between shots. armed: the unit stands ready to discharge (the game's own second phase). arming: the unit has begun arming.
 inline int CePlayUnitFireStateOf(bool haveWeapon, bool haveGround, int range, bool lineClear, bool weaponReady, bool armed, bool arming)
 {
 	if (!haveWeapon) return CE_PLAYUNIT_FIRE_NONE;
-	if (!haveGround || range == CE_PLAYUNIT_RANGE_NONE || range == CE_PLAYUNIT_RANGE_TOO_NEAR) return CE_PLAYUNIT_FIRE_OUT_OF_RANGE;
+	if (!haveGround || range == CE_PLAYUNIT_RANGE_NONE || range == CE_PLAYUNIT_RANGE_TOO_NEAR || range == CE_PLAYUNIT_RANGE_TOO_FAR) return CE_PLAYUNIT_FIRE_OUT_OF_RANGE;
 	if (!lineClear) return CE_PLAYUNIT_FIRE_BLOCKED;
 	if (arming && !armed) return CE_PLAYUNIT_FIRE_ARMING;
 	if (!weaponReady) return CE_PLAYUNIT_FIRE_RECOVERING;

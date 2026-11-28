@@ -2,7 +2,15 @@
 #include "ce_editor.h"
 #include "ce_modes.h"
 #include <cmath>
+#include <cstdint>
+#include <cstdio>
 #include <cstring>
+#if defined(_WIN32)
+#include <windows.h>
+#else
+#include <dirent.h>
+#include <sys/stat.h>
+#endif
 
 namespace {
 const float CoordinateLimit = 1048576.0f;
@@ -391,6 +399,169 @@ void CeEditorClampView(const CeEditorBounds &b, CeEditorPoint *focus, float *dis
     }
 }
 
+namespace {
+struct EditorLevelSpec {
+    int level;
+    int group;
+};
+const EditorLevelSpec kEditorSinglePlayerCatalog[] = {
+    // Episode 1
+    {100, 1}, {110, 1},
+    // Episode 2
+    {200, 2}, {211, 2}, {212, 2}, {221, 2}, {222, 2}, {231, 2}, {232, 2},
+    // Episode 3
+    {300, 3}, {311, 3}, {312, 3}, {321, 3}, {322, 3}, {331, 3}, {332, 3},
+    // Episode 4
+    {400, 4}, {411, 4}, {412, 4}, {421, 4}, {422, 4}, {431, 4}, {432, 4},
+    // Episode 5
+    {500, 5}, {511, 5}, {512, 5}, {521, 5}, {522, 5}, {523, 5}, {524, 5},
+    // Episode 6
+    {600, 6}, {611, 6}, {612, 6}, {621, 6}, {622, 6},
+    // Episode 7
+    {700, 7}, {710, 7}, {720, 7}, {731, 7}, {732, 7}, {741, 7}, {742, 7},
+    // Episode 8
+    {800, 8},
+    // Bonus 1-player maps
+    {201, CeEditorLevelGroupBonus},
+    {901, CeEditorLevelGroupBonus}, {902, CeEditorLevelGroupBonus},
+    {903, CeEditorLevelGroupBonus}, {904, CeEditorLevelGroupBonus},
+    {905, CeEditorLevelGroupBonus},
+};
+const int kEditorSinglePlayerCount = int(sizeof(kEditorSinglePlayerCatalog) / sizeof(kEditorSinglePlayerCatalog[0]));
+
+char EditorAsciiLower(char c) { return (c >= 'A' && c <= 'Z') ? char(c - 'A' + 'a') : c; }
+bool EditorAsciiEqNoCase(const char *a, const char *b) {
+    if (!a || !b) return false;
+    while (*a && *b) {
+        if (EditorAsciiLower(*a) != EditorAsciiLower(*b)) return false;
+        ++a;
+        ++b;
+    }
+    return *a == 0 && *b == 0;
+}
+int EditorParseResourceAyaLevel(const char *leaf) {
+    if (!leaf) return -1;
+    if (leaf[0] < '0' || leaf[0] > '9' || leaf[1] < '0' || leaf[1] > '9' || leaf[2] < '0' || leaf[2] > '9')
+        return -1;
+    if (!EditorAsciiEqNoCase(leaf + 3, "_res_pc.aya")) return -1;
+    return (leaf[0] - '0') * 100 + (leaf[1] - '0') * 10 + (leaf[2] - '0');
+}
+#if !defined(_WIN32)
+bool EditorFindChildDirNoCase(const char *parent, const char *want, char *out, size_t outCap) {
+    if (!parent || !parent[0] || !want || !out || !outCap) return false;
+    if (std::snprintf(out, outCap, "%s/%s", parent, want) < int(outCap)) {
+        struct stat st{};
+        if (stat(out, &st) == 0 && S_ISDIR(st.st_mode)) return true;
+    }
+    DIR *d = opendir(parent);
+    if (!d) return false;
+    bool found = false;
+    for (struct dirent *ent; (ent = readdir(d)) != nullptr;) {
+        if (!EditorAsciiEqNoCase(ent->d_name, want)) continue;
+        if (std::snprintf(out, outCap, "%s/%s", parent, ent->d_name) < int(outCap)) {
+            struct stat st{};
+            if (stat(out, &st) == 0 && S_ISDIR(st.st_mode)) {
+                found = true;
+                break;
+            }
+        }
+    }
+    closedir(d);
+    return found;
+}
+#endif
+void EditorScanInstalledResourceLevels(const char *gameDir, bool present[1000]) {
+    std::memset(present, 0, 1000 * sizeof(bool));
+    if (!gameDir || !gameDir[0]) return;
+#if defined(_WIN32)
+    // Avoid Win32 FindFirstFileW/FindClose here: port/include/port.h defines
+    // FindClose -> PortFindClose in qcxx builds, which would free a kernel32 HANDLE.
+    for (int i = 0; i < kEditorSinglePlayerCount; ++i) {
+        const int lvl = kEditorSinglePlayerCatalog[i].level;
+        if (lvl >= 1 && lvl < 1000 && CeEditorLevelInstalledInDir(gameDir, lvl))
+            present[lvl] = true;
+    }
+#else
+    char dataDir[4200], resDir[4300], full[4600];
+    if (!EditorFindChildDirNoCase(gameDir, "data", dataDir, sizeof(dataDir))) return;
+    if (!EditorFindChildDirNoCase(dataDir, "resources", resDir, sizeof(resDir))) return;
+    DIR *d = opendir(resDir);
+    if (!d) return;
+    for (struct dirent *ent; (ent = readdir(d)) != nullptr;) {
+        const int lvl = EditorParseResourceAyaLevel(ent->d_name);
+        if (lvl < 1 || lvl >= 1000) continue;
+        if (std::snprintf(full, sizeof(full), "%s/%s", resDir, ent->d_name) >= int(sizeof(full))) continue;
+        struct stat st{};
+        if (stat(full, &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0)
+            present[lvl] = true;
+    }
+    closedir(d);
+#endif
+}
+} // namespace
+
+bool CeEditorIsKnownSinglePlayerLevel(int level) {
+    for (int i = 0; i < kEditorSinglePlayerCount; ++i)
+        if (kEditorSinglePlayerCatalog[i].level == level) return true;
+    return false;
+}
+
+bool CeEditorLevelInstalledInDir(const char *gameDir, int level) {
+    if (!gameDir || !gameDir[0] || level < 1 || level > 999) return false;
+#if defined(_WIN32)
+    char path[4200];
+    if (std::snprintf(path, sizeof(path), "%s\\data\\resources\\%03d_res_PC.aya", gameDir, level) >= int(sizeof(path)))
+        return false;
+    int wlen = MultiByteToWideChar(CP_UTF8, 0, path, -1, nullptr, 0);
+    if (wlen <= 0 || wlen > 4200) return false;
+    wchar_t wpath[4200];
+    if (!MultiByteToWideChar(CP_UTF8, 0, path, -1, wpath, wlen)) return false;
+    WIN32_FILE_ATTRIBUTE_DATA info{};
+    if (!GetFileAttributesExW(wpath, GetFileExInfoStandard, &info)) return false;
+    return !(info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && (info.nFileSizeHigh > 0 || info.nFileSizeLow > 0);
+#else
+    char path[4400];
+    if (std::snprintf(path, sizeof(path), "%s/data/resources/%03d_res_PC.aya", gameDir, level) < int(sizeof(path))) {
+        struct stat st{};
+        if (stat(path, &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0) return true;
+    }
+    bool present[1000];
+    EditorScanInstalledResourceLevels(gameDir, present);
+    return present[level];
+#endif
+}
+
+int CeEditorListLevelsInDir(const char *gameDir, CeEditorLevelEntry *out, int capacity) {
+    bool present[1000];
+    EditorScanInstalledResourceLevels(gameDir, present);
+    int total = 0;
+    for (int i = 0; i < kEditorSinglePlayerCount; ++i) {
+        const int lvl = kEditorSinglePlayerCatalog[i].level;
+        const int grp = kEditorSinglePlayerCatalog[i].group;
+        if (lvl < 1 || lvl >= 1000 || !present[lvl]) continue;
+        if (out && total < capacity) {
+            CeEditorLevelEntry &e = out[total];
+            std::memset(&e, 0, sizeof(e));
+            e.level = lvl;
+            e.group = grp;
+            std::snprintf(e.code, sizeof(e.code), "%d.%02d", lvl / 100, lvl % 100);
+            if (lvl >= 901 && lvl <= 905)
+                std::snprintf(e.name, sizeof(e.name), "Race Challenge %d", lvl - 900);
+            else if (lvl == 201)
+                std::snprintf(e.name, sizeof(e.name), "Aquila Prototype");
+            else
+                std::snprintf(e.name, sizeof(e.name), "Level %d.%02d", lvl / 100, lvl % 100);
+            if (grp == CeEditorLevelGroupBonus)
+                std::snprintf(e.groupName, sizeof(e.groupName), "Bonus");
+            else
+                std::snprintf(e.groupName, sizeof(e.groupName), "Episode %d", grp);
+            e.installed = true;
+        }
+        ++total;
+    }
+    return (out && capacity > 0) ? (total < capacity ? total : capacity) : total;
+}
+
 #ifdef CE_VERSION
 #include "ce_world_view.h"
 #include "common.h"
@@ -431,6 +602,7 @@ static_assert(int(CeProjectPlacementLimit) <= int(CeEditorState::ObjectLimit), "
 
 bool PortCeMenus();
 bool PortRecording();
+const char *PortGameDir();
 unsigned long long PortClockRawNs();
 unsigned long long PortClockPeekNs();
 extern "C" bool PortCeMuseumVisitActive(void) __attribute__((weak));
@@ -441,6 +613,67 @@ struct EditorGameAccess : CGame {
     static BOOL CGame::*PauseField() { return &EditorGameAccess::mPause; }
     static EGameState CGame::*StateField() { return &EditorGameAccess::mGameState; }
 };
+struct EditorWorldProbe {
+    template <class T>
+    static auto Count(T &list, int) -> decltype(list.Size(), int()) { return list.Size(); }
+    template <class T>
+    static int Count(T &list, long) { return int(list.size()); }
+    template <class T>
+    static auto Tail(T &list, int) -> decltype(list.Last(), (const CThing *)nullptr) {
+        return list.Size() > 0 ? list.Last() : nullptr;
+    }
+    template <class T>
+    static const CThing *Tail(T &list, long) {
+        return list.empty() ? nullptr : list.back();
+    }
+    template <class T>
+    static const CThing *Head(T &list) {
+        ListIterator<CThing> it(&list);
+        return it.First();
+    }
+};
+enum { kEditorActorMapSize = 8192 };
+struct EditorActorSlot {
+    const IRenderableThing *renderable;
+    int index;
+};
+struct EditorThingSlot {
+    const CThing *thing;
+    int index;
+};
+struct EditorNameSlot {
+    const char *name;
+    CThing *actor;
+    unsigned matches;
+};
+EditorActorSlot gEditorActorMap[kEditorActorMapSize];
+EditorThingSlot gEditorThingMap[kEditorActorMapSize];
+EditorNameSlot gEditorNameMap[kEditorActorMapSize];
+bool gEditorActorLive[CeEditorState::ObjectLimit];
+bool gEditorActorMapValid = false;
+std::uint64_t gEditorActorMapToken = 0;
+int gEditorActorMapWorldSize = -1;
+const CThing *gEditorActorMapWorldHead = nullptr;
+const CThing *gEditorActorMapWorldTail = nullptr;
+bool gEditorStandalonePlay = false;
+char gEditorStandaloneFile[128] = "";
+bool gEditorSavedReturnPending = false;
+char gEditorSavedReturnFile[128] = "";
+char gEditorSavedMessage[192] = "";
+CeEditorFile gEditorSavedListScratch[2048];
+struct EditorSavedSortKey {
+    int fileIndex;
+    bool hasKey;
+    int level;
+    int serial;
+};
+EditorSavedSortKey gEditorSavedSortScratch[2048];
+double gEditorCombined[16];
+bool gEditorCombinedValid = false;
+void EditorInvalidateActorMap();
+void EditorRebuildActorMap();
+bool EditorSyncActorMap();
+int EditorLookupRenderable(const IRenderableThing *thing);
 class EditorInput : public IController {
   public:
     void ReceiveButtonAction(CController *, int, float) override {}
@@ -587,7 +820,10 @@ void EditorNoticeSettle() {
 // Latch the first refusal of this load. Always true: the engine's load must finish as if nothing had been asked.
 bool EditorRefuse(const char *message) {
     if (gEditorPhase != Refused) {
-        EditorNote(message);
+        if (gEditorStandalonePlay)
+            snprintf(gEditorSavedMessage, sizeof(gEditorSavedMessage), "%s", message ? message : "");
+        else
+            EditorNote(message);
         gEditorPhase = Refused;
     }
     return true;
@@ -620,15 +856,109 @@ void EditorRefreshCollision(CThing *thing) {
         mesh->SetRenderThing(mesh->mRenderThing);
     }
 }
+size_t EditorPtrHash(uintptr_t ptr) {
+    ptr ^= ptr >> 16;
+    ptr *= uintptr_t(0x45d9f3bu);
+    ptr ^= ptr >> 16;
+    return size_t(ptr) & (kEditorActorMapSize - 1);
+}
+size_t EditorNameHash(const char *s) {
+    uint32_t h = 2166136261u;
+    for (; s && *s; ++s) {
+        h ^= static_cast<unsigned char>(*s);
+        h *= 16777619u;
+    }
+    return size_t(h) & (kEditorActorMapSize - 1);
+}
+void EditorInvalidateActorMap() {
+    gEditorActorMapValid = false;
+    gEditorActorMapToken = 0;
+    gEditorActorMapWorldSize = -1;
+    gEditorActorMapWorldHead = nullptr;
+    gEditorActorMapWorldTail = nullptr;
+    memset(gEditorActorLive, 0, sizeof(gEditorActorLive));
+}
+void EditorRebuildActorMap() {
+    memset(gEditorActorLive, 0, sizeof(gEditorActorLive));
+    memset(gEditorActorMap, 0, sizeof(gEditorActorMap));
+    memset(gEditorThingMap, 0, sizeof(gEditorThingMap));
+    const int count = gEditorState.Count();
+    for (int i = 0; i < count; ++i) {
+        const CeEditorObject *object = gEditorState.Object(i);
+        CThing *actor = gEditorActors[i];
+        if (!object || !object->available || !actor) continue;
+        size_t slot = EditorPtrHash(reinterpret_cast<uintptr_t>(actor));
+        while (gEditorThingMap[slot].thing != nullptr) {
+            if (gEditorThingMap[slot].thing == actor) break;
+            slot = (slot + 1) & (kEditorActorMapSize - 1);
+        }
+        gEditorThingMap[slot].thing = actor;
+        gEditorThingMap[slot].index = i;
+    }
+    int worldSize = 0;
+    const CThing *worldHead = nullptr;
+    const CThing *worldTail = nullptr;
+    ListIterator<CThing> things(&WORLD.GetThingNB());
+    for (CThing *current = things.First(); current; current = things.Next()) {
+        if (!worldHead) worldHead = current;
+        worldTail = current;
+        ++worldSize;
+        size_t slot = EditorPtrHash(reinterpret_cast<uintptr_t>(current));
+        while (gEditorThingMap[slot].thing != nullptr) {
+            if (gEditorThingMap[slot].thing == current) {
+                const int idx = gEditorThingMap[slot].index;
+                const CeEditorObject *object = gEditorState.Object(idx);
+                if (object && object->available) {
+                    gEditorActorLive[idx] = true;
+                    const IRenderableThing *renderable = static_cast<const IRenderableThing *>(current);
+                    size_t rslot = EditorPtrHash(reinterpret_cast<uintptr_t>(renderable));
+                    while (gEditorActorMap[rslot].renderable != nullptr) {
+                        if (gEditorActorMap[rslot].renderable == renderable) break;
+                        rslot = (rslot + 1) & (kEditorActorMapSize - 1);
+                    }
+                    gEditorActorMap[rslot].renderable = renderable;
+                    gEditorActorMap[rslot].index = idx;
+                }
+                break;
+            }
+            slot = (slot + 1) & (kEditorActorMapSize - 1);
+        }
+    }
+    gEditorActorMapToken = gEditorSessionToken;
+    gEditorActorMapWorldSize = worldSize;
+    gEditorActorMapWorldHead = worldHead;
+    gEditorActorMapWorldTail = worldTail;
+    gEditorActorMapValid = true;
+}
+bool EditorSyncActorMap() {
+    if (!gEditorReady || gEditorLevel != GAME.GetCurrentLevel()) return false;
+    auto &things = WORLD.GetThingNB();
+    const int size = EditorWorldProbe::Count(things, 0);
+    const CThing *head = size > 0 ? EditorWorldProbe::Head(things) : nullptr;
+    const CThing *tail = size > 0 ? EditorWorldProbe::Tail(things, 0) : nullptr;
+    if (!gEditorActorMapValid || gEditorActorMapToken != gEditorSessionToken ||
+        gEditorActorMapWorldSize != size || gEditorActorMapWorldHead != head || gEditorActorMapWorldTail != tail) {
+        EditorRebuildActorMap();
+    }
+    return gEditorActorMapValid;
+}
+int EditorLookupRenderable(const IRenderableThing *thing) {
+    if (!thing || !gEditorActorMapValid) return -1;
+    size_t slot = EditorPtrHash(reinterpret_cast<uintptr_t>(thing));
+    while (gEditorActorMap[slot].renderable != nullptr) {
+        if (gEditorActorMap[slot].renderable == thing) return gEditorActorMap[slot].index;
+        slot = (slot + 1) & (kEditorActorMapSize - 1);
+    }
+    return -1;
+}
 CThing *LiveActor(int index) {
     const CeEditorObject *object = gEditorState.Object(index);
     if (!gEditorReady || gEditorLevel != GAME.GetCurrentLevel() || !object || !object->available)
         return nullptr;
-    ListIterator<CThing> things(&WORLD.GetThingNB());
-    for (CThing *current = things.First(); current; current = things.Next())
-        if (current == gEditorActors[index] && unsigned(current->GetThingNumber()) == object->identity)
-            return current;
-    return nullptr;
+    if (!EditorSyncActorMap() || !gEditorActorLive[index]) return nullptr;
+    CThing *actor = gEditorActors[index];
+    if (!actor || unsigned(actor->GetThingNumber()) != object->identity) return nullptr;
+    return actor;
 }
 bool ApplyOne(int index) {
     if (index == CeEditorState::PlayerStartSelection) return true;
@@ -679,8 +1009,9 @@ bool EditorPrepareReload(EditorPhase phase) {
     gEditorPhase = phase;
     gEditorWorldStarted = gEditorWorldComplete = false;
     gEditorDialog = DialogNone;
-    gEditorOrbit = gEditorViewValid = gEditorPadActive = gEditorPadMove = gEditorMouseDrag = gEditorLayoutValid = false;
+    gEditorOrbit = gEditorViewValid = gEditorCombinedValid = gEditorPadActive = gEditorPadMove = gEditorMouseDrag = gEditorLayoutValid = false;
     memset(gEditorKeys, 0, sizeof(gEditorKeys));
+    EditorInvalidateActorMap();
     CeWorldViewInvalidate(CeWorldViewOwner::Editor);
     ++gEditorSessionToken;
     return true;
@@ -750,11 +1081,35 @@ void EditorCameraUpdate(float elapsed) {
 }
 bool EditorSnapshot() {
     CeWorldViewSample sample;
+    gEditorCombinedValid = false;
     gEditorViewValid = CeWorldViewRead(CeWorldViewOwner::Editor, PortCeEditorWorldViewToken(), &sample);
     if (!gEditorViewValid) return false;
     memcpy(gEditorView, sample.view, sizeof(gEditorView));
     memcpy(gEditorProjection, sample.projection, sizeof(gEditorProjection));
     gEditorViewport = sample.viewport;
+    gEditorCombinedValid = CeViewDetail::Valid(gEditorViewport) &&
+                           CeViewDetail::Combined(gEditorView, gEditorProjection, gEditorCombined);
+    return true;
+}
+bool EditorProjectFast(CeEditorPoint position, CeViewPoint *pixel) {
+    if (!pixel || !gEditorViewValid || !gEditorCombinedValid ||
+        !CeViewDetail::Finite(position.x) || !CeViewDetail::Finite(position.y) || !CeViewDetail::Finite(position.z))
+        return false;
+    const double point[4] = {position.x, position.y, position.z, 1.0};
+    double clip[4];
+    CeViewDetail::Transform(gEditorCombined, point, clip);
+    CeViewPoint ndc;
+    if (!CeViewDetail::Divide(clip, &ndc) || ndc.x < -1.f || ndc.x > 1.f ||
+        ndc.y < -1.f || ndc.y > 1.f || ndc.z < 0.f || ndc.z > 1.f)
+        return false;
+    const CeViewPoint mapped = {
+        gEditorViewport.x + (ndc.x + 1.f) * 0.5f * gEditorViewport.width,
+        gEditorViewport.y + (1.f - ndc.y) * 0.5f * gEditorViewport.height,
+        gEditorViewport.minDepth + ndc.z * (gEditorViewport.maxDepth - gEditorViewport.minDepth)
+    };
+    if (!CeViewDetail::Finite(mapped.x) || !CeViewDetail::Finite(mapped.y) || !CeViewDetail::Finite(mapped.z))
+        return false;
+    *pixel = mapped;
     return true;
 }
 bool EditorRay(float x, float y, float height, CeEditorPoint *point) {
@@ -803,15 +1158,11 @@ bool EditorReachPointAt(float x, float y, CeEditorPoint *out) {
 bool EditorPixel(int index, CeViewPoint *pixel) {
     if (index == CeEditorState::PlayerStartSelection) {
         if (!gEditorState.PlayerStartAvailable()) return false;
-        const CeEditorPoint position = gEditorState.PlayerStart();
-        return CeViewProject(gEditorView, gEditorProjection, gEditorViewport,
-                             CeViewPoint{position.x, position.y, position.z}, pixel);
+        return EditorProjectFast(gEditorState.PlayerStart(), pixel);
     }
 
     if (!gEditorViewValid || !gEditorState.Object(index)->available) return false;
-    const CeEditorPoint position = NativePosition(index);
-    return CeViewProject(gEditorView, gEditorProjection, gEditorViewport,
-                         CeViewPoint{position.x, position.y, position.z}, pixel);
+    return EditorProjectFast(NativePosition(index), pixel);
 }
 // Whether the Battle Engine can begin at a start: something to stand on just below it (dry ground, or any object's
 // body such as a carrier's deck), and nothing above it (a start dropped inside or under a building or bridge).
@@ -2093,7 +2444,13 @@ void Latin1(const WCHAR *text, char *out, size_t capacity) {
     for (; text && text[n] && n + 1 < capacity; ++n) out[n] = text[n] < 256 ? char(text[n]) : ' ';
     if (capacity) out[n] = 0;
 }
-void LevelName(int level, char *out, size_t capacity) { Latin1(CFrontEndText::GetLevelName(level), out, capacity); }
+void LevelName(int level, char *out, size_t capacity) {
+    if (level >= 901 && level <= 905) {
+        snprintf(out, capacity, "Race Challenge %d", level - 900);
+        return;
+    }
+    Latin1(CFrontEndText::GetLevelName(level), out, capacity);
+}
 // A project's name for the player: "Project 3" for the editor's own saves, the level's name when it is another level's,
 // else the file's name without its ending, with dashes and underscores as spaces.
 void ProjectLabel(const char *file, char *out, size_t capacity) {
@@ -2171,12 +2528,17 @@ void EditorBuildModel(CeEditorUiModel &m) {
     }
     if (PortCeEditorPlaying()) {
         m.playing = true;
+        m.standalonePlay = gEditorStandalonePlay;
         m.gameScreen = gameScreen;
         if (gEditorTestReach.enabled) {
             char title[32] = "Reach Point";
             if (gEditorReachLength == 2) snprintf(title, sizeof(title), "Stop %d of 2", gEditorReachStage + 1);
-            if (gEditorReached) snprintf(m.objective, sizeof(m.objective), "%s", gEditorReachLength == 2 ? "Project complete: both stops" : gEditorTestReach.hold.Enabled() ? "Project complete: Hold Area" : "Project complete: Reach Point");
-            else if (gEditorTestReach.hold.Enabled()) {
+            if (gEditorReached) {
+                if (gEditorStandalonePlay)
+                    snprintf(m.objective, sizeof(m.objective), "%s", gEditorReachLength == 2 ? "Mission complete: both stops" : gEditorTestReach.hold.Enabled() ? "Mission complete: Hold Area" : "Mission complete: Reach Point");
+                else
+                    snprintf(m.objective, sizeof(m.objective), "%s", gEditorReachLength == 2 ? "Project complete: both stops" : gEditorTestReach.hold.Enabled() ? "Project complete: Hold Area" : "Project complete: Reach Point");
+            } else if (gEditorTestReach.hold.Enabled()) {
             const CeHoldSettings h=gEditorTestReach.hold;
             const char* state=gEditorHoldInside ? "Holding" : "Enter area";
             if (gEditorReachLength==2) snprintf(m.objective,sizeof(m.objective),"Stop %d: %s  %.1f / %d s  (%d m)",gEditorReachStage+1,state,gEditorHoldElapsed,h.seconds,h.radius);
@@ -2236,8 +2598,7 @@ void EditorBuildModel(CeEditorUiModel &m) {
                               gEditorChoosingReach, gEditorPlaceHold, gEditorState.Moving());
     for (int i = 0; i < gEditorState.ReachCount(); ++i) {
         const CeEditorPoint target = gEditorState.Reach(i); CeViewPoint pixel;
-        const bool visible = gEditorViewValid && CeViewProject(gEditorView, gEditorProjection, gEditorViewport,
-            CeViewPoint{target.x,target.y,target.z}, &pixel);
+        const bool visible = EditorProjectFast(target, &pixel);
         if (i == 0) { m.reachMarker = visible; if (visible) { m.reachX = pixel.x; m.reachY = pixel.y; } }
         else { m.secondMarker = visible; if (visible) { m.secondX = pixel.x; m.secondY = pixel.y; } }
     }
@@ -2349,11 +2710,17 @@ int PortCeEditorResolveQuit(int quit) {
         CeProjectPlayback *playback = PortCeProjectPlaybackNew(gEditorPlayDocument, error, sizeof(error));
         if (!playback) {
             EditorNote(error);
+            if (gEditorStandalonePlay)
+                snprintf(gEditorSavedMessage, sizeof(gEditorSavedMessage), "%s", error);
             return QT_USER_QUIT_TO_FRONTEND;
         }
         PortCeProjectPlaybackDelete(gEditorPlayback);
         gEditorPlayback = playback;
-        if (!EditorPrepareReload(LoadPlaytest)) return QT_USER_QUIT_TO_FRONTEND;
+        if (!EditorPrepareReload(LoadPlaytest)) {
+            if (gEditorStandalonePlay)
+                snprintf(gEditorSavedMessage, sizeof(gEditorSavedMessage), "%s", gEditorNote);
+            return QT_USER_QUIT_TO_FRONTEND;
+        }
         EditorNote("");
     } else if (quit == QT_QUIT_TO_FRONTEND && FRONTEND.mQuit == -1) {
         // The window was closed: the game's own close goes to the front end, which then ends the program. A play test
@@ -2361,52 +2728,95 @@ int PortCeEditorResolveQuit(int quit) {
         return quit;
     } else if (quit == QT_USER_QUIT_TO_FRONTEND || quit == QT_QUIT_TO_FRONTEND ||
                quit == QT_USER_QUIT_TO_TITLE_SCREEN || quit == QT_QUIT_TIMEOUT) {
+        if (gEditorStandalonePlay) {
+            if (gEditorPhase != Refused) gEditorNote[0] = 0;
+            return quit;
+        }
         return EditorReturnToAuthoring() ? QT_RESTART_LEVEL : QT_USER_QUIT_TO_FRONTEND;
     }
     return quit;
 }
+extern "C" bool PortCeEditorSkipHeavyPasses(void) {
+    return gEditorRequested && PortCeEditorWorldViewToken() != 0 && GAME.IsPaused() != FALSE;
+}
+extern "C" bool PortCeEditorForceLod(void) {
+    return PortCeEditorSkipHeavyPasses() && gEditorDistance > 140.0f;
+}
+extern "C" bool PortCeEditorLevelInstalled(int level) {
+    return CeEditorLevelInstalledInDir(PortGameDir(), level);
+}
+extern "C" int PortCeEditorListLevels(CeEditorLevelEntry *out, int capacity) {
+    const int n = CeEditorListLevelsInDir(PortGameDir(), out, capacity);
+    if (!out || capacity <= 0) return n;
+    for (int i = 0; i < n; ++i) {
+        CeEditorLevelEntry &e = out[i];
+        char localized[64] = "";
+        LevelName(e.level, localized, sizeof(localized));
+        if (localized[0] && strcmp(localized, "Unnamed Level"))
+            snprintf(e.name, sizeof(e.name), "%s", localized);
+        if (e.group >= 1 && e.group <= 8) {
+            char epName[48] = "";
+            Latin1(CFrontEndText::GetEpisodeName(e.group), epName, sizeof(epName));
+            if (epName[0] && strcmp(epName, "Unnamed Episode"))
+                snprintf(e.groupName, sizeof(e.groupName), "%s", epName);
+        }
+    }
+    return n;
+}
 bool PortCeEditorDrawPosition(const IRenderableThing *thing, FVector *position) {
     if (!thing || !position || !gEditorRequested || !PortCeEditorWorldViewToken() || !GAME.IsPaused()) return false;
-    for (int i = 0; i < gEditorState.Count(); ++i) {
-        if (static_cast<const IRenderableThing *>(gEditorActors[i]) != thing) continue;
-        CThing *actor = LiveActor(i);
-        if (!actor || !CeEditorState::Valid(Point(actor->GetPos()))) return false;
-        *position = actor->GetPos();
-        return true;
+    if (!EditorSyncActorMap()) return false;
+    const int i = EditorLookupRenderable(thing);
+    if (i < 0 || static_cast<const IRenderableThing *>(gEditorActors[i]) != thing) return false;
+    CThing *actor = LiveActor(i);
+    if (!actor || !CeEditorState::Valid(Point(actor->GetPos()))) return false;
+    *position = actor->GetPos();
+    return true;
+}
+static bool EditorEntryFencesOpen() {
+    return gEditorSessionToken && !gEditorRequested && PortCeMenus() && FRONTEND.IsRunning() &&
+           (!PortRecording() || (PortCeRecordFeaturesAllowed && PortCeRecordFeaturesAllowed())) &&
+           PortCeAuthoringSessionAllowed() &&
+           !(PortCeMuseumVisitActive && PortCeMuseumVisitActive()) &&
+           !(PortCeMuseumActive && PortCeMuseumActive()) &&
+           !CLIPARAMS.mRecordDemo && !CLIPARAMS.mPlaybackDemo &&
+           !CLIPARAMS.mStressTest && !CLIPARAMS.mAttractMode;
+}
+static int EditorAcquireSession() {
+    if (!gEditorCareer) gEditorCareer = static_cast<CCareer *>(malloc(sizeof(CCareer)));
+    if (!gEditorCareer) return 1;
+    if (CeModeBegin(CE_MODE_EDITOR) != CE_MODE_BEGUN) return 2;
+    memcpy(gEditorCareer, &CAREER, sizeof(CCareer));
+    ++gEditorSessionToken;
+    if (!gEditorSessionToken) {
+        CeModeEnd(CE_MODE_EDITOR);
+        return 3;
     }
-    return false;
+    CeCareerSnapshotAcquire(CE_MODE_EDITOR, gEditorCareer, sizeof(CCareer));
+    return 0;
 }
 extern "C" bool PortCeEditorBegin(int installedLevel) {
     gEditorStartRejected = false;
     gEditorChoosingPlayerStart = false;
-    if (!gEditorSessionToken || gEditorRequested || !PortCeMenus() || !FRONTEND.IsRunning() ||
-        (PortRecording() && !(PortCeRecordFeaturesAllowed && PortCeRecordFeaturesAllowed())) || !PortCeAuthoringSessionAllowed() ||
-        (PortCeMuseumVisitActive && PortCeMuseumVisitActive()) ||
-        (PortCeMuseumActive && PortCeMuseumActive()) || CLIPARAMS.mRecordDemo || CLIPARAMS.mPlaybackDemo ||
-        CLIPARAMS.mStressTest || CLIPARAMS.mAttractMode || installedLevel < 1 || installedLevel > 9999) {
+    if (!EditorEntryFencesOpen() || installedLevel < 1 || installedLevel > 9999) {
         EditorNote("The editor cannot open while a recording, a network game or another tool is running.");
         return false;
     }
-    if (!gEditorCareer) gEditorCareer = static_cast<CCareer *>(malloc(sizeof(CCareer)));
-    if (!gEditorCareer) {
-        EditorNote("There is not enough memory to open the editor.");
+    const int acquired = EditorAcquireSession();
+    if (acquired != 0) {
+        EditorNote(acquired == 1 ? "There is not enough memory to open the editor." :
+                   acquired == 3 ? "Restart Onslaught CE to use the editor again." :
+                                   "The editor cannot open while a recording, a network game or another tool is running.");
         return false;
     }
-    memcpy(gEditorCareer, &CAREER, sizeof(CCareer));
-    if (CeModeBegin(CE_MODE_EDITOR) != CE_MODE_BEGUN) {
-        EditorNote("The editor cannot open while a recording, a network game or another tool is running.");
-        return false;
-    }
-    ++gEditorSessionToken;
-    if (!gEditorSessionToken) {
-        CeModeEnd(CE_MODE_EDITOR);
-        EditorNote("Restart Onslaught CE to use the editor again.");
-        return false;
-    }
-    CeCareerSnapshotAcquire(CE_MODE_EDITOR, gEditorCareer, sizeof(CCareer));
+    EditorInvalidateActorMap();
     gEditorState.Reset();
     gEditorSourceCount = 0;
     gEditorPhase = Authoring;
+    gEditorStandalonePlay = false;
+    gEditorStandaloneFile[0] = 0;
+    gEditorSavedReturnPending = false;
+    gEditorSavedReturnFile[0] = 0;
     gEditorLevel = installedLevel;
     gEditorPlaySelection[0] = 0;
     gEditorTestReach={}; gEditorChoosingReach=gEditorReachPlayerValid=gEditorReached=false; gEditorReachPilot=nullptr; gEditorReachAtSurface=false;
@@ -2416,7 +2826,7 @@ extern "C" bool PortCeEditorBegin(int installedLevel) {
     gEditorWorldStarted = gEditorWorldComplete = gEditorReady = gEditorInputOwned = gEditorOpening = false;
     memset(gEditorKeys, 0, sizeof(gEditorKeys));
     gEditorDialog = DialogNone;
-    gEditorOrbit = gEditorViewValid = gEditorRefusalParked = gEditorFileCurrent = false;
+    gEditorOrbit = gEditorViewValid = gEditorCombinedValid = gEditorRefusalParked = gEditorFileCurrent = false;
     gEditorPadMove = gEditorMouseDrag = false;
     gEditorToolFocus = gEditorButtonFocus = 0;
     gEditorHelp = gEditorPointerSeen = gEditorLayoutValid = false;
@@ -2429,6 +2839,194 @@ extern "C" bool PortCeEditorBegin(int installedLevel) {
     FRONTEND.SetQuit(installedLevel);
     return true;
 }
+static bool EditorParseSavedFileSortKey(const char *name, int *levelOut, int *serialOut) {
+    int level = 0, serial = 0;
+    char tail[16] = "";
+    if (name && sscanf(name, "level-%4d-%6d%15s", &level, &serial, tail) == 3 && !strcmp(tail, ".ceproject") && serial > 0) {
+        if (levelOut) *levelOut = level;
+        if (serialOut) *serialOut = serial;
+        return true;
+    }
+    return false;
+}
+extern "C" bool PortCeProjectInspectSaved(const char *fileName, CeSavedMissionEntry *out, char *error, size_t errorCapacity) {
+    if (error && errorCapacity) error[0] = 0;
+    if (!fileName || !fileName[0] || !out) {
+        if (error && errorCapacity) snprintf(error, errorCapacity, "Choose a saved mission.");
+        return false;
+    }
+    size_t size = 0;
+    char readErr[192] = "";
+    char *bytes = PortCeEditorRead(fileName, &size, readErr, sizeof(readErr));
+    if (!bytes) {
+        if (error && errorCapacity) snprintf(error, errorCapacity, "%s", readErr);
+        return false;
+    }
+    CeProjectDocument *doc = PortCeProjectDocumentRead(bytes, size, readErr, sizeof(readErr));
+    PortCeEditorFileFree(bytes);
+    if (!doc) {
+        if (error && errorCapacity) snprintf(error, errorCapacity, "%s", readErr);
+        return false;
+    }
+    const bool ok = PortCeProjectSummarizeDocument(doc, fileName, unsigned(size), out);
+    PortCeProjectDocumentDelete(doc);
+    if (!ok) {
+        if (error && errorCapacity) snprintf(error, errorCapacity, "This mission could not be read.");
+        return false;
+    }
+    out->levelInstalled = PortCeEditorLevelInstalled(out->level);
+    return true;
+}
+extern "C" int PortCeProjectListSaved(CeSavedMissionEntry *out, int capacity, char *error, size_t errorCapacity) {
+    if (error && errorCapacity) error[0] = 0;
+    if (!out || capacity <= 0) return 0;
+    char listErr[192] = "";
+    const int fileCount = PortCeEditorFiles(gEditorSavedListScratch, 2048, listErr, sizeof(listErr));
+    if (fileCount < 0) {
+        if (error && errorCapacity) snprintf(error, errorCapacity, "%s", listErr);
+        return -1;
+    }
+    for (int i = 0; i < fileCount; ++i) {
+        EditorSavedSortKey key{};
+        key.fileIndex = i;
+        key.hasKey = EditorParseSavedFileSortKey(gEditorSavedListScratch[i].name, &key.level, &key.serial);
+        int j = i;
+        while (j > 0) {
+            const EditorSavedSortKey &prev = gEditorSavedSortScratch[j - 1];
+            bool before = false;
+            if (!key.hasKey && prev.hasKey) before = true;
+            else if (key.hasKey && !prev.hasKey) before = false;
+            else if (!key.hasKey && !prev.hasKey)
+                before = strcmp(gEditorSavedListScratch[key.fileIndex].name, gEditorSavedListScratch[prev.fileIndex].name) < 0;
+            else if (key.level != prev.level) before = key.level < prev.level;
+            else before = key.serial > prev.serial;
+            if (!before) break;
+            gEditorSavedSortScratch[j] = prev;
+            --j;
+        }
+        gEditorSavedSortScratch[j] = key;
+    }
+    signed char installedCache[1000];
+    memset(installedCache, -1, sizeof(installedCache));
+    int written = 0;
+    for (int i = 0; i < fileCount && written < capacity; ++i) {
+        const char *leaf = gEditorSavedListScratch[gEditorSavedSortScratch[i].fileIndex].name;
+        size_t size = 0;
+        char readErr[192] = "";
+        char *bytes = PortCeEditorRead(leaf, &size, readErr, sizeof(readErr));
+        if (!bytes) continue;
+        CeProjectDocument *doc = PortCeProjectDocumentRead(bytes, size, readErr, sizeof(readErr));
+        PortCeEditorFileFree(bytes);
+        if (!doc) continue;
+        CeSavedMissionEntry entry{};
+        const bool ok = PortCeProjectSummarizeDocument(doc, leaf, unsigned(size), &entry);
+        PortCeProjectDocumentDelete(doc);
+        if (!ok) continue;
+        if (entry.level >= 1 && entry.level < 1000) {
+            if (installedCache[entry.level] < 0)
+                installedCache[entry.level] = PortCeEditorLevelInstalled(entry.level) ? 1 : 0;
+            entry.levelInstalled = installedCache[entry.level] != 0;
+        } else {
+            entry.levelInstalled = false;
+        }
+        out[written++] = entry;
+    }
+    return written;
+}
+extern "C" bool PortCeProjectPlaySaved(const char *fileName) {
+    if (!fileName || !fileName[0]) {
+        snprintf(gEditorSavedMessage, sizeof(gEditorSavedMessage), "%s", "This mission could not be read.");
+        return false;
+    }
+    if (!EditorEntryFencesOpen()) {
+        snprintf(gEditorSavedMessage, sizeof(gEditorSavedMessage), "%s", "This mission cannot start right now.");
+        return false;
+    }
+    char error[192] = "";
+    size_t size = 0;
+    char *bytes = PortCeEditorRead(fileName, &size, error, sizeof(error));
+    if (!bytes) {
+        fprintf(stderr, "CE mission launch: read refused: %s\n", error);
+        snprintf(gEditorSavedMessage, sizeof(gEditorSavedMessage), "%s", "This mission could not be read.");
+        return false;
+    }
+    CeProjectDocument *document = PortCeProjectDocumentRead(bytes, size, error, sizeof(error));
+    PortCeEditorFileFree(bytes);
+    if (!document) {
+        fprintf(stderr, "CE mission launch: decode refused: %s\n", error);
+        snprintf(gEditorSavedMessage, sizeof(gEditorSavedMessage), "%s", "This mission could not be read.");
+        return false;
+    }
+    const int level = PortCeProjectDocumentLevel(document);
+    if (level < 1 || level > 9999 || !PortCeEditorLevelInstalled(level)) {
+        PortCeProjectDocumentDelete(document);
+        snprintf(gEditorSavedMessage, sizeof(gEditorSavedMessage), "%s", "This mission's map is not installed.");
+        return false;
+    }
+    CeProjectPlayback *playback = PortCeProjectPlaybackNew(document, error, sizeof(error));
+    if (!playback) {
+        PortCeProjectDocumentDelete(document);
+        fprintf(stderr, "CE mission launch: playback refused: %s\n", error);
+        snprintf(gEditorSavedMessage, sizeof(gEditorSavedMessage), "%s", "This mission could not be started.");
+        return false;
+    }
+    const int acquired = EditorAcquireSession();
+    if (acquired != 0) {
+        PortCeProjectPlaybackDelete(playback);
+        PortCeProjectDocumentDelete(document);
+        snprintf(gEditorSavedMessage, sizeof(gEditorSavedMessage), "%s",
+                 acquired == 1 ? "There is not enough memory to open the editor." :
+                 acquired == 3 ? "Restart Onslaught CE to use the editor again." :
+                                 "This mission cannot start right now.");
+        return false;
+    }
+    gEditorStartRejected = false;
+    gEditorChoosingPlayerStart = false;
+    EditorInvalidateActorMap();
+    PortCeProjectPlaybackDelete(gEditorPlayback);
+    PortCeProjectDocumentDelete(gEditorPlayDocument);
+    PortCeProjectDocumentDelete(gEditorDocument);
+    gEditorDocument = nullptr;
+    gEditorPlayDocument = document;
+    gEditorPlayback = playback;
+    gEditorState.Reset();
+    gEditorSourceCount = 0;
+    gEditorPhase = LoadPlaytest;
+    gEditorStandalonePlay = true;
+    snprintf(gEditorStandaloneFile, sizeof(gEditorStandaloneFile), "%s", fileName);
+    gEditorSavedReturnPending = false;
+    gEditorSavedReturnFile[0] = 0;
+    gEditorSavedMessage[0] = 0;
+    gEditorLevel = level;
+    gEditorPlaySelection[0] = 0;
+    gEditorTestReach = {}; gEditorChoosingReach = gEditorReachPlayerValid = gEditorReached = false;
+    gEditorReachPilot = nullptr; gEditorReachAtSurface = false;
+    gEditorSecondNeedsExit = false; gEditorNextReach = {};
+    gEditorReachLength = gEditorReachStage = gEditorPlaceIndex = gEditorRouteRow = 0;
+    gEditorReturnLevel = 0;
+    gEditorRequested = true;
+    gEditorWorldStarted = gEditorWorldComplete = gEditorReady = gEditorInputOwned = gEditorOpening = false;
+    memset(gEditorKeys, 0, sizeof(gEditorKeys));
+    gEditorDialog = DialogNone;
+    gEditorOrbit = gEditorViewValid = gEditorCombinedValid = gEditorRefusalParked = gEditorFileCurrent = false;
+    gEditorPadMove = gEditorMouseDrag = false;
+    gEditorHelp = gEditorPointerSeen = gEditorLayoutValid = false;
+    gEditorClosing = false;
+    EditorNote("");
+    FRONTEND.mSelectedLevel = level;
+    FRONTEND.SetQuit(level);
+    return true;
+}
+extern "C" bool PortCeProjectTakeSavedReturn(char *fileNameOut, size_t capacity) {
+    if (fileNameOut && capacity) fileNameOut[0] = 0;
+    if (!gEditorSavedReturnPending) return false;
+    gEditorSavedReturnPending = false;
+    if (fileNameOut && capacity) snprintf(fileNameOut, capacity, "%s", gEditorSavedReturnFile);
+    gEditorSavedReturnFile[0] = 0;
+    return true;
+}
+extern "C" const char *PortCeProjectSavedMessage(void) { return gEditorSavedMessage; }
+extern "C" bool PortCeProjectStandaloneActive(void) { return gEditorRequested && gEditorStandalonePlay; }
 extern "C" bool PortCeEditorBeginWorld(int level, bool base) {
     if (!base) { gEditorNativeStartCount = 0; gEditorNativeStart = {}; gEditorNativeStartFlying = false; }
     if (!gEditorRequested) return false;
@@ -2441,7 +3039,7 @@ extern "C" bool PortCeEditorBeginWorld(int level, bool base) {
         char error[192];
         if (!PortCeProjectPlaybackBegin(gEditorPlayback, level, false, error, sizeof(error))) {
             fprintf(stderr, "CE editor: play test refused: %s\n", error);
-            return EditorRefuse("The draft no longer matches this map, so it cannot be previewed. Your saves are kept.");
+            return EditorRefuse(gEditorStandalonePlay ? "This mission does not match this map." : "The draft no longer matches this map, so it cannot be previewed. Your saves are kept.");
         }
     } else if (gEditorPhase == ReturnToAuthoring) {
         gEditorState.Reset();
@@ -2462,7 +3060,7 @@ extern "C" bool PortCeEditorApplyWorldObject(const char *name, size_t capacity, 
     char error[192];
     if (!PortCeProjectPlaybackApply(gEditorPlayback, name, capacity, false, &px, &py, &pz, error, sizeof(error), side)) {
         fprintf(stderr, "CE editor: play test refused: %s\n", error);
-        return EditorRefuse("The draft no longer matches this map, so it cannot be previewed. Your saves are kept.");
+        return EditorRefuse(gEditorStandalonePlay ? "This mission does not match this map." : "The draft no longer matches this map, so it cannot be previewed. Your saves are kept.");
     }
     *x = px;
     *y = py;
@@ -2506,7 +3104,7 @@ extern "C" bool PortCeEditorEndWorld(bool base) {
         char error[192];
         if (!PortCeProjectPlaybackEnd(gEditorPlayback, false, error, sizeof(error))) {
             fprintf(stderr, "CE editor: play test refused: %s\n", error);
-            return EditorRefuse("The draft no longer matches this map, so it cannot be previewed. Your saves are kept.");
+            return EditorRefuse(gEditorStandalonePlay ? "This mission does not match this map." : "The draft no longer matches this map, so it cannot be previewed. Your saves are kept.");
         }
     }
     gEditorWorldComplete = true;
@@ -2526,6 +3124,7 @@ static bool EditorParkRefusal() {
 // Every refusal here parks and returns success: the level is complete, and the first frame leaves it.
 extern "C" bool PortCeEditorAfterLoad(void) {
     if (!gEditorRequested) return true;
+    EditorInvalidateActorMap();
     if (gEditorPhase == Refused) return EditorParkRefusal();
     if (!gEditorWorldComplete || gEditorReady) {
         EditorRefuse("The map did not load the way the editor expected. Nothing was changed.");
@@ -2544,6 +3143,10 @@ extern "C" bool PortCeEditorAfterLoad(void) {
         const CeEditorPoint used = authored.enabled ? CeEditorPoint{authored.x, authored.y, authored.z} : gEditorNativeStart;
         const EditorStartFit fit = checked ? EditorPlayerStartFit(used, authored.enabled) : StartFits;
         if ((authored.enabled && gEditorNativeStartCount != 1) || fit != StartFits) {
+            if (gEditorStandalonePlay) {
+                EditorRefuse(EditorStartRefusal(fit));
+                return EditorParkRefusal();
+            }
             gEditorStartRejectedFit = fit;
             // The fully initialized world is authoritative. Return the same
             // snapshot to editing without advancing a mission tick or saving.
@@ -2559,20 +3162,70 @@ extern "C" bool PortCeEditorAfterLoad(void) {
         gEditorReachPlayerValid=gEditorReached=false; gEditorReachPilot=nullptr; gEditorReachAtSurface=false;
         gEditorPhase = Playing;
         GAME.*EditorGameAccess::PauseField() = FALSE;
-        EditorNote("Nothing from this play test is kept.");
+        EditorNote(gEditorStandalonePlay ? "Your careers are not changed." : "Nothing from this play test is kept.");
         return true;
     }
     const bool returning = gEditorPhase == ReturnToAuthoring;
     if (returning) EditorRestoreCareer();
-    for (int i = 0; i < gEditorSourceCount; ++i) {
-        CThing *actor = nullptr;
-        unsigned matches = 0;
+    memset(gEditorNameMap, 0, sizeof(gEditorNameMap));
+    int uniqueWorldNames = 0;
+    bool nameMapFull = false;
+    {
         ListIterator<CThing> things(&WORLD.GetThingNB());
         for (CThing *current = things.First(); current; current = things.Next()) {
             const char *name = current->GetName();
-            if (name && !strcmp(name, gEditorSources[i].name)) {
-                actor = current;
-                ++matches;
+            if (!name || !name[0]) continue;
+            size_t slot = EditorNameHash(name);
+            bool placed = false;
+            for (int probe = 0; probe < kEditorActorMapSize; ++probe) {
+                EditorNameSlot &bucket = gEditorNameMap[slot];
+                if (!bucket.name) {
+                    if (uniqueWorldNames >= kEditorActorMapSize - 512) {
+                        nameMapFull = true;
+                        break;
+                    }
+                    bucket.name = name;
+                    bucket.actor = current;
+                    bucket.matches = 1;
+                    ++uniqueWorldNames;
+                    placed = true;
+                    break;
+                }
+                if (!strcmp(bucket.name, name)) {
+                    bucket.actor = current;
+                    ++bucket.matches;
+                    placed = true;
+                    break;
+                }
+                slot = (slot + 1) & (kEditorActorMapSize - 1);
+            }
+            if (!placed) {
+                nameMapFull = true;
+                break;
+            }
+        }
+    }
+    for (int i = 0; i < gEditorSourceCount; ++i) {
+        CThing *actor = nullptr;
+        unsigned matches = 0;
+        if (!nameMapFull) {
+            size_t slot = EditorNameHash(gEditorSources[i].name);
+            while (gEditorNameMap[slot].name != nullptr) {
+                if (!strcmp(gEditorNameMap[slot].name, gEditorSources[i].name)) {
+                    actor = gEditorNameMap[slot].actor;
+                    matches = gEditorNameMap[slot].matches;
+                    break;
+                }
+                slot = (slot + 1) & (kEditorActorMapSize - 1);
+            }
+        } else {
+            ListIterator<CThing> things(&WORLD.GetThingNB());
+            for (CThing *current = things.First(); current; current = things.Next()) {
+                const char *name = current->GetName();
+                if (name && !strcmp(name, gEditorSources[i].name)) {
+                    actor = current;
+                    ++matches;
+                }
             }
         }
         const bool available = matches == 1 && actor && CeEditorState::Valid(Point(actor->GetPos()));
@@ -2591,8 +3244,7 @@ extern "C" bool PortCeEditorAfterLoad(void) {
         return EditorParkRefusal();
     }
     gEditorPreviousCamera = GAME.GetCurrentCamera(0);
-    if (!gEditorPreviousCamera || GAME.GetCamera(0) != gEditorPreviousCamera) {
-        gEditorPreviousCamera = nullptr;
+    if (!gEditorPreviousCamera) {
         EditorRefuse("This map starts with a camera of its own, so the editor cannot open it yet.");
         return EditorParkRefusal();
     }
@@ -2602,14 +3254,24 @@ extern "C" bool PortCeEditorAfterLoad(void) {
         EditorRefuse("There is not enough memory to open the editor.");
         return EditorParkRefusal();
     }
-    gEditorCamera->mZoom = gEditorPreviousCamera->GetZoom();
+    const float prevZoom = gEditorPreviousCamera->GetZoom();
+    gEditorCamera->mZoom = (std::isfinite(prevZoom) && prevZoom > 0.f) ? prevZoom : 1.0f;
+    GAME.SetCurrentCamera(0, gEditorCamera, false);
+    if (GAME.GetCamera(0) != gEditorCamera) {
+        CCamera *previous = gEditorPreviousCamera;
+        gEditorPreviousCamera = nullptr;
+        GAME.SetCurrentCamera(0, previous, true);
+        gEditorCamera = nullptr;
+        EditorRefuse("This map starts with a camera of its own, so the editor cannot open it yet.");
+        return EditorParkRefusal();
+    }
     gEditorOriginalPause = GAME.IsPaused() != FALSE;
     GAME.*EditorGameAccess::PauseField() = TRUE;
     GAME.*EditorGameAccess::StateField() = GAME_STATE_PLAYING;
-    GAME.SetCurrentCamera(0, gEditorCamera, false);
     gEditorReady = true;
     gEditorPhase = Authoring;
     gEditorClosing = false;
+    EditorRebuildActorMap();
     if (returning) {
         CeProjectDocument *document = gEditorPlayDocument;
         gEditorPlayDocument = nullptr;
@@ -2725,6 +3387,10 @@ void EditorUpdateReach() {
                 gEditorSecondNeedsExit = true;
             else EditorNote("Stop 1 reached. Next: Stop 2.");
         } else gEditorReached = true;
+        if (gEditorReached && gEditorStandalonePlay) {
+            EditorNote("Mission objective complete. Leave from Pause.");
+            snprintf(gEditorSavedMessage, sizeof(gEditorSavedMessage), "%s", "Mission objective complete. Leave from Pause.");
+        }
     }
 }
 void PortCeEditorFrame() {
@@ -2741,6 +3407,7 @@ void PortCeEditorFrame() {
         return;
     }
     GAME.*EditorGameAccess::PauseField() = TRUE;
+    EditorRebuildActorMap();
     if (!gEditorInputOwned) {
         if (LT.GetKeytrap()) {
             EditorNote("Another part of the game took over the controls, so the editor closed. Your saves are kept.");
@@ -2825,6 +3492,7 @@ void PortCeEditorFrame() {
     }
 }
 bool PortCeEditorKey(unsigned key, bool repeat) {
+    if (gEditorStandalonePlay) return false;
     if (PortCeEditorPlaying()) {
         if (LT.GetKeytrap() || GAME.IsPaused() || GAMEINTERFACE.IsMenuUp() || GAMEINTERFACE.mShowJoypad) return false;
         if (key == DIK_F6) {
@@ -2853,9 +3521,12 @@ void PortCeEditorRender() {
 void PortCeEditorLevelEnd() {
     if (!gEditorRequested) return;
     CeWorldViewInvalidate(CeWorldViewOwner::Editor);
-    if (gEditorReady)
+    if (gEditorReady) {
+        EditorRebuildActorMap();
         for (int i = 0; i < gEditorState.Count(); ++i)
             if (CThing *actor = LiveActor(i)) actor->MoveTo(Vector(gEditorActorStart[i]));
+    }
+    EditorInvalidateActorMap();
     if (gEditorInputOwned) {
         if (LT.GetKeytrap() == (pKeyTrapper)EditorTrap) LT.SetKeytrap(nullptr);
         if (CCONTROLLER *controller = GAME.GetController(0))
@@ -2888,6 +3559,7 @@ void PortCeEditorLevelEnd() {
     gEditorReady = false;
     gEditorOpening = false;
     gEditorViewValid = false;
+    gEditorCombinedValid = false;
     gEditorLayoutValid = false;
     gEditorOrbit = false;
     gEditorPadMove = false;
@@ -2909,16 +3581,29 @@ extern "C" void PortCeEditorCancel(void) {
     PortCeProjectPlaybackDelete(gEditorPlayback);
     gEditorPlayback = nullptr;
     gEditorPhase = Authoring;
+    gEditorStandalonePlay = false;
+    gEditorStandaloneFile[0] = 0;
     gEditorPlaySelection[0] = 0;
+    EditorInvalidateActorMap();
     gEditorState.Reset();
     gEditorSourceCount = 0;
     gEditorRequested = gEditorWorldStarted = gEditorWorldComplete = gEditorPadActive = false;
     gEditorChoosingReach = gEditorChoosingPlayerStart = gEditorHelp = false;
+    gEditorCombinedValid = false;
     gEditorLevel = -1;
 }
 extern "C" bool PortCeEditorTakeReturn(void) {
     if (!gEditorRequested) return false;
-    gEditorReturnLevel = gEditorLevel;
+    if (gEditorStandalonePlay) {
+        gEditorSavedReturnPending = true;
+        snprintf(gEditorSavedReturnFile, sizeof(gEditorSavedReturnFile), "%s", gEditorStandaloneFile);
+        gEditorNote[0] = 0;
+        gEditorReturnLevel = 0;
+    } else {
+        gEditorSavedReturnPending = false;
+        gEditorSavedReturnFile[0] = 0;
+        gEditorReturnLevel = gEditorLevel;
+    }
     PortCeEditorCancel();
     return true;
 }

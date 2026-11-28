@@ -35,7 +35,10 @@ enum CeCmdVerb
 	CE_CMD_ADVANCE,		// the march that fights on the way: AI_ONF and a go-to-point; it holds its goal once there
 	CE_CMD_HOLD,		// stay where the members are and fire: AI_ONF at the members' centre
 	CE_CMD_FALLBACK,	// a passive march to the nearest own-side safe point; Hold once it has arrived
-	CE_CMD_RELEASE		// forget the map's order: the squad's own AI state and goal from before its first order are put back
+	CE_CMD_RELEASE,		// forget the map's order: the squad's own AI state and goal from before its first order are put back
+	CE_CMD_ATTACK_TARGET,	// focus-fire lock on a hostile unit or building (tracked safely via CeEntityHandle)
+	CE_CMD_PATROL,		// 2-point loop patrol between origin and goal, fighting on the way
+	CE_CMD_PACK_MOVE	// explicit artillery pack-and-move: undeploys, marches, and holds on arrival
 };
 
 // Why a friendly squad takes no orders from the map (CE_WHY_NONE: it does).
@@ -71,6 +74,33 @@ struct CeCmdSquad
 	bool selected;			// the map's own mark (ce_cmdmap.cpp fills it): the squad is in the selection; the order layer leaves it false
 	float life;				// summed live members' armour/health
 	float maxLife;			// summed live members' maximum armour/health
+	bool air;				// every live member is an aircraft
+	bool naval;				// every live member is a naval vessel
+	CeEntityHandle targetHandle;	// hostile target handle while verb == CE_CMD_ATTACK_TARGET
+	float targetX, targetY;		// last known hostile target position
+	bool followBe;			// continuous Follow Battle Engine active
+	int waypointCount;		// queued Shift-RMB waypoints waiting behind the current leg
+	float patrolOriginX, patrolOriginY;	// anchor A when verb == CE_CMD_PATROL
+};
+
+struct CeCmdHostile
+{
+	CeEntityHandle handle;
+	int thingNumber;
+	float x, y, z;
+	float radius;
+	float life, maxLife;
+	bool building;
+	bool air;
+	bool naval;
+	bool visible;
+	char name[32];
+};
+
+struct CeCmdWaypointPoint
+{
+	float x, y;
+	int verb;
 };
 
 // Whether the map may be offered here: the ce.ini key "commander" is on and none of the replay, recording, probe or network switches is set (a test build's
@@ -125,6 +155,20 @@ bool CeCmdUnitAuthorityNow(CUnit*, CeCmdUnitAuthority*);
 void CeCmdSquadGone(const void*);
 int CeCmdUnitCollectNative(CeCmdUnitNativeRecord*, int capacity, bool* complete);
 bool CeCmdUnitGroundPoint(float x, float y, float out[3]);
+
+// RTS upgrade order-layer extensions (weak so host camera test binaries that omit ce_commander.cpp link cleanly).
+int CeCmdListHostiles(CeCmdHostile *out, int max) __attribute__((weak));
+bool CeCmdIssueAttackTarget(int ordinal, CeEntityHandle targetHandle, const char **why) __attribute__((weak));
+bool CeCmdIssuePatrol(int ordinal, float x, float y, const char **why) __attribute__((weak));
+bool CeCmdIssuePackMove(int ordinal, float x, float y, const char **why) __attribute__((weak));
+bool CeCmdAppendWaypoint(int ordinal, int verb, float x, float y, const char **why) __attribute__((weak));
+int CeCmdSquadWaypoints(int ordinal, CeCmdWaypointPoint *out, int max) __attribute__((weak));
+bool CeCmdIssueFollowBe(int ordinal, float rx, float ry, const char **why) __attribute__((weak));
+bool CeCmdNavalWater(float x, float y) __attribute__((weak));
+bool CeCmdUnitAirNavalPoint(float x, float y, bool air, bool naval, float out[3]) __attribute__((weak));
+bool CeCmdUnitFallbackPoint(float sx, float sy, bool air, bool naval, float out[3]) __attribute__((weak));
+bool CeCmdHasAnyCommandableUnit() __attribute__((weak));
+void CeCmdRallySpawnedUnit(CUnit *unit, float rx, float ry) __attribute__((weak));
 
 #endif
 

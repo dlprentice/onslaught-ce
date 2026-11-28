@@ -292,13 +292,18 @@ void CeEditorUiLay(const CeEditorUiModel &m, CeEditorUiMeasure measure, void *co
         if (x < leftSafe) x = leftSafe;
         if (x + w > m.width - kHudRight * k) x = m.width - kHudRight * k - w;
         if (x < l.margin) x = l.margin;
-        l.banner = Rect(x, l.margin, w, capH);
+        if (m.standalonePlay) {
+            l.bannerTitle = false;
+            l.banner = Rect(0.f, 0.f, 0.f, 0.f);
+        } else {
+            l.banner = Rect(x, l.margin, w, capH);
+        }
         if (m.objective[0]) {
             const float ow = Measure(measure,context,CeEditorUiSmall,m.objective)*k+2.f*capEnd;
             float ox = leftSafe;
             if (ox + ow > m.width - l.margin) ox = m.width - l.margin - ow;
             if (ox < l.margin) ox = l.margin;
-            l.objective=Rect(ox,l.banner.y+capH+12.f*k,ow,capH);
+            l.objective=Rect(ox, m.standalonePlay ? l.margin : l.banner.y+capH+12.f*k, ow, capH);
         }
     } else {
         const float rightEdge = m.width - l.margin - kCapOverhang * k;
@@ -438,7 +443,7 @@ void CeEditorUiLay(const CeEditorUiModel &m, CeEditorUiMeasure measure, void *co
         if (x < l.margin) x = l.margin;
         const float playTop = l.objective.h > 0.f ? l.objective.y + l.objective.h : l.banner.y + l.banner.h;
         const float y = m.playing ? playTop + kCapsuleGap * k : lane;
-        l.notice = Rect(x, y, w, capH);
+        l.notice = Rect(x, (m.playing && m.standalonePlay && playTop <= 0.f) ? l.margin : y, w, capH);
     }
     if (!m.playing) {
         // The player start's label badge: defaults centred below its brackets, but flips above (or to a clear side)
@@ -578,7 +583,7 @@ CeEditorUiShown CeEditorUiWhatShows(const CeEditorUiModel &m) {
     if (m.playing) {
         // The game's own screens (its pause menu, its debrief) are the game's: nothing of the editor's is drawn over them.
         if (m.gameScreen) return s;
-        s.banner = true;
+        s.banner = !m.standalonePlay;
         s.notice = m.notice && m.notice[0] && m.noticeAlpha > 0.f;
         return s;
     }
@@ -598,6 +603,48 @@ bool CeEditorUiMarkerClear(const CeEditorUiLayout &l, const CeEditorUiModel &m, 
     const float r = kMarkReach * l.scale;   // the selected ring with its ticks
     const CeEditorUiRect ring = {marker.x - r, marker.y - r, 2.f * r, 2.f * r};
     return !Covered(l, m, ring);
+}
+CeEditorUiMarkerLod CeEditorUiChooseMarkerLod(int markerCount, float scale) {
+    const float k = scale > 0.f ? scale : 1.f;
+    if (markerCount > 200) return CeEditorUiMarkerLod{8, 4.f, 8.f * k};
+    if (markerCount > 80) return CeEditorUiMarkerLod{12, 5.f, 0.f};
+    return CeEditorUiMarkerLod{16, 6.f, 0.f};
+}
+int CeEditorUiCullMarkers(const CeEditorUiLayout &l, const CeEditorUiModel &m,
+                          unsigned char *keepFlags, int capacity) {
+    if (!m.markers || m.markerCount <= 0) return 0;
+    const int n = m.markerCount;
+    const CeEditorUiMarkerLod lod = CeEditorUiChooseMarkerLod(n, l.scale);
+    enum { kGridW = 160, kGridH = 120, kGridBytes = (kGridW * kGridH + 7) / 8 };
+    unsigned char occupied[kGridBytes];
+    float cell = lod.cullCellPx;
+    if (cell > 0.f) {
+        memset(occupied, 0, sizeof(occupied));
+        const float minCellX = m.width > 0.f ? m.width / float(kGridW) : cell;
+        const float minCellY = m.height > 0.f ? m.height / float(kGridH) : cell;
+        if (minCellX > cell) cell = minCellX;
+        if (minCellY > cell) cell = minCellY;
+    }
+    int kept = 0;
+    for (int i = 0; i < n; ++i) {
+        const CeEditorUiMarker &mk = m.markers[i];
+        bool keep = CeEditorUiMarkerClear(l, m, mk);
+        if (keep && !mk.selected && cell > 0.f) {
+            int cx = int(mk.x / cell);
+            int cy = int(mk.y / cell);
+            if (cx < 0) cx = 0; else if (cx >= kGridW) cx = kGridW - 1;
+            if (cy < 0) cy = 0; else if (cy >= kGridH) cy = kGridH - 1;
+            const int bit = cy * kGridW + cx;
+            if (occupied[bit >> 3] & (1u << (bit & 7))) {
+                keep = false;
+            } else {
+                occupied[bit >> 3] |= static_cast<unsigned char>(1u << (bit & 7));
+            }
+        }
+        if (keepFlags && i < capacity) keepFlags[i] = keep ? 1 : 0;
+        if (keep) ++kept;
+    }
+    return kept;
 }
 CeEditorUiStartShown CeEditorUiStartShows(const CeEditorUiLayout &l, const CeEditorUiModel &m) {
     CeEditorUiStartShown s = {false, false};
@@ -796,6 +843,126 @@ void Prepare() {
     LT.SRS(D3DRS_ZFUNC, D3DCMP_ALWAYS);
     RENDERINFO.Apply();
 }
+struct CeEditorUiVert {
+    float x, y, z, rhw;
+    DWORD color;
+};
+struct CeEditorUiCircleTable {
+    float cosv[24];
+    float sinv[24];
+};
+CeEditorUiCircleTable gCircle8, gCircle12, gCircle16, gCircle24;
+bool gCirclesReady = false;
+void InitCircleTables() {
+    if (gCirclesReady) return;
+    const float twoPi = 6.283185307f;
+    auto fill = [&](CeEditorUiCircleTable &tbl, int n) {
+        for (int i = 0; i < n; ++i) {
+            const float a = twoPi * float(i) / float(n);
+            tbl.cosv[i] = cosf(a);
+            tbl.sinv[i] = sinf(a);
+        }
+    };
+    fill(gCircle8, 8);
+    fill(gCircle12, 12);
+    fill(gCircle16, 16);
+    fill(gCircle24, 24);
+    gCirclesReady = true;
+}
+const CeEditorUiCircleTable &CircleFor(int segs) {
+    if (segs <= 8) return gCircle8;
+    if (segs <= 12) return gCircle12;
+    if (segs <= 16) return gCircle16;
+    return gCircle24;
+}
+struct CeEditorUiTriBatch {
+    enum { kMaxVerts = 12288 };
+    CeEditorUiVert verts[kMaxVerts];
+    int count = 0;
+
+    void Flush(LPDIRECT3DDEVICE9 dev) {
+        if (count >= 3 && dev)
+            dev->DrawPrimitiveUP(D3DPT_TRIANGLELIST, unsigned(count / 3), verts, sizeof(CeEditorUiVert));
+        count = 0;
+    }
+    void AddTri(LPDIRECT3DDEVICE9 dev, const CeEditorUiVert &a, const CeEditorUiVert &b, const CeEditorUiVert &c) {
+        if (count + 3 > kMaxVerts) Flush(dev);
+        verts[count++] = a;
+        verts[count++] = b;
+        verts[count++] = c;
+    }
+    void AddRect(LPDIRECT3DDEVICE9 dev, float x, float y, float w, float h, DWORD col) {
+        if (!(w > 0.f) || !(h > 0.f)) return;
+        const CeEditorUiVert v0 = {x,     y,     0.001f, 1.f, col};
+        const CeEditorUiVert v1 = {x + w, y,     0.001f, 1.f, col};
+        const CeEditorUiVert v2 = {x,     y + h, 0.001f, 1.f, col};
+        const CeEditorUiVert v3 = {x + w, y + h, 0.001f, 1.f, col};
+        AddTri(dev, v0, v1, v2);
+        AddTri(dev, v1, v3, v2);
+    }
+    void AddSegment(LPDIRECT3DDEVICE9 dev, float x0, float y0, float x1, float y1, float t, DWORD col) {
+        const float dx = x1 - x0, dy = y1 - y0, len = sqrtf(dx * dx + dy * dy);
+        if (!(len > 0.f) || !(t > 0.f)) return;
+        const float half = t * 0.5f;
+        const float nx = (-dy / len) * half, ny = (dx / len) * half;
+        const CeEditorUiVert v0 = {x0 + nx, y0 + ny, 0.001f, 1.f, col};
+        const CeEditorUiVert v1 = {x0 - nx, y0 - ny, 0.001f, 1.f, col};
+        const CeEditorUiVert v2 = {x1 + nx, y1 + ny, 0.001f, 1.f, col};
+        const CeEditorUiVert v3 = {x1 - nx, y1 - ny, 0.001f, 1.f, col};
+        AddTri(dev, v0, v1, v2);
+        AddTri(dev, v1, v3, v2);
+    }
+    void AddRing(LPDIRECT3DDEVICE9 dev, float cx, float cy, float rMid, float t, int segs, DWORD col) {
+        if (!(rMid > 0.f) || !(t > 0.f) || segs < 3) return;
+        const int n = segs <= 8 ? 8 : (segs <= 12 ? 12 : (segs <= 16 ? 16 : 24));
+        const CeEditorUiCircleTable &tbl = CircleFor(n);
+        const float rOut = rMid + t * 0.5f;
+        const float rIn = rMid - t * 0.5f > 0.25f ? (rMid - t * 0.5f) : 0.25f;
+        for (int i = 0; i < n; ++i) {
+            const int j = (i + 1 == n) ? 0 : (i + 1);
+            const CeEditorUiVert o0 = {cx + rOut * tbl.cosv[i], cy + rOut * tbl.sinv[i], 0.001f, 1.f, col};
+            const CeEditorUiVert i0 = {cx + rIn  * tbl.cosv[i], cy + rIn  * tbl.sinv[i], 0.001f, 1.f, col};
+            const CeEditorUiVert o1 = {cx + rOut * tbl.cosv[j], cy + rOut * tbl.sinv[j], 0.001f, 1.f, col};
+            const CeEditorUiVert i1 = {cx + rIn  * tbl.cosv[j], cy + rIn  * tbl.sinv[j], 0.001f, 1.f, col};
+            AddTri(dev, o0, i0, o1);
+            AddTri(dev, i0, i1, o1);
+        }
+    }
+};
+CeEditorUiTriBatch gMarkerBatch;
+unsigned char gMarkerKeep[4096];
+
+void BeginUntextured2D() {
+    InitCircleTables();
+    gMarkerBatch.count = 0;
+    LT.STS(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1);
+    LT.STS(0, D3DTSS_COLORARG1, D3DTA_DIFFUSE);
+    LT.STS(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1);
+    LT.STS(0, D3DTSS_ALPHAARG1, D3DTA_DIFFUSE);
+    LT.SRS(D3DRS_LIGHTING, FALSE);
+    LT.SRS(D3DRS_FOGENABLE, FALSE);
+    LT.SRS(D3DRS_ALPHATESTENABLE, FALSE);
+    LT.SRS(D3DRS_ALPHABLENDENABLE, TRUE);
+    LT.SRS(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
+    LT.SRS(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
+    LT.SRS(D3DRS_ZENABLE, FALSE);
+    LT.SRS(D3DRS_ZWRITEENABLE, FALSE);
+    LT.SRS(D3DRS_ZFUNC, D3DCMP_ALWAYS);
+    LT.SRS(D3DRS_CULLMODE, D3DCULL_NONE);
+    LT.ForceFVF(D3DFVF_XYZRHW | D3DFVF_DIFFUSE);
+}
+void EndUntextured2D() {
+    LT.SRS(D3DRS_CULLMODE, D3DCULL_CCW);
+    LT.STS(0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
+    LT.STS(0, D3DTSS_COLORARG2, D3DTA_DIFFUSE);
+    LT.SetModulate(0);
+    LT.STS(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
+    LT.STS(0, D3DTSS_ALPHAARG2, D3DTA_DIFFUSE);
+    LT.STS(0, D3DTSS_ALPHAOP, D3DTOP_MODULATE);
+    LT.SRS(D3DRS_ALPHATESTENABLE, TRUE);
+    LT.SRS(D3DRS_ALPHAREF, 8);
+    Prepare();
+}
 } // namespace
 
 bool CeEditorUiRender(const CeEditorUiModel &m, CeEditorUiLayout *out) {
@@ -814,86 +981,171 @@ bool CeEditorUiRender(const CeEditorUiModel &m, CeEditorUiLayout *out) {
     Prepare();
     const float pi = 3.14159265f;
     const CeEditorUiShown shown = CeEditorUiWhatShows(m);
-    if (m.playing && !shown.banner) {
+    if (m.playing && !shown.banner && !m.standalonePlay) {
         // The game's own screen is up: nothing of the editor's.
-    } else if (shown.banner) {
-        Capsule(l.banner);
-        float x = l.banner.x + l.capsuleText;
-        if (l.bannerTitle) {
-            x = Text(x, l.banner.y + ty, kBannerTitle, kWhite);
+    } else if (m.playing) {
+        if (shown.banner) {
+            Capsule(l.banner);
+            float x = l.banner.x + l.capsuleText;
+            if (l.bannerTitle) {
+                x = Text(x, l.banner.y + ty, kBannerTitle, kWhite);
+                x += kBannerGap * k;
+            }
+            PromptPair(x, l.banner.y + ty, kResetKey, kResetAction);
             x += kBannerGap * k;
+            PromptPair(x, l.banner.y + ty, kBannerKey, kBannerAction);
         }
-        PromptPair(x, l.banner.y + ty, kResetKey, kResetAction);
-        x += kBannerGap * k;
-        PromptPair(x, l.banner.y + ty, kBannerKey, kBannerAction);
     } else {
-        // Markers: thin HUD rings on every object that can be picked; the selected one larger, yellow, with four ticks.
+        // Markers: batched untextured 2D D3D9 geometry for all object rings, player start brackets, and gamepad crosshair.
         // A dark shadow halo behind each mark keeps rings and brackets crisp against bright decks, snow or water glare.
         // A ring that would cross a panel or capsule is not drawn: the furniture never has the level's marks across it.
-        for (int i = 0; shown.markers && i < m.markerCount; ++i) {
-            const CeEditorUiMarker &marker = m.markers[i];
-            if (!CeEditorUiMarkerClear(l, m, marker)) continue;
-            if (marker.selected) {
-                const float r = 10.f * k, t = 2.f * k, st = t + 2.f * k;
-                Arc(marker.x, marker.y, r, 0.f, 2.f * pi, 24, st, kMarkShadow);
-                for (int q = 0; q < 4; ++q) {
-                    const float a = q * pi * 0.5f;
-                    Line(marker.x + (r + 2.f * k) * cosf(a), marker.y + (r + 2.f * k) * sinf(a), marker.x + (r + 6.f * k) * cosf(a),
-                         marker.y + (r + 6.f * k) * sinf(a), st, kMarkShadow);
-                }
-                Arc(marker.x, marker.y, r, 0.f, 2.f * pi, 24, t, kFocus);
-                for (int q = 0; q < 4; ++q) {
-                    const float a = q * pi * 0.5f;
-                    Line(marker.x + (r + 2.f * k) * cosf(a), marker.y + (r + 2.f * k) * sinf(a), marker.x + (r + 6.f * k) * cosf(a),
-                         marker.y + (r + 6.f * k) * sinf(a), t, kFocus);
-                }
-            } else {
-                const float t = k > 1.5f ? 2.f : 1.f;
-                Arc(marker.x, marker.y, 6.f * k, 0.f, 2.f * pi, 16, t + 2.f * k, kMarkShadow);
-                Arc(marker.x, marker.y, 6.f * k, 0.f, 2.f * pi, 16, t, kRing);
-            }
-        }
-        // The player start: four corner brackets round a small white pad, cyan as the HUD's caps, with a crisp dark-backed
-        // label badge placed clear of nearby object markers. Selected it is yellow, larger and ticked.
         const CeEditorUiStartShown start = CeEditorUiStartShows(l, m);
-        if (start.marker) {
-            const bool chosen = m.playerStartSelected;
-            const DWORD colour = chosen ? kFocus : kCap;
-            const float cx = m.playerStartX, cy = m.playerStartY, half = (chosen ? 11.f : 9.f) * k, arm = 5.f * k,
-                        t = chosen ? 2.f * k : k > 1.5f ? 2.f : 1.5f, st = t + 2.f * k, pad = 2.f * k, spad = pad + 1.f * k;
-            for (int q = 0; q < 4; ++q) {
-                const float sx = q & 1 ? 1.f : -1.f, sy = q & 2 ? 1.f : -1.f;
-                Line(cx + sx * half, cy + sy * half, cx + sx * (half - arm), cy + sy * half, st, kMarkShadow);
-                Line(cx + sx * half, cy + sy * half, cx + sx * half, cy + sy * (half - arm), st, kMarkShadow);
+        const bool showCrosshair = m.gamepad && !shown.dialog && !shown.help &&
+            (m.placingPlayerStart || CeEditorUiActiveTool(m) == CeEditorUiToolReach || CeEditorUiActiveTool(m) == CeEditorUiToolHold);
+        LPDIRECT3DDEVICE9 dev = LT.GetDevice();
+        if (dev && (shown.markers || start.marker || showCrosshair)) {
+            BeginUntextured2D();
+            if (shown.markers && m.markers && m.markerCount > 0) {
+                const CeEditorUiMarkerLod lod = CeEditorUiChooseMarkerLod(m.markerCount, k);
+                const int keepCap = int(sizeof(gMarkerKeep));
+                (void)CeEditorUiCullMarkers(l, m, gMarkerKeep, keepCap);
+                const float rUns = lod.radius * k;
+                const float tUns = k > 1.5f ? 2.f : 1.f;
+                const float stUns = tUns + 2.f * k;
+                for (int i = 0; i < m.markerCount; ++i) {
+                    const CeEditorUiMarker &marker = m.markers[i];
+                    if (marker.selected) continue;
+                    const bool keep = i < keepCap ? (gMarkerKeep[i] != 0) : CeEditorUiMarkerClear(l, m, marker);
+                    if (!keep) continue;
+                    gMarkerBatch.AddRing(dev, marker.x, marker.y, rUns, stUns, lod.segments, kMarkShadow);
+                    gMarkerBatch.AddRing(dev, marker.x, marker.y, rUns, tUns, lod.segments, kRing);
+                }
+                for (int i = 0; i < m.markerCount; ++i) {
+                    const CeEditorUiMarker &marker = m.markers[i];
+                    if (!marker.selected) continue;
+                    const bool keep = i < keepCap ? (gMarkerKeep[i] != 0) : CeEditorUiMarkerClear(l, m, marker);
+                    if (!keep) continue;
+                    const float r = 10.f * k, t = 2.f * k, st = t + 2.f * k;
+                    gMarkerBatch.AddRing(dev, marker.x, marker.y, r, st, 24, kMarkShadow);
+                    gMarkerBatch.AddSegment(dev, marker.x + (r + 2.f * k), marker.y, marker.x + (r + 6.f * k), marker.y, st, kMarkShadow);
+                    gMarkerBatch.AddSegment(dev, marker.x - (r + 2.f * k), marker.y, marker.x - (r + 6.f * k), marker.y, st, kMarkShadow);
+                    gMarkerBatch.AddSegment(dev, marker.x, marker.y + (r + 2.f * k), marker.x, marker.y + (r + 6.f * k), st, kMarkShadow);
+                    gMarkerBatch.AddSegment(dev, marker.x, marker.y - (r + 2.f * k), marker.x, marker.y - (r + 6.f * k), st, kMarkShadow);
+                    gMarkerBatch.AddRing(dev, marker.x, marker.y, r, t, 24, kFocus);
+                    gMarkerBatch.AddSegment(dev, marker.x + (r + 2.f * k), marker.y, marker.x + (r + 6.f * k), marker.y, t, kFocus);
+                    gMarkerBatch.AddSegment(dev, marker.x - (r + 2.f * k), marker.y, marker.x - (r + 6.f * k), marker.y, t, kFocus);
+                    gMarkerBatch.AddSegment(dev, marker.x, marker.y + (r + 2.f * k), marker.x, marker.y + (r + 6.f * k), t, kFocus);
+                    gMarkerBatch.AddSegment(dev, marker.x, marker.y - (r + 2.f * k), marker.x, marker.y - (r + 6.f * k), t, kFocus);
+                }
             }
-            Box(cx - spad, cy - spad, 2.f * spad, 2.f * spad, kMarkShadow);
-            for (int q = 0; chosen && q < 4; ++q) {
-                const float a = q * pi * 0.5f;
-                Line(cx + (half + 2.f * k) * cosf(a), cy + (half + 2.f * k) * sinf(a), cx + (kMarkReach * k) * cosf(a),
-                     cy + (kMarkReach * k) * sinf(a), st, kMarkShadow);
+            if (start.marker) {
+                const bool chosen = m.playerStartSelected;
+                const DWORD colour = chosen ? kFocus : kCap;
+                const float cx = m.playerStartX, cy = m.playerStartY, half = (chosen ? 11.f : 9.f) * k, arm = 5.f * k,
+                            t = chosen ? 2.f * k : k > 1.5f ? 2.f : 1.5f, st = t + 2.f * k, pad = 2.f * k, spad = pad + 1.f * k;
+                for (int q = 0; q < 4; ++q) {
+                    const float sx = q & 1 ? 1.f : -1.f, sy = q & 2 ? 1.f : -1.f;
+                    gMarkerBatch.AddSegment(dev, cx + sx * half, cy + sy * half, cx + sx * (half - arm), cy + sy * half, st, kMarkShadow);
+                    gMarkerBatch.AddSegment(dev, cx + sx * half, cy + sy * half, cx + sx * half, cy + sy * (half - arm), st, kMarkShadow);
+                }
+                gMarkerBatch.AddRect(dev, cx - spad, cy - spad, 2.f * spad, 2.f * spad, kMarkShadow);
+                if (chosen) {
+                    gMarkerBatch.AddSegment(dev, cx + (half + 2.f * k), cy, cx + (kMarkReach * k), cy, st, kMarkShadow);
+                    gMarkerBatch.AddSegment(dev, cx - (half + 2.f * k), cy, cx - (kMarkReach * k), cy, st, kMarkShadow);
+                    gMarkerBatch.AddSegment(dev, cx, cy + (half + 2.f * k), cx, cy + (kMarkReach * k), st, kMarkShadow);
+                    gMarkerBatch.AddSegment(dev, cx, cy - (half + 2.f * k), cx, cy - (kMarkReach * k), st, kMarkShadow);
+                }
+                for (int q = 0; q < 4; ++q) {
+                    const float sx = q & 1 ? 1.f : -1.f, sy = q & 2 ? 1.f : -1.f;
+                    gMarkerBatch.AddSegment(dev, cx + sx * half, cy + sy * half, cx + sx * (half - arm), cy + sy * half, t, colour);
+                    gMarkerBatch.AddSegment(dev, cx + sx * half, cy + sy * half, cx + sx * half, cy + sy * (half - arm), t, colour);
+                }
+                gMarkerBatch.AddRect(dev, cx - pad, cy - pad, 2.f * pad, 2.f * pad, kWhite);
+                if (chosen) {
+                    gMarkerBatch.AddSegment(dev, cx + (half + 2.f * k), cy, cx + (kMarkReach * k), cy, t, colour);
+                    gMarkerBatch.AddSegment(dev, cx - (half + 2.f * k), cy, cx - (kMarkReach * k), cy, t, colour);
+                    gMarkerBatch.AddSegment(dev, cx, cy + (half + 2.f * k), cx, cy + (kMarkReach * k), t, colour);
+                    gMarkerBatch.AddSegment(dev, cx, cy - (half + 2.f * k), cx, cy - (kMarkReach * k), t, colour);
+                }
             }
-            for (int q = 0; q < 4; ++q) {
-                const float sx = q & 1 ? 1.f : -1.f, sy = q & 2 ? 1.f : -1.f;
-                Line(cx + sx * half, cy + sy * half, cx + sx * (half - arm), cy + sy * half, t, colour);
-                Line(cx + sx * half, cy + sy * half, cx + sx * half, cy + sy * (half - arm), t, colour);
+            if (showCrosshair) {
+                const float mx = m.width * 0.5f, my = m.height * 0.5f, arm = 9.f * k, gap = 3.f * k, t = 1.5f * k, st = t + 2.f * k;
+                const DWORD accent = CeEditorUiActiveTool(m) == CeEditorUiToolHold ? kHold : kCap;
+                gMarkerBatch.AddSegment(dev, mx - arm, my, mx - gap, my, st, kMarkShadow);
+                gMarkerBatch.AddSegment(dev, mx + gap, my, mx + arm, my, st, kMarkShadow);
+                gMarkerBatch.AddSegment(dev, mx, my - arm, mx, my - gap, st, kMarkShadow);
+                gMarkerBatch.AddSegment(dev, mx, my + gap, mx, my + arm, st, kMarkShadow);
+                gMarkerBatch.AddSegment(dev, mx - arm, my, mx - gap, my, t, accent);
+                gMarkerBatch.AddSegment(dev, mx + gap, my, mx + arm, my, t, accent);
+                gMarkerBatch.AddSegment(dev, mx, my - arm, mx, my - gap, t, accent);
+                gMarkerBatch.AddSegment(dev, mx, my + gap, mx, my + arm, t, accent);
             }
-            Box(cx - pad, cy - pad, 2.f * pad, 2.f * pad, kWhite);
-            for (int q = 0; chosen && q < 4; ++q) {
-                const float a = q * pi * 0.5f;
-                Line(cx + (half + 2.f * k) * cosf(a), cy + (half + 2.f * k) * sinf(a), cx + (kMarkReach * k) * cosf(a),
-                     cy + (kMarkReach * k) * sinf(a), t, colour);
+            gMarkerBatch.Flush(dev);
+            EndUntextured2D();
+        } else {
+            for (int i = 0; shown.markers && i < m.markerCount; ++i) {
+                const CeEditorUiMarker &marker = m.markers[i];
+                if (!CeEditorUiMarkerClear(l, m, marker)) continue;
+                if (marker.selected) {
+                    const float r = 10.f * k, t = 2.f * k, st = t + 2.f * k;
+                    Arc(marker.x, marker.y, r, 0.f, 2.f * pi, 24, st, kMarkShadow);
+                    for (int q = 0; q < 4; ++q) {
+                        const float a = q * pi * 0.5f;
+                        Line(marker.x + (r + 2.f * k) * cosf(a), marker.y + (r + 2.f * k) * sinf(a), marker.x + (r + 6.f * k) * cosf(a),
+                             marker.y + (r + 6.f * k) * sinf(a), st, kMarkShadow);
+                    }
+                    Arc(marker.x, marker.y, r, 0.f, 2.f * pi, 24, t, kFocus);
+                    for (int q = 0; q < 4; ++q) {
+                        const float a = q * pi * 0.5f;
+                        Line(marker.x + (r + 2.f * k) * cosf(a), marker.y + (r + 2.f * k) * sinf(a), marker.x + (r + 6.f * k) * cosf(a),
+                             marker.y + (r + 6.f * k) * sinf(a), t, kFocus);
+                    }
+                } else {
+                    const float t = k > 1.5f ? 2.f : 1.f;
+                    Arc(marker.x, marker.y, 6.f * k, 0.f, 2.f * pi, 16, t + 2.f * k, kMarkShadow);
+                    Arc(marker.x, marker.y, 6.f * k, 0.f, 2.f * pi, 16, t, kRing);
+                }
             }
-            if (start.label) Badge(l.start, kCeEditorUiStartLabel, colour, chosen ? kFocus : kWhite, l.lineHeight);
+            if (start.marker) {
+                const bool chosen = m.playerStartSelected;
+                const DWORD colour = chosen ? kFocus : kCap;
+                const float cx = m.playerStartX, cy = m.playerStartY, half = (chosen ? 11.f : 9.f) * k, arm = 5.f * k,
+                            t = chosen ? 2.f * k : k > 1.5f ? 2.f : 1.5f, st = t + 2.f * k, pad = 2.f * k, spad = pad + 1.f * k;
+                for (int q = 0; q < 4; ++q) {
+                    const float sx = q & 1 ? 1.f : -1.f, sy = q & 2 ? 1.f : -1.f;
+                    Line(cx + sx * half, cy + sy * half, cx + sx * (half - arm), cy + sy * half, st, kMarkShadow);
+                    Line(cx + sx * half, cy + sy * half, cx + sx * half, cy + sy * (half - arm), st, kMarkShadow);
+                }
+                Box(cx - spad, cy - spad, 2.f * spad, 2.f * spad, kMarkShadow);
+                for (int q = 0; chosen && q < 4; ++q) {
+                    const float a = q * pi * 0.5f;
+                    Line(cx + (half + 2.f * k) * cosf(a), cy + (half + 2.f * k) * sinf(a), cx + (kMarkReach * k) * cosf(a),
+                         cy + (kMarkReach * k) * sinf(a), st, kMarkShadow);
+                }
+                for (int q = 0; q < 4; ++q) {
+                    const float sx = q & 1 ? 1.f : -1.f, sy = q & 2 ? 1.f : -1.f;
+                    Line(cx + sx * half, cy + sy * half, cx + sx * (half - arm), cy + sy * half, t, colour);
+                    Line(cx + sx * half, cy + sy * half, cx + sx * half, cy + sy * (half - arm), t, colour);
+                }
+                Box(cx - pad, cy - pad, 2.f * pad, 2.f * pad, kWhite);
+                for (int q = 0; chosen && q < 4; ++q) {
+                    const float a = q * pi * 0.5f;
+                    Line(cx + (half + 2.f * k) * cosf(a), cy + (half + 2.f * k) * sinf(a), cx + (kMarkReach * k) * cosf(a),
+                         cy + (kMarkReach * k) * sinf(a), t, colour);
+                }
+            }
+            if (showCrosshair) {
+                const float mx = m.width * 0.5f, my = m.height * 0.5f, arm = 9.f * k, gap = 3.f * k, t = 1.5f * k, st = t + 2.f * k;
+                const DWORD accent = CeEditorUiActiveTool(m) == CeEditorUiToolHold ? kHold : kCap;
+                Line(mx - arm, my, mx - gap, my, st, kMarkShadow); Line(mx + gap, my, mx + arm, my, st, kMarkShadow);
+                Line(mx, my - arm, mx, my - gap, st, kMarkShadow); Line(mx, my + gap, mx, my + arm, st, kMarkShadow);
+                Line(mx - arm, my, mx - gap, my, t, accent); Line(mx + gap, my, mx + arm, my, t, accent);
+                Line(mx, my - arm, mx, my - gap, t, accent); Line(mx, my + gap, mx, my + arm, t, accent);
+            }
         }
-        // In gamepad placement mode, show a subtle centre crosshair where A places the point.
-        if (m.gamepad && !shown.dialog && !shown.help &&
-            (m.placingPlayerStart || CeEditorUiActiveTool(m) == CeEditorUiToolReach || CeEditorUiActiveTool(m) == CeEditorUiToolHold)) {
-            const float mx = m.width * 0.5f, my = m.height * 0.5f, arm = 9.f * k, gap = 3.f * k, t = 1.5f * k, st = t + 2.f * k;
-            const DWORD accent = CeEditorUiActiveTool(m) == CeEditorUiToolHold ? kHold : kCap;
-            Line(mx - arm, my, mx - gap, my, st, kMarkShadow); Line(mx + gap, my, mx + arm, my, st, kMarkShadow);
-            Line(mx, my - arm, mx, my - gap, st, kMarkShadow); Line(mx, my + gap, mx, my + arm, st, kMarkShadow);
-            Line(mx - arm, my, mx - gap, my, t, accent); Line(mx + gap, my, mx + arm, my, t, accent);
-            Line(mx, my - arm, mx, my - gap, t, accent); Line(mx, my + gap, mx, my + arm, t, accent);
+        if (start.marker && start.label) {
+            const bool chosen = m.playerStartSelected;
+            Badge(l.start, kCeEditorUiStartLabel, chosen ? kFocus : kCap, chosen ? kFocus : kWhite, l.lineHeight);
         }
         Capsule(l.title);
         float x = l.title.x + l.capsuleText;
@@ -977,18 +1229,46 @@ bool CeEditorUiRender(const CeEditorUiModel &m, CeEditorUiLayout *out) {
             PromptPair(hx, l.hint.y + ty, keyLabel, kCeEditorUiToolNotes[l.hintTool]);
         }
     }
-    if (m.objective[0] && (shown.title || shown.banner) && !shown.dialog && !shown.help) {
+    if (m.objective[0] && (shown.title || shown.banner || (m.playing && m.standalonePlay && !m.gameScreen)) && !shown.dialog && !shown.help) {
+        LPDIRECT3DDEVICE9 stopDev = LT.GetDevice();
+        bool drawStop[2] = {false, false};
         for (int stop = 0; stop < 2; ++stop) {
             const bool visible = stop ? m.secondMarker : m.reachMarker;
             const float cx = stop ? m.secondX : m.reachX, cy = stop ? m.secondY : m.reachY;
-            if (!visible || m.playing || !CeEditorUiMarkerClear(l, m, {cx, cy, false})) continue;
+            drawStop[stop] = visible && !m.playing && CeEditorUiMarkerClear(l, m, {cx, cy, false});
+        }
+        if ((drawStop[0] || drawStop[1]) && stopDev) {
+            BeginUntextured2D();
+            for (int stop = 0; stop < 2; ++stop) {
+                if (!drawStop[stop]) continue;
+                const float cx = stop ? m.secondX : m.reachX, cy = stop ? m.secondY : m.reachY;
+                const bool hold = stop ? m.secondHold : m.reachHold;
+                const DWORD accent = hold ? kHold : kCap;
+                const float r = kStopDiamond * k, t = 2.f * k, st = t + 2.f * k;
+                gMarkerBatch.AddSegment(stopDev, cx, cy - r, cx + r, cy, st, kMarkShadow);
+                gMarkerBatch.AddSegment(stopDev, cx + r, cy, cx, cy + r, st, kMarkShadow);
+                gMarkerBatch.AddSegment(stopDev, cx, cy + r, cx - r, cy, st, kMarkShadow);
+                gMarkerBatch.AddSegment(stopDev, cx - r, cy, cx, cy - r, st, kMarkShadow);
+                gMarkerBatch.AddSegment(stopDev, cx, cy - r, cx + r, cy, t, accent);
+                gMarkerBatch.AddSegment(stopDev, cx + r, cy, cx, cy + r, t, accent);
+                gMarkerBatch.AddSegment(stopDev, cx, cy + r, cx - r, cy, t, accent);
+                gMarkerBatch.AddSegment(stopDev, cx - r, cy, cx, cy - r, t, accent);
+            }
+            gMarkerBatch.Flush(stopDev);
+            EndUntextured2D();
+        }
+        for (int stop = 0; stop < 2; ++stop) {
+            if (!drawStop[stop]) continue;
+            const float cx = stop ? m.secondX : m.reachX, cy = stop ? m.secondY : m.reachY;
             const bool hold = stop ? m.secondHold : m.reachHold;
             const DWORD accent = hold ? kHold : kCap;
-            const float r = kStopDiamond * k, t = 2.f * k, st = t + 2.f * k;
-            Line(cx, cy - r, cx + r, cy, st, kMarkShadow); Line(cx + r, cy, cx, cy + r, st, kMarkShadow);
-            Line(cx, cy + r, cx - r, cy, st, kMarkShadow); Line(cx - r, cy, cx, cy - r, st, kMarkShadow);
-            Line(cx, cy - r, cx + r, cy, t, accent); Line(cx + r, cy, cx, cy + r, t, accent);
-            Line(cx, cy + r, cx - r, cy, t, accent); Line(cx - r, cy, cx, cy - r, t, accent);
+            if (!stopDev) {
+                const float r = kStopDiamond * k, t = 2.f * k, st = t + 2.f * k;
+                Line(cx, cy - r, cx + r, cy, st, kMarkShadow); Line(cx + r, cy, cx, cy + r, st, kMarkShadow);
+                Line(cx, cy + r, cx - r, cy, st, kMarkShadow); Line(cx - r, cy, cx, cy - r, st, kMarkShadow);
+                Line(cx, cy - r, cx + r, cy, t, accent); Line(cx + r, cy, cx, cy + r, t, accent);
+                Line(cx, cy + r, cx - r, cy, t, accent); Line(cx - r, cy, cx, cy - r, t, accent);
+            }
             if (m.routeLength == 2) {
                 Prepare();
                 Centred(cx, cy - l.lineHeight * 0.5f, stop ? "2" : "1", kWhite);

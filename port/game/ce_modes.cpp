@@ -27,6 +27,8 @@ const struct { CeMode a, b; } kCompatible[] = {
 	{CE_MODE_LIVING_SANDBOX, CE_MODE_PLAY_UNIT},
 	{CE_MODE_FLAGSHIP_DUEL, CE_MODE_COMMANDER},
 	{CE_MODE_FLAGSHIP_DUEL, CE_MODE_PLAY_UNIT},
+	{CE_MODE_TEST_BENCH, CE_MODE_COMMANDER},
+	{CE_MODE_TEST_BENCH, CE_MODE_PLAY_UNIT},
 };
 
 bool Valid(CeMode mode) { return mode > CE_MODE_NONE && mode < CE_MODE_COUNT; }
@@ -43,6 +45,7 @@ bool CeModeIsCareerFenced(CeMode mode)
 	case CE_MODE_LIVING_SANDBOX:
 	case CE_MODE_FLAGSHIP_DUEL:
 	case CE_MODE_ONLINE_MATCH:
+	case CE_MODE_TEST_BENCH:
 		return true;
 	default:
 		return false;

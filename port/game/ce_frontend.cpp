@@ -99,6 +99,7 @@ void	PortCeNetShutdown();
 bool	PortCeNetOpenOnEntry();
 WCHAR	*PortCeNetTitle();					// the network page's own title
 extern "C" int PortCeOnlineUiActive(void) __attribute__((weak));
+extern "C" void PortCeMapPreviewClear(void) __attribute__((weak));
 
 #endif
 //*********************************************************************************
@@ -402,14 +403,52 @@ public:
 };
 
 // An installed Map Editor map row: asks the game's level text table for its localized mission name with level code
-// (2.01 keeps its own prototype title, since retail aliases 201 to 200's text).
+// (2.01 keeps its own prototype title, since retail aliases 201 to 200's text). Unbound slots hide like catalogue rows.
 class CCeEditorMapItem : public CCeMenuItem
 {
 public:
-	CCeEditorMapItem(const WCHAR *fallback, int action, int level) : CCeMenuItem(fallback, action), mLevel(level) { mShown[0] = 0; }
+	CCeEditorMapItem(const WCHAR *fallback, int action, int level)
+		: CCeMenuItem(fallback ? fallback : mFallback, action), mLevel(level), mBound(level > 0)
+	{
+		mFallback[0] = 0;
+		mShown[0] = 0;
+	}
+
+	void Bind(int level, const char *code, const char *name)
+	{
+		mLevel = level;
+		mBound = level > 0;
+		mShown[0] = 0;
+		char buf[64] = "";
+		if (level == 201)
+			snprintf(buf, sizeof(buf), "2.01 - Aquila Prototype");
+		else if (code && *code && name && *name)
+			snprintf(buf, sizeof(buf), "%s - %s", code, name);
+		else if (code && *code)
+			snprintf(buf, sizeof(buf), "Map %s", code);
+		else if (level > 0)
+			snprintf(buf, sizeof(buf), "Map %d", level);
+		Widen(mFallback, int(sizeof(mFallback) / sizeof(*mFallback)), buf);
+		mCeText = mFallback;
+	}
+
+	void Clear()
+	{
+		mLevel = 0;
+		mBound = false;
+		mFallback[0] = 0;
+		mShown[0] = 0;
+		mCeText = mFallback;
+	}
+
+	virtual BOOL IsEnabled() { return mBound; }
+	virtual int GetHeight() { return mBound ? 20 : 0; }
+	virtual void Render(float x, float y, BOOL selected) { if (mBound) CMenuItem::Render(x, y, selected); }
 
 	virtual WCHAR	*GetText()
 	{
+		if (!mBound)
+			return mFallback;
 		if (mLevel == 201)
 			return CCeMenuItem::GetText();
 		const WCHAR *name = CFrontEndText::GetLevelName(mLevel);
@@ -426,6 +465,8 @@ public:
 	}
 
 	int		mLevel;
+	bool	mBound;
+	WCHAR	mFallback[64];
 	WCHAR	mShown[64];
 };
 
@@ -756,7 +797,7 @@ public:
 		{
 			const SCeHint &hint = *(const SCeHint *)((const char *)mHints + mList->mSelected * mStride);
 			const float first = y + 20.f + line * 0.5f;
-			float ty = first + line * Lines(font, hint.mHelp, first, kCream);
+			float ty = first + (hint.mHelp ? line * Lines(font, hint.mHelp, first, kCream) : 0.f);
 			if (hint.mExtra)
 			{
 				if ((mExtra == EXTRA_FIXED) && (ty < first + line * 2.f))
@@ -783,6 +824,8 @@ public:
 	// ending at y, when up, and not above floor); returns the number of lines.
 	static int	Lines(CDXBitmapFont *font, const WCHAR *text, float y, DWORD colour, bool up = false, float floor = 0.f, float width = 420.f)
 	{
+		if (!text || !*text)
+			return 0;
 		static SWordWrapFill fill;
 		static WCHAR buf[400];
 		static WCHAR wrapped[40][100];
@@ -876,7 +919,12 @@ enum ECeAction
 	CEA_PAGE_EDITOR,
 	CEA_PAGE_MUSEUM = 126,
 	CEA_PAGE_LABS = 127,
+	CEA_PAGE_MY_MISSIONS = 128,
 	CEA_EDITOR_FIRST = 200,
+	CEA_EDITOR_GROUP_FIRST = 220,
+	CEA_EDITOR_MAP_FIRST = 240,
+	CEA_MY_MISSION_FIRST = 260,
+	CEA_MY_MISSION_TURN = 268,
 #ifdef CE_NETWORK_OFF
 	CEA_TIPS = 125
 #else
@@ -901,15 +949,17 @@ enum ECePage
 	CEP_CATALOGUE_ITEMS,
 	CEP_CATALOGUE_FIND,
 	CEP_LABS,
+	CEP_EDITOR_MAPS,
+	CEP_MY_MISSIONS,
 	CEP_COUNT
 };
-static const int	kCeParent[CEP_COUNT] = {-1, CEP_HUB, CEP_HUB, CEP_HUB, CEP_HUB, CEP_HELP, CEP_HUB, CEP_HUB, CEP_HUB, CEP_CATALOGUE, CEP_CATALOGUE_ITEMS, CEP_HUB};
+static const int	kCeParent[CEP_COUNT] = {-1, CEP_HUB, CEP_HUB, CEP_HUB, CEP_HUB, CEP_HELP, CEP_HUB, CEP_HUB, CEP_HUB, CEP_CATALOGUE, CEP_CATALOGUE_ITEMS, CEP_HUB, CEP_EDITOR, CEP_EDITOR};
 // The title bar's text while one of Help & Info's boxes is up, in the order of CEBT_*.
 enum { CEBT_TIPS = 1, CEBT_UPDATES, CEBT_ABOUT, CEBT_THANKS };
 static WCHAR		kBoxTitles[4][24] = {L"Controls & Tips", L"Updates", L"About Onslaught CE", L"Special Thanks"};
 static WCHAR		kCeTitles[CEP_COUNT][24] = {L"Onslaught CE", L"Bonus Levels", L"CE Settings", L"Cheats", L"Help & Info",
 												L"What's Coming", L"Map Editor", L"Museum", L"Catalogue", L"Catalogue", L"Find by name",
-												L"Experimental Features"};
+												L"Experimental Features", L"Map Editor", L"My Missions"};
 
 // A row: its label, what it does, and its hint (the font has no underscore, so a setting's
 // ce.ini name is left to the README).
@@ -945,22 +995,35 @@ static const SCeRow	kMuseumRows[] = {
 };
 static const int kMuseumRowCount = int(sizeof(kMuseumRows) / sizeof(kMuseumRows[0]));
 
-// The first native authoring slice offers a bounded set of installed single-player maps.
-// A missing map or unsupported placement set is refused during load and returns here without career writes.
-static const int kEditorLevels[] = {221, 100, 110, 201};
-static const SCeRow kEditorRows[] = {
-    {L"Map 2.21", CEA_EDITOR_FIRST + 0, {L"Move objects and play your changes.", L"Your careers are not changed."}},
-    {L"Map 1.00", CEA_EDITOR_FIRST + 1, {L"Move objects and play your changes.", L"Your careers are not changed."}},
-    {L"Map 1.10", CEA_EDITOR_FIRST + 2, {L"Move objects and play your changes.", L"Your careers are not changed."}},
-    {L"2.01 - Aquila Prototype", CEA_EDITOR_FIRST + 3, {L"Move objects and play your changes.", L"Your careers are not changed."}},
+// Map Editor landing page: "My Missions" saved-project launcher + all installed single-player maps grouped by
+// Episode 1..8 and Bonus Maps (49 levels total; missing maps are filtered by PortCeEditorListLevels).
+enum { CE_EDITOR_GROUP_COUNT = 9, CE_EDITOR_MAP_SLOTS = 12, CE_MY_MISSION_SLOTS = 8, CE_MY_MISSION_CAP = 64 };
+static const SCeRow kEditorLandingRows[] = {
+	{L"My Missions", CEA_PAGE_MY_MISSIONS, {L"Play your saved custom missions directly.", L"Your careers are not changed."}},
+	{L"Episode 1", CEA_EDITOR_GROUP_FIRST + 0, {L"Browse and edit Episode 1 campaign maps.", L"Your careers are not changed."}},
+	{L"Episode 2", CEA_EDITOR_GROUP_FIRST + 1, {L"Browse and edit Episode 2 campaign maps.", L"Your careers are not changed."}},
+	{L"Episode 3", CEA_EDITOR_GROUP_FIRST + 2, {L"Browse and edit Episode 3 campaign maps.", L"Your careers are not changed."}},
+	{L"Episode 4", CEA_EDITOR_GROUP_FIRST + 3, {L"Browse and edit Episode 4 campaign maps.", L"Your careers are not changed."}},
+	{L"Episode 5", CEA_EDITOR_GROUP_FIRST + 4, {L"Browse and edit Episode 5 campaign maps.", L"Your careers are not changed."}},
+	{L"Episode 6", CEA_EDITOR_GROUP_FIRST + 5, {L"Browse and edit Episode 6 campaign maps.", L"Your careers are not changed."}},
+	{L"Episode 7", CEA_EDITOR_GROUP_FIRST + 6, {L"Browse and edit Episode 7 campaign maps.", L"Your careers are not changed."}},
+	{L"Episode 8", CEA_EDITOR_GROUP_FIRST + 7, {L"Browse and edit Episode 8 campaign maps.", L"Your careers are not changed."}},
+	{L"Bonus Maps", CEA_EDITOR_GROUP_FIRST + 8, {L"Edit single-player bonus and race maps.", L"Your careers are not changed."}},
 };
-static const int kEditorMapCount = int(sizeof(kEditorLevels) / sizeof(kEditorLevels[0]));
+static const int kEditorLandingCount = int(sizeof(kEditorLandingRows) / sizeof(kEditorLandingRows[0]));
+static WCHAR kEditorGroupTitles[CE_EDITOR_GROUP_COUNT][24] = {
+	L"Episode 1", L"Episode 2", L"Episode 3", L"Episode 4", L"Episode 5",
+	L"Episode 6", L"Episode 7", L"Episode 8", L"Bonus Maps"
+};
+static const SCeHint kEditorMapSlotHint = {L"Move objects, waypoints or start, and play your changes.", L"Your careers are not changed."};
+static const WCHAR kMyMissionsEmptyNote[] = L"No saved missions yet. Save in Map Editor (Ctrl+S).";
 
 // The rows and pages that are unfinished features: offered, and acted on, only with the feature's ce.ini line set to 1 under [Experimental]
 // (PortCeExperimental): map_editor for the Map Editor and its map pages, museum for the Museum and its two ways in.
 static const char	*ExperimentalMode(int action)
 {
-	if ((action == CEA_PAGE_EDITOR) || ((action >= CEA_EDITOR_FIRST) && (action < CEA_EDITOR_FIRST + kEditorMapCount)))
+	if ((action == CEA_PAGE_EDITOR) || (action == CEA_PAGE_MY_MISSIONS) ||
+		((action >= CEA_EDITOR_FIRST) && (action <= CEA_MY_MISSION_TURN)))
 		return "map_editor";
 	if ((action == CEA_MUSEUM) || (action == CEA_MUSEUM_VISIT) || (action == CEA_PAGE_MUSEUM))
 		return "museum";
@@ -1257,8 +1320,11 @@ static_assert(CEA_MUSEUM < CEA_MUSEUM_VISIT && CEA_MUSEUM_VISIT < CEA_EXTRAS && 
 static_assert(CEA_PAGE_BONUS < CEA_PAGE_SETTINGS && CEA_PAGE_SETTINGS < CEA_PAGE_CHEATS && CEA_PAGE_CHEATS < CEA_PAGE_HELP &&
               CEA_PAGE_HELP < CEA_PAGE_EDITOR && CEA_PAGE_EDITOR < CEA_TIPS && CEA_TIPS < CEA_PAGE_MUSEUM && CEA_PAGE_MUSEUM < CEA_PAGE_LABS,
               "page and tips actions must not collide");
-static_assert(CEA_PAGE_LABS < CEA_EDITOR_FIRST, "page actions must not collide with editor map actions");
-static_assert(CEA_EDITOR_FIRST + kEditorMapCount <= CEA_CATALOGUE, "editor map actions must not collide with catalogue actions");
+static_assert(CEA_PAGE_LABS < CEA_PAGE_MY_MISSIONS && CEA_PAGE_MY_MISSIONS < CEA_EDITOR_FIRST, "page actions must not collide with editor map actions");
+static_assert(CEA_EDITOR_GROUP_FIRST + CE_EDITOR_GROUP_COUNT <= CEA_EDITOR_MAP_FIRST &&
+              CEA_EDITOR_MAP_FIRST + CE_EDITOR_MAP_SLOTS <= CEA_MY_MISSION_FIRST &&
+              CEA_MY_MISSION_FIRST + CE_MY_MISSION_SLOTS <= CEA_MY_MISSION_TURN &&
+              CEA_MY_MISSION_TURN < CEA_CATALOGUE, "editor map and my-mission actions must not collide with catalogue actions");
 static_assert(CEA_CATALOGUE < CEA_CAT_MODELS && CEA_CAT_MODELS + CE_CATALOGUE_GROUPS <= CEA_CAT_TURN &&
               CEA_CAT_TURN < CEA_CAT_ENTRY && CEA_CAT_ENTRY + CE_CATALOGUE_SLOTS <= CEA_CAT_FIND &&
               CEA_CAT_FIND < CEA_CAT_CLEAR && CEA_CAT_CLEAR < CEA_CAT_FIELD &&
@@ -1757,11 +1823,7 @@ public:
 			list->AddItem(new (MEMTYPE_MENUITEM) CCeMenuItem(kPlanLabels[i], CEA_PLAN_FIRST + i));
 		list->AddItem(new (MEMTYPE_MENUITEM) CCeBack(list, mPlanHints, int(sizeof(SCeHint)), CE_NUM_PLANS, NULL));
 		mLists.Append(list);
-		list = NewList(CEP_EDITOR);		// reached only from the Map Editor row, which the hub offers only on yes
-		for (int i = 0; i < kEditorMapCount; i++)
-			list->AddItem(new (MEMTYPE_MENUITEM) CCeEditorMapItem(kEditorRows[i].mLabel, kEditorRows[i].mAction, kEditorLevels[i]));
-		list->AddItem(new (MEMTYPE_MENUITEM) CCeBack(list, &kEditorRows[0].mHint, int(sizeof(SCeRow)), kEditorMapCount, NULL));
-		mLists.Append(list);
+		AddPage(CEP_EDITOR, kEditorLandingRows, kEditorLandingCount);		// reached only from the Map Editor row, which the hub offers only on yes
 		AddPage(CEP_MUSEUM, kMuseumRows, kMuseumRowCount);		// reached only from the Museum row, which the hub offers only with the museum on
 		memset(mCategoryHints, 0, sizeof(mCategoryHints));
 		{
@@ -1798,6 +1860,27 @@ public:
 			labs->AddItem(new (MEMTYPE_MENUITEM) CCeLabSwitch(mLabs[i]));
 		labs->AddItem(new (MEMTYPE_MENUITEM) CCeBack(labs, &mLabs[0].mHint, int(sizeof(SCeLab)), mLabCount, kLabsNote));
 		mLists.Append(labs);
+		mEditorCatalogCount = 0;
+		mEditorGroupActive = 1;
+		mEditorMapCount = 0;
+		memset(mEditorMapLevels, 0, sizeof(mEditorMapLevels));
+		for (int i = 0; i < CE_EDITOR_MAP_SLOTS; ++i)
+			mEditorMapHints[i] = kEditorMapSlotHint;
+		CMenuOptionsList *editorMaps = NewList(CEP_EDITOR_MAPS);
+		for (int i = 0; i < CE_EDITOR_MAP_SLOTS; ++i)
+			editorMaps->AddItem(mEditorMapRows[i] = new (MEMTYPE_MENUITEM) CCeEditorMapItem(NULL, CEA_EDITOR_MAP_FIRST + i, 0));
+		editorMaps->AddItem(new (MEMTYPE_MENUITEM) CCeBack(editorMaps, mEditorMapHints, int(sizeof(SCeHint)), CE_EDITOR_MAP_SLOTS, NULL));
+		mLists.Append(editorMaps);
+		mSavedMissionCount = 0;
+		mSavedMissionPage = 0;
+		memset(mSavedMissionHintText, 0, sizeof(mSavedMissionHintText));
+		memset(mSavedMissionHints, 0, sizeof(mSavedMissionHints));
+		CMenuOptionsList *myMissions = NewList(CEP_MY_MISSIONS);
+		for (int i = 0; i < CE_MY_MISSION_SLOTS; ++i)
+			myMissions->AddItem(mMyMissionRows[i] = new (MEMTYPE_MENUITEM) CCeCatalogueRow(CEA_MY_MISSION_FIRST + i));
+		myMissions->AddItem(mMyMissionMore = new (MEMTYPE_MENUITEM) CCeCatalogueRow(CEA_MY_MISSION_TURN));
+		myMissions->AddItem(mMyMissionBack = new (MEMTYPE_MENUITEM) CCeBack(myMissions, mSavedMissionHints, int(sizeof(SCeHint)), CE_MY_MISSION_SLOTS + 1, kMyMissionsEmptyNote));
+		mLists.Append(myMissions);
 	}
 
 	// The pages' rows as this process offers them (the constructor fills them in).
@@ -1814,6 +1897,146 @@ public:
 	CCeCatalogueField *mCatalogField;
 	SCeHint mCategoryHints[CE_CATALOGUE_GROUPS]; int mCatalogueGroupChosen;	// the category row a CEA_CAT_MODELS action came from
 	bool mFindMouseRender = false;
+	CCeEditorMapItem *mEditorMapRows[CE_EDITOR_MAP_SLOTS];
+	SCeHint mEditorMapHints[CE_EDITOR_MAP_SLOTS];
+	CeEditorLevelEntry mEditorCatalog[CeEditorLevelCatalogMax];
+	int mEditorCatalogCount, mEditorGroupActive, mEditorMapCount, mEditorMapLevels[CE_EDITOR_MAP_SLOTS];
+	CCeCatalogueRow *mMyMissionRows[CE_MY_MISSION_SLOTS], *mMyMissionMore;
+	CCeBack *mMyMissionBack;
+	CeSavedMissionEntry mSavedMissions[CE_MY_MISSION_CAP];
+	WCHAR mSavedMissionHintText[CE_MY_MISSION_SLOTS + 1][96];
+	SCeHint mSavedMissionHints[CE_MY_MISSION_SLOTS + 1];
+	int mSavedMissionCount, mSavedMissionPage;
+	void LoadEditorCatalog()
+	{
+		mEditorCatalogCount = PortCeEditorListLevels(mEditorCatalog, CeEditorLevelCatalogMax);
+		if (mEditorCatalogCount < 0)
+			mEditorCatalogCount = 0;
+	}
+	bool OpenEditorGroup(int group, int highlightLevel)
+	{
+		if (group < 1 || group > CE_EDITOR_GROUP_COUNT)
+			return false;
+		mEditorGroupActive = group;
+		mEditorMapCount = 0;
+		int selectRow = 0;
+		for (int i = 0; i < CE_EDITOR_MAP_SLOTS; ++i)
+		{
+			mEditorMapLevels[i] = 0;
+			mEditorMapRows[i]->Clear();
+		}
+		for (int i = 0; i < mEditorCatalogCount && mEditorMapCount < CE_EDITOR_MAP_SLOTS; ++i)
+		{
+			const CeEditorLevelEntry &e = mEditorCatalog[i];
+			if (!e.installed || e.group != group)
+				continue;
+			mEditorMapLevels[mEditorMapCount] = e.level;
+			mEditorMapRows[mEditorMapCount]->Bind(e.level, e.code, e.name);
+			if (highlightLevel > 0 && e.level == highlightLevel)
+				selectRow = mEditorMapCount;
+			++mEditorMapCount;
+		}
+		if (mEditorMapCount == 0)
+			return false;
+		OpenPage(CEP_EDITOR_MAPS);
+		mLists.At(CEP_EDITOR_MAPS)->mSelected = selectRow;
+		return true;
+	}
+	void LoadSavedMissions()
+	{
+		char err[192] = "";
+		const int n = PortCeProjectListSaved(mSavedMissions, CE_MY_MISSION_CAP, err, sizeof(err));
+		mSavedMissionCount = n > 0 ? n : 0;
+		mSavedMissionPage = 0;
+	}
+	void BindSavedMissions(int page)
+	{
+		const int pages = mSavedMissionCount > 0 ? (mSavedMissionCount + CE_MY_MISSION_SLOTS - 1) / CE_MY_MISSION_SLOTS : 1;
+		if (page < 0 || page >= pages)
+			page = 0;
+		mSavedMissionPage = page;
+		const int base = page * CE_MY_MISSION_SLOTS;
+		for (int i = 0; i < CE_MY_MISSION_SLOTS; ++i)
+		{
+			const int idx = base + i;
+			if (idx < mSavedMissionCount)
+			{
+				const CeSavedMissionEntry &e = mSavedMissions[idx];
+				const char *label = e.title[0] ? e.title : e.fileName;
+				mMyMissionRows[i]->Bind(label);
+				char hint[96];
+				if (!e.levelInstalled)
+					snprintf(hint, sizeof(hint), "Map %d.%02d (not installed). %d object%s.",
+							 e.level / 100, e.level % 100, e.objectCount, e.objectCount == 1 ? "" : "s");
+				else if (e.stopCount > 0)
+					snprintf(hint, sizeof(hint), "Map %d.%02d - %d object%s, %d stop%s. Play directly.",
+							 e.level / 100, e.level % 100, e.objectCount, e.objectCount == 1 ? "" : "s",
+							 e.stopCount, e.stopCount == 1 ? "" : "s");
+				else
+					snprintf(hint, sizeof(hint), "Map %d.%02d - %d object%s. Play directly.",
+							 e.level / 100, e.level % 100, e.objectCount, e.objectCount == 1 ? "" : "s");
+				Widen(mSavedMissionHintText[i], 96, hint);
+				mSavedMissionHints[i].mHelp = mSavedMissionHintText[i];
+				mSavedMissionHints[i].mExtra = L"Your careers are not changed.";
+			}
+			else
+			{
+				mMyMissionRows[i]->Bind("");
+				mSavedMissionHints[i].mHelp = NULL;
+				mSavedMissionHints[i].mExtra = NULL;
+			}
+		}
+		char more[44] = "";
+		if (pages > 1)
+			snprintf(more, sizeof(more), "%s (%d of %d)", page + 1 == pages ? "First page" : "Next page", page + 1, pages);
+		mMyMissionMore->Bind(more);
+		mSavedMissionHints[CE_MY_MISSION_SLOTS].mHelp = pages > 1 ? L"Show more saved missions." : NULL;
+		mSavedMissionHints[CE_MY_MISSION_SLOTS].mExtra = NULL;
+		if (mMyMissionBack)
+			mMyMissionBack->mNote = (mSavedMissionCount == 0) ? kMyMissionsEmptyNote : NULL;
+	}
+	void ShowEditorReturn(int level)
+	{
+		LoadEditorCatalog();
+		OpenPage(CEP_EDITOR);
+		int group = 0;
+		for (int i = 0; i < mEditorCatalogCount; ++i)
+		{
+			if (mEditorCatalog[i].installed && mEditorCatalog[i].level == level)
+			{
+				group = mEditorCatalog[i].group;
+				break;
+			}
+		}
+		if (group >= 1 && group <= CE_EDITOR_GROUP_COUNT)
+		{
+			mLists.At(CEP_EDITOR)->mSelected = group;	// row 0 is My Missions, rows 1..9 are groups 1..9
+			OpenEditorGroup(group, level);
+		}
+	}
+	void ShowSavedMissionReturn(const char *fileName)
+	{
+		LoadSavedMissions();
+		int found = -1;
+		if (fileName && *fileName)
+		{
+			for (int i = 0; i < mSavedMissionCount; ++i)
+			{
+				if (!strcmp(mSavedMissions[i].fileName, fileName))
+				{
+					found = i;
+					break;
+				}
+			}
+		}
+		const int page = found >= 0 ? (found / CE_MY_MISSION_SLOTS) : 0;
+		BindSavedMissions(page);
+		OpenPage(CEP_MY_MISSIONS);
+		if (found >= 0)
+			mLists.At(CEP_MY_MISSIONS)->mSelected = found % CE_MY_MISSION_SLOTS;
+		else if (mSavedMissionCount == 0)
+			mLists.At(CEP_MY_MISSIONS)->mSelected = CE_MY_MISSION_SLOTS + 1;
+	}
 	void ReadCatalogue()
 	{
 		PortCeCatalogueOpen();
@@ -2036,7 +2259,11 @@ public:
 		if (mBoxTitle && FEMESSBOX.BeingDisplayed())
 			return kBoxTitles[mBoxTitle - 1];
 		mBoxTitle = 0;
-		return PortCeExtrasActive() ? PortCeExtrasTitle() : kCeTitles[mPage];
+		if (PortCeExtrasActive())
+			return PortCeExtrasTitle();
+		if (mPage == CEP_EDITOR_MAPS && mEditorGroupActive >= 1 && mEditorGroupActive <= CE_EDITOR_GROUP_COUNT)
+			return kEditorGroupTitles[mEditorGroupActive - 1];
+		return kCeTitles[mPage];
 	}
 
 	void	Choose(CMenuItem *item)
@@ -2077,15 +2304,51 @@ public:
 			CFrontEnd::PlaySound(FES_SELECT);
 			return;
 		}
-        if (action >= CEA_EDITOR_FIRST && action < CEA_EDITOR_FIRST + kEditorMapCount)
-        {
-            // Begin validates and takes the career snapshot before it requests the selected level exactly once.
-            if (PortCeEditorBegin(kEditorLevels[action - CEA_EDITOR_FIRST]))
-                Leave();
-            else
-                ShowMessage(PortCeEditorMessage());
-            return;
-        }
+		if (action >= CEA_EDITOR_GROUP_FIRST && action < CEA_EDITOR_GROUP_FIRST + CE_EDITOR_GROUP_COUNT)
+		{
+			const int group = action - CEA_EDITOR_GROUP_FIRST + 1;
+			if (!OpenEditorGroup(group, 0))
+				ShowMessage("No installed maps were found in this episode.");
+			else
+				CFrontEnd::PlaySound(FES_SELECT);
+			return;
+		}
+		if (action >= CEA_EDITOR_MAP_FIRST && action < CEA_EDITOR_MAP_FIRST + CE_EDITOR_MAP_SLOTS)
+		{
+			const int slot = action - CEA_EDITOR_MAP_FIRST;
+			const int level = mEditorMapLevels[slot];
+			if (level <= 0)
+				return;
+			// Begin validates and takes the career snapshot before it requests the selected level exactly once.
+			if (PortCeEditorBegin(level))
+				Leave();
+			else
+				ShowMessage(PortCeEditorMessage());
+			return;
+		}
+		if (action >= CEA_MY_MISSION_FIRST && action < CEA_MY_MISSION_FIRST + CE_MY_MISSION_SLOTS)
+		{
+			const int idx = mSavedMissionPage * CE_MY_MISSION_SLOTS + (action - CEA_MY_MISSION_FIRST);
+			if (idx < 0 || idx >= mSavedMissionCount)
+				return;
+			if (!mSavedMissions[idx].levelInstalled)
+			{
+				ShowMessage("This mission's base map is not installed in your game folder.");
+				return;
+			}
+			if (PortCeProjectPlaySaved(mSavedMissions[idx].fileName))
+				Leave();
+			else
+				ShowMessage(PortCeProjectSavedMessage());
+			return;
+		}
+		if (action == CEA_MY_MISSION_TURN)
+		{
+			BindSavedMissions(mSavedMissionPage + 1);
+			mLists.At(CEP_MY_MISSIONS)->mSelected = 0;
+			CFrontEnd::PlaySound(FES_SELECT);
+			return;
+		}
 		if (action == CEA_CARRIER_CLASH)
 		{
 			if (!mActive)
@@ -2191,7 +2454,15 @@ public:
 		switch (action)
 		{
 		case CEA_PAGE_EDITOR:
+			LoadEditorCatalog();
 			OpenPage(CEP_EDITOR);
+			break;
+		case CEA_PAGE_MY_MISSIONS:
+			LoadSavedMissions();
+			BindSavedMissions(0);
+			OpenPage(CEP_MY_MISSIONS);
+			if (mSavedMissionCount == 0)
+				mLists.At(CEP_MY_MISSIONS)->mSelected = CE_MY_MISSION_SLOTS + 1;
 			break;
 		case CEA_PAGE_MUSEUM:
 			OpenPage(CEP_MUSEUM);
@@ -2267,7 +2538,8 @@ public:
 				mLists.At(CEP_CATALOGUE_FIND)->mSelected = 0;
 				break;
 			}
-			// fall through: keyboard/gamepad Select on the Name: row submits the search
+			// Keyboard/gamepad Select on the Name: row submits the search.
+			/* fall through */
 		case CEA_CAT_APPLY:
 			PortCeCatalogueFilter(mCatalogField->mValue); CatalogueResult(); mPageOpened = true;
 			break;
@@ -2416,7 +2688,7 @@ public:
 #ifdef CE_NETWORK_OFF
 	void	Shutdown() { CatalogueTextEnd(); PortCeCataloguePreviewClose(); PortCeCatalogueClose(); PortCeExtrasShutdown(); PortCeModsPageShutdown(); SAFE_DELETE(mMenu); }
 #else
-	void	Shutdown() { CatalogueTextEnd(); PortCeCataloguePreviewClose(); PortCeCatalogueClose(); PortCeExtrasShutdown(); PortCeModsPageShutdown(); PortCeNetShutdown(); SAFE_DELETE(mMenu); }
+	void	Shutdown() { CatalogueTextEnd(); PortCeCataloguePreviewClose(); PortCeCatalogueClose(); PortCeExtrasShutdown(); PortCeModsPageShutdown(); PortCeNetShutdown(); if (PortCeMapPreviewClear) PortCeMapPreviewClear(); SAFE_DELETE(mMenu); }
 #endif
 
 	void	ButtonPressed(SINT button, float val)
@@ -2559,15 +2831,22 @@ public:
 			else if (from == FEP_GOODIES)
 				mMenu->ShowMuseum(CEA_MUSEUM);		// back from the gallery (its Back is answered with this page): its own row
 		}
-        if (int level = PortCeEditorMenuReturn())
-        {
-            mMenu->OpenPage(CEP_EDITOR);
-            for (int row = 0; row < kEditorMapCount; ++row)
-                if (kEditorLevels[row] == level)
-                    mMenu->mLists.At(CEP_EDITOR)->mSelected = row;
-            if (PortCeEditorMessage()[0])	// a refusal's sentence; a player's own leave has none
-                ShowMessage(PortCeEditorMessage());
-        }
+		{
+			char savedFile[128] = "";
+			if (PortCeProjectTakeSavedReturn(savedFile, sizeof(savedFile)))
+			{
+				mMenu->ShowSavedMissionReturn(savedFile);
+				const char *savedMsg = PortCeProjectSavedMessage();
+				if (savedMsg && savedMsg[0])
+					ShowMessage(savedMsg);
+			}
+			else if (int level = PortCeEditorMenuReturn())
+			{
+				mMenu->ShowEditorReturn(level);
+				if (PortCeEditorMessage()[0])	// a refusal's sentence; a player's own leave has none
+					ShowMessage(PortCeEditorMessage());
+			}
+		}
 #ifndef CE_NETWORK_OFF
 		// back from a network game (ce_netpages.cpp PortCeNetIntro): its pages, with the outcome
 		if (PortCeNetOpenOnEntry())

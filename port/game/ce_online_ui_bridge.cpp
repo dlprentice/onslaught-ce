@@ -127,6 +127,54 @@ bool DrawButton(const CeOnlineRect &r, const std::string &label, bool selected, 
     return false;
 }
 
+void DrawMapPreview(int level, const CeOnlineRect &r) {
+    if (gHasOps && gOps.draw_map_preview) {
+        gOps.draw_map_preview(level, r.x0, r.y0, r.x1, r.y1);
+    } else {
+        DrawPanelBox(r, 0xd80b1828u, kBorder);
+        DrawTextCenter(r, kDimGrey, "MAP PREVIEW");
+    }
+}
+
+void GetFamilyPillColors(CeLevelFamily fam, uint32_t *fillOut, uint32_t *borderOut, uint32_t *textOut) {
+    uint32_t fill = 0xd8103048u;
+    uint32_t brd  = kCyan;
+    uint32_t txt  = kCyan;
+    switch (fam) {
+    case CE_LEVEL_FAMILY_ARMY_SKIRMISH:
+        fill = 0xd8422010u; brd = kMuspell; txt = 0xffffa068u;
+        break;
+    case CE_LEVEL_FAMILY_ARENA_DUEL:
+        fill = 0xd83c2e10u; brd = kWarn; txt = kWarn;
+        break;
+    case CE_LEVEL_FAMILY_COOP_DEFENCE:
+        fill = 0xd8103820u; brd = kReady; txt = kReady;
+        break;
+    case CE_LEVEL_FAMILY_CAMPAIGN:
+        fill = 0xd81e283au; brd = kSteel; txt = kCream;
+        break;
+    case CE_LEVEL_FAMILY_COOP_SKIRMISH:
+    default:
+        fill = 0xd8103048u; brd = kCyan; txt = kCyan;
+        break;
+    }
+    if (fillOut) *fillOut = fill;
+    if (borderOut) *borderOut = brd;
+    if (textOut) *textOut = txt;
+}
+
+void DrawPill(const CeOnlineRect &r, const std::string &label,
+              uint32_t fillCol, uint32_t borderCol, uint32_t textCol) {
+    DrawPanelBox(r, fillCol, borderCol);
+    DrawTextCenter(r, textCol, label);
+}
+
+void DrawFamilyPill(const CeOnlineRect &r, CeLevelFamily fam, bool shortLabel) {
+    uint32_t fill = 0, brd = 0, txt = 0;
+    GetFamilyPillColors(fam, &fill, &brd, &txt);
+    DrawPill(r, shortLabel ? CeLevelFamilyShortBadge(fam) : CeLevelFamilyBadge(fam), fill, brd, txt);
+}
+
 class CeDefaultOnlineUiBackend : public ICeOnlineUiBackend {
 public:
     CeDefaultOnlineUiBackend() {
@@ -517,7 +565,8 @@ void HandleExitFlags() {
     }
 }
 
-void DrawHeaderAndFooter(const std::string &hint, const CeOnlineRect &ftr = CeOnlineLayout::FooterBar()) {
+void DrawHeaderAndFooter(const std::string &hint, const CeOnlineRect &ftr = CeOnlineLayout::FooterBar(),
+                         bool suppressPassiveError = false) {
     const CeOnlineRect hdr = CeOnlineLayout::HeaderBar();
     DrawPanelBox(hdr, kHeaderBg, kBorder);
     const CeOnlineProfileView &prof = gModel.Profile();
@@ -533,7 +582,7 @@ void DrawHeaderAndFooter(const std::string &hint, const CeOnlineRect &ftr = CeOn
 
     DrawPanelBox(ftr, kPanelBg, kBorder);
     const std::string &notice = gModel.StatusNotice();
-    if (!notice.empty()) {
+    if (!notice.empty() && (!suppressPassiveError || gModel.HasActionStatusNotice())) {
         DrawTextCenter(ftr, gModel.StatusIsError() ? kBad : kGood, notice);
     } else {
         DrawTextCenter(ftr, kCream, hint);
@@ -561,9 +610,109 @@ void RenderHome(float mx, float my, bool mouseMoved, bool canClick) {
     DrawHeaderAndFooter(CeOnlineUiModel::HomeRowHint(gModel.HomeFocus()));
 }
 
+void RenderMapPickerModal(float mx, float my, bool mouseMoved, bool canClick) {
+    // Opaque dark scrim covering the entire content safe band so zero underlying rows/buttons ever peek out.
+    DrawPanelBox({ 80.f, 126.f, 560.f, 424.f }, 0xf6040810u, 0x00000000u);
+    const CeOnlineRect box = CeOnlineLayout::MapPickerModal();
+    DrawPanelBox(box, 0xfc08111eu, kBorderSel);
+
+    const int curCat = gModel.MapPickerCategory();
+    for (int t = 0; t < CE_ONLINE_CAT_COUNT; ++t) {
+        const CeOnlineRect tr = CeOnlineLayout::MapPickerTab(t);
+        const bool activeTab = (t == curCat);
+        uint32_t fill = 0, brd = 0, txt = 0;
+        GetFamilyPillColors(CeOnlineCategoryFamily(t), &fill, &brd, &txt);
+        const bool hov = tr.Contains(mx, my);
+        DrawPanelBox(tr, activeTab ? fill : (hov ? kBtnHoverBg : kBtnBg),
+                     activeTab ? kBorderSel : (hov ? brd : kBorder));
+        DrawTextCenter(tr, activeTab ? txt : (hov ? kWhite : kCream), CeOnlineCategoryTabLabel(t));
+        if (ClickedRect(tr, canClick)) {
+            gModel.MapPickerSetCategory(t);
+            PlaySnd(CE_OUI_SND_MOVE);
+        }
+    }
+
+    const int count = gModel.MapPickerMapCount();
+    const int selIdx = gModel.MapPickerSelectedIndex();
+    for (int i = 0; i < 6; ++i) {
+        const CeOnlineRect rr = CeOnlineLayout::MapPickerRow(i);
+        if (i >= count) {
+            DrawPanelBox(rr, 0x700c1420u, kBorderDis);
+            continue;
+        }
+        const CeLevelEntry *e = gModel.MapPickerMapAt(i);
+        if (!e) continue;
+        const bool sel = (i == selIdx);
+        const bool hov = rr.Contains(mx, my);
+        DrawPanelBox(rr, sel ? kRowSelBg : (hov ? kRowHoverBg : ((i & 1) ? kRowAltBg : kRowBg)),
+                     sel ? kBorderSel : (hov ? kBorderHover : kBorder));
+        const std::string displayName = CeOnlineMapPickerRowName(e);
+        const std::string label = (sel ? "> " : "  ") + displayName;
+        const bool isHard = (e->tier == CE_LEVEL_TIER_HARD);
+        const bool hasRestrictedBe = (e->beSummary && strcmp(e->beSummary, "All BEs") != 0);
+        const float badgeReserve = isHard ? 64.f : (hasRestrictedBe ? 88.f : 16.f);
+        DrawTextLeft(rr.x0 + 8.f, rr.y0 + 6.f, (rr.x1 - rr.x0) - badgeReserve, sel ? kWarn : kWhite, label);
+        if (isHard) {
+            DrawPill({ rr.x1 - 52.f, rr.y0 + 5.f, rr.x1 - 6.f, rr.y1 - 5.f },
+                     "HARD", 0xd8441618u, kBad, kBad);
+        } else if (hasRestrictedBe) {
+            DrawPill({ rr.x1 - 76.f, rr.y0 + 5.f, rr.x1 - 6.f, rr.y1 - 5.f },
+                     e->beSummary, 0xd83c2e10u, kWarn, kWarn);
+        }
+        if (ClickedRect(rr, canClick)) {
+            if (sel) {
+                PlaySnd(CE_OUI_SND_SELECT);
+                gModel.MapPickerConfirm();
+                return;
+            } else {
+                gModel.MapPickerSelectIndex(i);
+                PlaySnd(CE_OUI_SND_MOVE);
+            }
+        }
+    }
+
+    const CeOnlineRect prevPanel = CeOnlineLayout::MapPickerPreviewPanel();
+    DrawPanelBox(prevPanel, kHeaderBg, kBorder);
+    const CeLevelEntry *selEntry = gModel.MapPickerSelectedEntry();
+    const int selLevel = selEntry ? selEntry->level : 850;
+    DrawMapPreview(selLevel, CeOnlineLayout::MapPickerThumb());
+
+    if (selEntry) {
+        DrawFamilyPill({ 324.f, 302.f, 404.f, 320.f }, selEntry->family, true);
+        const bool isHard = (selEntry->tier == CE_LEVEL_TIER_HARD);
+        DrawPill({ 408.f, 302.f, 452.f, 320.f }, CeLevelTierLabel(selEntry->tier),
+                 isHard ? 0xd8441618u : 0xd81a2432u, isHard ? kBad : kBorder, isHard ? kBad : kSteel);
+        DrawPill({ 456.f, 302.f, 544.f, 320.f }, selEntry->livesSummary,
+                 0xd8222018u, kBorder, kCream);
+
+        std::string b1, b2;
+        CeOnlineWrapTwoLines(selEntry->blurb, 34u, &b1, &b2);
+        DrawTextLeft(326.f, 324.f, 216.f, kWhite, b1);
+        if (!b2.empty()) DrawTextLeft(326.f, 340.f, 216.f, kCream, b2);
+
+        char meta[96];
+        std::snprintf(meta, sizeof(meta), "%u-%uP   BEs: %s",
+                      unsigned(selEntry->minPlayers), unsigned(selEntry->maxPlayers),
+                      selEntry->beSummary);
+        DrawTextLeft(326.f, 360.f, 216.f, (selEntry->level == 856) ? kWarn : kCyan, meta);
+    }
+
+    (void)mouseMoved;
+    if (DrawButton(CeOnlineLayout::MapPickerConfirmBtn(), "Select Map", true, true, mx, my, canClick, kReady, true)) {
+        gModel.MapPickerConfirm();
+        return;
+    }
+    if (DrawButton(CeOnlineLayout::MapPickerCancelBtn(), "Cancel", false, true, mx, my, canClick)) {
+        gModel.MapPickerClose();
+        return;
+    }
+    DrawTextRight(548.f, 394.f, 174.f, kGrey, "L/R: Tab   U/D: Map");
+}
+
 void RenderBrowser(float mx, float my, bool mouseMoved, int *wheel, bool canClick) {
     const bool modal = gModel.PasswordPromptOpen();
     const bool tbZone = !modal && (gModel.BrowserZoneFocus() == CeOnlineUiModel::BROWSER_ZONE_TOOLBAR);
+    const bool mdZone = !modal && (gModel.BrowserZoneFocus() == CeOnlineUiModel::BROWSER_ZONE_MODES);
     const bool listZone = !modal && (gModel.BrowserZoneFocus() == CeOnlineUiModel::BROWSER_ZONE_LIST);
     const bool pgZone = !modal && (gModel.BrowserZoneFocus() == CeOnlineUiModel::BROWSER_ZONE_PAGER);
     const bool ftZone = !modal && (gModel.BrowserZoneFocus() == CeOnlineUiModel::BROWSER_ZONE_FOOTER);
@@ -577,13 +726,39 @@ void RenderBrowser(float mx, float my, bool mouseMoved, int *wheel, bool canClic
         else if (rRefresh.Contains(mx, my)) gModel.SetBrowserToolbarFocus(CeOnlineUiModel::BROWSER_TB_REFRESH);
         else if (rCreate.Contains(mx, my)) gModel.SetBrowserToolbarFocus(CeOnlineUiModel::BROWSER_TB_CREATE);
         else if (rJoinCode.Contains(mx, my)) gModel.SetBrowserToolbarFocus(CeOnlineUiModel::BROWSER_TB_JOIN_CODE);
+        else {
+            for (int c = 0; c < CE_ONLINE_FILTER_COUNT; ++c) {
+                if (CeOnlineLayout::BrowserModeChip(c).Contains(mx, my)) {
+                    gModel.SetBrowserModeChipFocus(c);
+                    break;
+                }
+            }
+        }
     }
 
-    if (DrawButton(rFilter,
-                   gModel.CompatibleOnly() ? "Filter: Compatible" : "Filter: All Lobbies",
-                   tbZone && gModel.BrowserToolbarFocus() == CeOnlineUiModel::BROWSER_TB_FILTER,
-                   !modal, mx, my, canClick)) {
-        gModel.BrowserToggleCompatibleFilter();
+    const CeOnlineProfileView &prof = gModel.Profile();
+    const bool isOffline = (prof.connStatus == CE_ONLINE_CONN_OFFLINE || prof.connStatus == CE_ONLINE_CONN_ERROR);
+
+    // Active toggle filter styling: lit cyan indicator square + accent fill/border when ON vs muted when OFF.
+    {
+        const bool compatOn = gModel.CompatibleOnly();
+        const bool filterSel = tbZone && gModel.BrowserToolbarFocus() == CeOnlineUiModel::BROWSER_TB_FILTER;
+        const bool filterHov = !modal && rFilter.Contains(mx, my);
+        const uint32_t filterBg = modal ? kBtnDisBg
+            : (filterHov ? kBtnHoverBg : (compatOn ? 0xd8103248u : kBtnBg));
+        const uint32_t filterBrd = modal ? kBorderDis
+            : ((filterSel || filterHov) ? kBorderSel : (compatOn ? kCyan : kBorder));
+        const uint32_t filterTxt = modal ? kDimGrey
+            : ((filterSel || filterHov) ? kWarn : (compatOn ? kCyan : kGrey));
+        DrawPanelBox(rFilter, filterBg, filterBrd);
+        const CeOnlineRect chk = { rFilter.x0 + 8.f, rFilter.y0 + 6.f, rFilter.x0 + 16.f, rFilter.y0 + 14.f };
+        DrawPanelBox(chk, compatOn ? kCyan : 0xc80a1220u, compatOn ? kWhite : kDimGrey);
+        DrawTextCenter({ rFilter.x0 + 18.f, rFilter.y0, rFilter.x1 - 2.f, rFilter.y1 },
+                       filterTxt, compatOn ? "Compatible Only" : "All Versions");
+        if (!modal && ClickedRect(rFilter, canClick)) {
+            PlaySnd(CE_OUI_SND_SELECT);
+            gModel.BrowserToggleCompatibleFilter();
+        }
     }
     if (DrawButton(rRefresh, "Refresh",
                    tbZone && gModel.BrowserToolbarFocus() == CeOnlineUiModel::BROWSER_TB_REFRESH,
@@ -592,7 +767,7 @@ void RenderBrowser(float mx, float my, bool mouseMoved, int *wheel, bool canClic
     }
     if (DrawButton(rCreate, "Create Lobby",
                    tbZone && gModel.BrowserToolbarFocus() == CeOnlineUiModel::BROWSER_TB_CREATE,
-                   !modal, mx, my, canClick)) {
+                   !modal, mx, my, canClick, isOffline ? kSteel : kReady)) {
         gModel.EnterCreate(CE_ONLINE_PAGE_BROWSER);
         return;
     }
@@ -603,12 +778,45 @@ void RenderBrowser(float mx, float my, bool mouseMoved, int *wheel, bool canClic
         return;
     }
 
+    // Mode Filter Chip Bar: All | Co-op | Skirmish | Arena | Defence
+    DrawPanelBox(CeOnlineLayout::BrowserModeLabel(), kHeaderBg, kBorder);
+    DrawTextCenter(CeOnlineLayout::BrowserModeLabel(), kCream, "Modes:");
+    const int activeFilter = gModel.BrowserModeFilter();
+    for (int c = 0; c < CE_ONLINE_FILTER_COUNT; ++c) {
+        const CeOnlineRect cr = CeOnlineLayout::BrowserModeChip(c);
+        const bool isActive = (c == activeFilter);
+        const bool isFocused = mdZone && (gModel.BrowserModeChipFocus() == c);
+        const bool hovered = !modal && cr.Contains(mx, my);
+        uint32_t chipFill = kBtnBg;
+        uint32_t chipBrd = kBorder;
+        uint32_t chipTxt = kCream;
+        if (c == CE_ONLINE_FILTER_COOP) {
+            GetFamilyPillColors(CE_LEVEL_FAMILY_COOP_SKIRMISH, &chipFill, &chipBrd, &chipTxt);
+        } else if (c == CE_ONLINE_FILTER_SKIRMISH) {
+            GetFamilyPillColors(CE_LEVEL_FAMILY_ARMY_SKIRMISH, &chipFill, &chipBrd, &chipTxt);
+        } else if (c == CE_ONLINE_FILTER_ARENA) {
+            GetFamilyPillColors(CE_LEVEL_FAMILY_ARENA_DUEL, &chipFill, &chipBrd, &chipTxt);
+        } else if (c == CE_ONLINE_FILTER_DEFENCE) {
+            GetFamilyPillColors(CE_LEVEL_FAMILY_COOP_DEFENCE, &chipFill, &chipBrd, &chipTxt);
+        } else {
+            chipFill = 0xd81b2e48u; chipBrd = kCyan; chipTxt = kWhite;
+        }
+        DrawPanelBox(cr, isActive ? chipFill : (hovered ? kBtnHoverBg : kBtnBg),
+                     (isFocused || hovered) ? kBorderSel : (isActive ? chipBrd : kBorder));
+        DrawTextCenter(cr, isActive ? chipTxt : (hovered ? kWarn : kGrey), CeOnlineBrowserFilterLabel(c));
+        if (!modal && ClickedRect(cr, canClick)) {
+            gModel.BrowserSetModeFilter(c);
+            PlaySnd(CE_OUI_SND_MOVE);
+        }
+    }
+
     const CeOnlineRect th = CeOnlineLayout::BrowserTableHeader();
     DrawPanelBox(th, kHeaderBg, kBorder);
-    DrawTextLeft(th.x0 + 6.f,   th.y0 + 2.f, 136.f, kCream, "Lobby Name");
-    DrawTextLeft(th.x0 + 148.f, th.y0 + 2.f, 156.f, kCream, "Map / Mode");
-    DrawTextLeft(th.x0 + 310.f, th.y0 + 2.f, 64.f,  kCream, "Players");
-    DrawTextLeft(th.x0 + 380.f, th.y0 + 2.f, 86.f,  kCream, "Flags");
+    DrawTextLeft(th.x0 + 8.f,   th.y0 + 1.f, 114.f, kCream, "Lobby Name");
+    DrawTextLeft(th.x0 + 128.f, th.y0 + 1.f, 104.f, kCream, "Map");
+    DrawTextLeft(th.x0 + 238.f, th.y0 + 1.f, 72.f,  kCream, "Mode");
+    DrawTextLeft(th.x0 + 318.f, th.y0 + 1.f, 58.f,  kCream, "Players");
+    DrawTextLeft(th.x0 + 390.f, th.y0 + 1.f, 76.f,  kCream, "Flags");
 
     std::vector<CeOnlineUiRoomSummary> rooms = gModel.FilteredRooms();
     if (wheel && *wheel != 0) {
@@ -620,11 +828,13 @@ void RenderBrowser(float mx, float my, bool mouseMoved, int *wheel, bool canClic
     }
 
     const int start = gModel.BrowserPageOffset();
+    bool showedOfflineBanner = false;
     if (rooms.empty()) {
-        CeOnlineRect emptyBox = { 84.f, 180.f, 556.f, 344.f };
+        CeOnlineRect emptyBox = { 84.f, 194.f, 556.f, 312.f };
         DrawPanelBox(emptyBox, kRowBg, kBorder);
-        const CeOnlineProfileView &prof = gModel.Profile();
-        const char *emptyMsg = "No lobbies found. Choose Create Lobby or Refresh.";
+        const char *emptyMsg = (activeFilter != CE_ONLINE_FILTER_ALL)
+            ? "No lobbies match this mode filter. Try All or Create Lobby."
+            : "No lobbies found. Choose Create Lobby or Refresh.";
         uint32_t emptyCol = kGrey;
         if (gModel.BrowserLoading()) {
             emptyMsg = "Loading public lobbies...";
@@ -632,8 +842,9 @@ void RenderBrowser(float mx, float my, bool mouseMoved, int *wheel, bool canClic
             emptyMsg = "Connecting to lobby server...";
             emptyCol = kWarn;
         } else if (prof.connStatus != CE_ONLINE_CONN_ONLINE) {
-            emptyMsg = "Lobby server unavailable. Use Direct LAN / IP below.";
+            emptyMsg = "Online lobby service unavailable. Use Direct LAN / IP below.";
             emptyCol = kWarn;
+            showedOfflineBanner = true;
         }
         DrawTextCenter(emptyBox, emptyCol, emptyMsg);
     } else {
@@ -653,18 +864,20 @@ void RenderBrowser(float mx, float my, bool mouseMoved, int *wheel, bool canClic
 
             const uint32_t nameCol = !rm.compatible ? kDimGrey : (selected && listZone ? kWarn : kWhite);
             const std::string displayName = (selected ? "> " : "  ") + CeOnlineSanitizeForFont(rm.name);
-            DrawTextLeft(rr.x0 + 6.f, rr.y0 + 4.f, 136.f, nameCol, displayName);
-            const std::string mapMode = std::string(CeOnlineMapName(rm.map)) + " / " +
-                                        CeOnlineModeDisplayLabel(rm.mode, rm.maxSeats);
-            DrawTextLeft(rr.x0 + 148.f, rr.y0 + 4.f, 156.f, kCream, mapMode);
+            DrawTextLeft(rr.x0 + 8.f,   rr.y0 + 2.f, 114.f, nameCol, displayName);
+            DrawTextLeft(rr.x0 + 128.f, rr.y0 + 2.f, 104.f, kCream, CeOnlineMapName(rm.map));
+
+            const CeLevelFamily fam = CeOnlineRoomDisplayFamily(rm.map, rm.mode);
+            DrawFamilyPill({ rr.x0 + 238.f, rr.y0 + 2.f, rr.x0 + 308.f, rr.y1 - 2.f }, fam, true);
+
             char seatBuf[24];
             std::snprintf(seatBuf, sizeof(seatBuf), "%u/%u", unsigned(rm.humanSeats), unsigned(rm.maxSeats));
-            DrawTextLeft(rr.x0 + 310.f, rr.y0 + 4.f, 64.f, (rm.humanSeats >= rm.maxSeats) ? kBad : kGood, seatBuf);
+            DrawTextLeft(rr.x0 + 318.f, rr.y0 + 2.f, 58.f, (rm.humanSeats >= rm.maxSeats) ? kBad : kGood, seatBuf);
             std::string flags;
             if (rm.hasPassword) flags += "PWD ";
             flags += rm.requireRelay ? "RELAY" : "P2P";
             if (!rm.compatible) flags += " OLD";
-            DrawTextLeft(rr.x0 + 380.f, rr.y0 + 4.f, 86.f, rm.requireRelay ? kCyan : kGrey, flags);
+            DrawTextLeft(rr.x0 + 390.f, rr.y0 + 2.f, 76.f, rm.requireRelay ? kCyan : kGrey, flags);
 
             if (!modal && ClickedRect(rr, canClick)) {
                 gModel.SetBrowserZoneFocus(CeOnlineUiModel::BROWSER_ZONE_LIST);
@@ -677,6 +890,40 @@ void RenderBrowser(float mx, float my, bool mouseMoved, int *wheel, bool canClic
                 }
             }
         }
+    }
+
+    // Highlighted Room Compact Preview Strip
+    const CeOnlineRect strip = CeOnlineLayout::BrowserPreviewStrip();
+    DrawPanelBox(strip, kHeaderBg, kBorder);
+    CeOnlineUiRoomSummary selRm;
+    if (gModel.BrowserSelectedRoom(&selRm)) {
+        DrawMapPreview(selRm.map, CeOnlineLayout::BrowserPreviewThumb());
+        const CeLevelEntry *e = CeLevelFind(selRm.map);
+        const CeLevelFamily fam = CeOnlineRoomDisplayFamily(selRm.map, selRm.mode);
+        DrawTextLeft(164.f, 320.f, 166.f, kWhite, CeOnlineMapName(selRm.map));
+        DrawFamilyPill({ 334.f, 320.f, 412.f, 336.f }, fam, true);
+        if (e && e->tier == CE_LEVEL_TIER_HARD) {
+            DrawPill({ 416.f, 320.f, 456.f, 336.f }, "HARD", 0xd8441618u, kBad, kBad);
+        } else {
+            char szTag[16];
+            if (selRm.mode == "versus_2v2") {
+                std::snprintf(szTag, sizeof(szTag), "%uv%u", unsigned(selRm.maxSeats / 2u), unsigned(selRm.maxSeats / 2u));
+            } else {
+                std::snprintf(szTag, sizeof(szTag), "%uP", unsigned(selRm.maxSeats));
+            }
+            DrawPill({ 416.f, 320.f, 456.f, 336.f }, szTag, 0xd81a2432u, kBorder, kSteel);
+        }
+        DrawPill({ 460.f, 320.f, 550.f, 336.f }, e ? e->livesSummary : "Custom", 0xd8222018u, kBorder, kCream);
+
+        const std::string blurb = e ? std::string(e->blurb) : std::string("Custom online multiplayer map.");
+        DrawTextLeft(164.f, 338.f, 384.f, kCream, blurb);
+
+        std::string hostDisp = CeOnlineSanitizeForFont(selRm.hostCallsign.empty() ? std::string("Host") : selRm.hostCallsign);
+        if (!selRm.hostTag.empty()) hostDisp += "#" + CeOnlineSanitizeForFont(selRm.hostTag);
+        std::string detail = "Host: " + hostDisp + "   BEs: " + (e ? std::string(e->beSummary) : std::string("All BEs"));
+        DrawTextLeft(164.f, 353.f, 384.f, (e && e->level == 856) ? kWarn : kGrey, detail);
+    } else {
+        DrawTextCenter(strip, kCream, "Host Co-op Missions, Army Skirmish, Arena Duel, or Co-op Defence.");
     }
 
     const int curPage = gModel.BrowserCurrentPage();
@@ -754,71 +1001,134 @@ void RenderBrowser(float mx, float my, bool mouseMoved, int *wheel, bool canClic
 
     DrawHeaderAndFooter(modal
         ? "Type password, Enter/A to join, B/Esc to cancel."
-        : "D-Pad/Arrows move  A/Enter select  B/Esc back");
+        : "D-Pad/Arrows move  A/Enter select  B/Esc back",
+        CeOnlineLayout::FooterBar(), showedOfflineBanner);
 }
 
-void RenderCreate(float mx, float my, bool mouseMoved, bool canClick) {
+void RenderCreate(float mx, float my, bool mouseMoved, int *wheel, bool canClick) {
+    const bool picker = gModel.MapPickerOpen();
+    const bool bgMove = !picker && mouseMoved;
+    const bool bgClick = !picker && canClick;
+    if (picker && wheel && *wheel != 0) {
+        gModel.MapPickerMoveIndex(*wheel > 0 ? -1 : 1);
+        *wheel = 0;
+    }
+
     const char *labels[CeOnlineLayout::kCreateFieldCount] = {
-        "Lobby Name:", "Map:", "Mode:", "Max Players:",
-        "Visibility:", "Password (Opt.):", "Relay Only (Hide IP):", "AI Fill Empty Slots:"
+        "Name:", "Mode:", "Map:", "Players:",
+        "Privacy:", "Password:", "Route:", "AI Fill:"
     };
-    char seatsBuf[16];
-    std::snprintf(seatsBuf, sizeof(seatsBuf), "%u", unsigned(gModel.CreateMaxSeats()));
     std::string pwdMasked(gModel.CreatePassword().size(), '*');
     std::string values[CeOnlineLayout::kCreateFieldCount] = {
-        gModel.CreateRoomName(), gModel.CreateMapName(), gModel.CreateModeLabel(), seatsBuf,
-        gModel.CreateVisibilityLabel(), pwdMasked.empty() ? "None" : pwdMasked,
-        gModel.CreateRelayOnlyLabel(), gModel.CreateAiFillLabel()
+        gModel.CreateRoomName(),
+        gModel.CreateModeCategoryLabel(),
+        gModel.CreateMapName(),
+        gModel.CreatePlayersLabel(),
+        gModel.CreateVisibilityLabel(),
+        pwdMasked.empty() ? "None" : pwdMasked,
+        gModel.CreateRelayOnlyLabel(),
+        gModel.CreateAiFillLabel()
     };
 
     for (int i = 0; i < CeOnlineLayout::kCreateFieldCount; ++i) {
         const CeOnlineRect r = CeOnlineLayout::CreateFieldRow(i);
-        const bool sel = (gModel.CreateFocus() == i);
-        if (mouseMoved && r.Contains(mx, my)) gModel.SetCreateFocus(i);
+        const bool sel = !picker && (gModel.CreateFocus() == i);
+        if (bgMove && r.Contains(mx, my)) gModel.SetCreateFocus(i);
         DrawPanelBox(r, sel ? kRowSelBg : kRowBg, sel ? kBorderSel : kBorder);
-        DrawTextLeft(r.x0 + 8.f, r.y0 + 3.f, 190.f, sel ? kWarn : kCream, labels[i]);
+        const float valOff = 92.f;
+        const float valW = (r.x1 - r.x0) - valOff - 8.f;
+        DrawTextLeft(r.x0 + 8.f, r.y0 + 3.f, valOff - 14.f, sel ? kWarn : kCream, labels[i]);
         const bool isText = (i == CeOnlineUiModel::CREATE_NAME || i == CeOnlineUiModel::CREATE_PASSWORD);
-        const uint32_t valCol = (i == CeOnlineUiModel::CREATE_RELAY_ONLY && gModel.CreateRelayOnly())
-            ? kCyan : (sel ? kWhite : kCream);
-        DrawTextLeft(r.x0 + 210.f, r.y0 + 3.f, 254.f, valCol, values[i], sel && isText);
+        uint32_t valCol = sel ? kWhite : kCream;
+        if (i == CeOnlineUiModel::CREATE_RELAY_ONLY && gModel.CreateRelayOnly()) valCol = kCyan;
+        else if (i == CeOnlineUiModel::CREATE_MODE) {
+            GetFamilyPillColors(CeOnlineCategoryFamily(gModel.CreateModeCategory()), NULL, NULL, &valCol);
+        }
+        DrawTextLeft(r.x0 + valOff, r.y0 + 3.f, valW, valCol, values[i], sel && isText);
 
-        if (ClickedRect(r, canClick)) {
+        if (ClickedRect(r, bgClick)) {
             gModel.SetCreateFocus(i);
             if (!isText) { PlaySnd(CE_OUI_SND_MOVE); gModel.CreateAdjustFocused(1); }
             else { PlaySnd(CE_OUI_SND_SELECT); }
         }
     }
 
+    // Visual Map Picker button next to Map row
+    if (DrawButton(CeOnlineLayout::CreateMapPickBtn(), "Pick",
+                   !picker && gModel.CreateFocus() == CeOnlineUiModel::CREATE_MAP,
+                   !picker, mx, my, bgClick, kCyan)) {
+        gModel.SetCreateFocus(CeOnlineUiModel::CREATE_MAP);
+        gModel.OpenCreateMapPicker();
+    }
+
+    // Right Column: Live 200x128 Tactical Terrain Preview + Pills + 2-Line Blurb + Allowed BEs
+    const CeOnlineRect prevPanel = CeOnlineLayout::CreatePreviewPanel();
+    DrawPanelBox(prevPanel, kHeaderBg, kBorder);
+    const CeLevelEntry *entry = gModel.CreateLevelEntry();
+    const int mapLevel = gModel.CreateMapLevel();
+    DrawMapPreview(mapLevel, CeOnlineLayout::CreatePreviewThumb());
+
+    if (entry) {
+        DrawFamilyPill({ 352.f, 268.f, 424.f, 286.f }, entry->family, true);
+        const bool isHard = (entry->tier == CE_LEVEL_TIER_HARD);
+        DrawPill({ 428.f, 268.f, 466.f, 286.f }, CeLevelTierLabel(entry->tier),
+                 isHard ? 0xd8441618u : 0xd81a2432u, isHard ? kBad : kBorder, isHard ? kBad : kSteel);
+        DrawPill({ 470.f, 268.f, 552.f, 286.f }, entry->livesSummary,
+                 0xd8222018u, kBorder, kCream);
+
+        std::string b1, b2;
+        CeOnlineWrapTwoLines(entry->blurb, 32u, &b1, &b2);
+        DrawTextLeft(356.f, 291.f, 192.f, kWhite, b1);
+        if (!b2.empty()) DrawTextLeft(356.f, 307.f, 192.f, kCream, b2);
+
+        const bool restrictedBe = (entry->beSummary && strcmp(entry->beSummary, "All BEs") != 0);
+        const std::string beLine = std::string("BEs: ") + entry->beSummary;
+        DrawTextLeft(356.f, 326.f, 192.f, restrictedBe ? kWarn : kCyan, beLine);
+    }
+
     const CeOnlineRect priv = CeOnlineLayout::CreatePrivacyBox();
     DrawPanelBox(priv, kHeaderBg, gModel.CreateRelayOnly() ? kCyan : kBorder);
-    DrawTextLeft(priv.x0 + 8.f, priv.y0 + 4.f, 456.f, gModel.CreateRelayOnly() ? kCyan : kCream,
-                 "Direct P2P shows your IP to players who join.");
-    DrawTextLeft(priv.x0 + 8.f, priv.y0 + 19.f, 456.f, kCream,
+    DrawTextLeft(priv.x0 + 8.f, priv.y0 + 5.f, 240.f, gModel.CreateRelayOnly() ? kCyan : kCream,
+                 "Direct P2P shows your IP to joiners.");
+    DrawTextLeft(priv.x0 + 8.f, priv.y0 + 20.f, 240.f, kCream,
                  "Relay Only hides your IP via TURN.");
 
-    if (mouseMoved) {
+    const CeOnlineRect coopNote = CeOnlineLayout::CreateCampaignNoteBox();
+    DrawPanelBox(coopNote, kPanelBg, kBorder);
+    DrawTextCenter(coopNote, kSteel, CeOnlineUiModel::CreateCampaignCoopNote());
+
+    if (bgMove) {
         if (CeOnlineLayout::CreateSubmitBtn().Contains(mx, my)) gModel.SetCreateFocus(CeOnlineUiModel::CREATE_SUBMIT);
         else if (CeOnlineLayout::CreateLanBtn().Contains(mx, my)) gModel.SetCreateFocus(CeOnlineUiModel::CREATE_DIRECT_LAN);
         else if (CeOnlineLayout::CreateBackBtn().Contains(mx, my)) gModel.SetCreateFocus(CeOnlineUiModel::CREATE_BACK);
     }
+    const CeOnlineProfileView &prof = gModel.Profile();
+    const bool isOffline = (prof.connStatus == CE_ONLINE_CONN_OFFLINE || prof.connStatus == CE_ONLINE_CONN_ERROR);
     if (DrawButton(CeOnlineLayout::CreateSubmitBtn(), "Create Lobby",
-                   gModel.CreateFocus() == CeOnlineUiModel::CREATE_SUBMIT, true, mx, my, canClick, kGood)) {
+                   !picker && gModel.CreateFocus() == CeOnlineUiModel::CREATE_SUBMIT,
+                   !picker && !isOffline, mx, my, bgClick, isOffline ? kDimGrey : kReady, !isOffline)) {
         gModel.CreateSubmit();
     }
     if (DrawButton(CeOnlineLayout::CreateLanBtn(), "Direct LAN / IP",
-                   gModel.CreateFocus() == CeOnlineUiModel::CREATE_DIRECT_LAN, true, mx, my, canClick)) {
+                   !picker && gModel.CreateFocus() == CeOnlineUiModel::CREATE_DIRECT_LAN, !picker, mx, my, bgClick)) {
         gModel.TriggerDirectLan();
         HandleExitFlags();
         return;
     }
     if (DrawButton(CeOnlineLayout::CreateBackBtn(), "Back",
-                   gModel.CreateFocus() == CeOnlineUiModel::CREATE_BACK, true, mx, my, canClick)) {
+                   !picker && gModel.CreateFocus() == CeOnlineUiModel::CREATE_BACK, !picker, mx, my, bgClick)) {
         gModel.NavigateBack();
         HandleExitFlags();
         return;
     }
 
-    DrawHeaderAndFooter("D-Pad/Arrows move  Left/Right change  B/Esc back");
+    if (picker) {
+        RenderMapPickerModal(mx, my, mouseMoved, canClick);
+    }
+
+    DrawHeaderAndFooter(picker
+        ? "Left/Right switch mode tab  Up/Down choose map  Enter select  Esc cancel"
+        : "Left/Right change Mode or Map  Enter on Map opens Picker  B/Esc back");
 }
 
 void RenderJoinCode(float mx, float my, bool mouseMoved, bool canClick) {
@@ -879,12 +1189,15 @@ void RenderRoom(float mx, float my, bool mouseMoved, int *wheel, bool canClick) 
     const bool isHost = gModel.IsLocalHost();
     const CeOnlineSeatView *me = gModel.LocalSeat();
     const bool composing = gModel.ChatComposing();
+    const bool picker = gModel.MapPickerOpen();
+    const bool bgMove = !composing && !picker && mouseMoved;
+    const bool bgClick = !picker && canClick;
 
-    const bool hdZone = !composing && (gModel.RoomZoneFocus() == CeOnlineUiModel::ROOM_ZONE_HEADER);
-    const bool rsZone = !composing && (gModel.RoomZoneFocus() == CeOnlineUiModel::ROOM_ZONE_ROSTER);
-    const bool plZone = !composing && (gModel.RoomZoneFocus() == CeOnlineUiModel::ROOM_ZONE_PLAYER);
-    const bool hsZone = !composing && isHost && (gModel.RoomZoneFocus() == CeOnlineUiModel::ROOM_ZONE_HOST);
-    const bool chZone = !composing && (gModel.RoomZoneFocus() == CeOnlineUiModel::ROOM_ZONE_CHAT);
+    const bool hdZone = !composing && !picker && (gModel.RoomZoneFocus() == CeOnlineUiModel::ROOM_ZONE_HEADER);
+    const bool rsZone = !composing && !picker && (gModel.RoomZoneFocus() == CeOnlineUiModel::ROOM_ZONE_ROSTER);
+    const bool plZone = !composing && !picker && (gModel.RoomZoneFocus() == CeOnlineUiModel::ROOM_ZONE_PLAYER);
+    const bool hsZone = !composing && !picker && isHost && (gModel.RoomZoneFocus() == CeOnlineUiModel::ROOM_ZONE_HOST);
+    const bool chZone = !composing && !picker && (gModel.RoomZoneFocus() == CeOnlineUiModel::ROOM_ZONE_CHAT);
 
     const int curPgPre = gModel.RosterCurrentPage();
     const int totPgPre = gModel.RosterPageCount();
@@ -895,7 +1208,7 @@ void RenderRoom(float mx, float my, bool mouseMoved, int *wheel, bool canClick) 
     const bool canToggleSlotPre = isHost && (selSeatPre && selSeatPre->kind != CE_ONLINE_SEAT_HUMAN);
     const bool canKickPre = isHost && (selSeatPre && selSeatPre->kind == CE_ONLINE_SEAT_HUMAN && selSeatPre->seat != room.hostSeat);
 
-    if (!composing && mouseMoved) {
+    if (bgMove) {
         if (!room.code.empty() && CeOnlineLayout::RoomCopyCodeBtn().Contains(mx, my)) gModel.SetRoomHeaderFocus(CeOnlineUiModel::ROOM_HD_COPY);
         else if (curPgPre > 1 && CeOnlineLayout::RoomPagePrevBtn().Contains(mx, my)) gModel.SetRoomHeaderFocus(CeOnlineUiModel::ROOM_HD_PREV);
         else if (curPgPre < totPgPre && CeOnlineLayout::RoomPageNextBtn().Contains(mx, my)) gModel.SetRoomHeaderFocus(CeOnlineUiModel::ROOM_HD_NEXT);
@@ -912,32 +1225,59 @@ void RenderRoom(float mx, float my, bool mouseMoved, int *wheel, bool canClick) 
         else if (CeOnlineLayout::RoomChatCompose().Contains(mx, my)) gModel.SetRoomZoneFocus(CeOnlineUiModel::ROOM_ZONE_CHAT);
     }
 
+    const int effMap = gModel.EffectiveRoomMap();
+    const std::string effModeWire = gModel.EffectiveRoomMode();
+    const uint16_t effMaxSeats = gModel.EffectiveRoomMaxSeats();
+    const char *effModeLabel = gModel.EffectiveRoomModeLabel();
+    const CeLevelEntry *mapEntry = CeLevelFind(effMap);
+    const CeLevelFamily mapFam = CeOnlineRoomDisplayFamily(effMap, effModeWire);
+
+    // Compact 80x56 terrain thumbnail in Room header
+    DrawMapPreview(effMap, CeOnlineLayout::RoomMapThumb());
+
     const CeOnlineRect info = CeOnlineLayout::RoomInfoBar();
     DrawPanelBox(info, kPanelBg, kBorder);
-    DrawTextLeft(info.x0 + 6.f, info.y0 + 2.f, 248.f, kWhite, CeOnlineSanitizeForFont(room.name));
-    DrawTextRight(info.x1 - 6.f, info.y0 + 2.f, 112.f, kWarn,
+    DrawTextLeft(info.x0 + 6.f, info.y0 + 2.f, 174.f, kWhite, CeOnlineSanitizeForFont(room.name));
+    DrawTextRight(info.x1 - 6.f, info.y0 + 2.f, 108.f, kWarn,
                   "Code: " + CeOnlineSanitizeForFont(room.code));
 
     if (DrawButton(CeOnlineLayout::RoomCopyCodeBtn(), "Copy Code",
                    hdZone && gModel.RoomHeaderFocus() == CeOnlineUiModel::ROOM_HD_COPY,
-                   !room.code.empty(), mx, my, canClick)) {
+                   !picker && !room.code.empty(), mx, my, bgClick)) {
         gModel.RoomCopyCode();
     }
 
     const CeOnlineRect mapBar = CeOnlineLayout::RoomMapBar();
     DrawPanelBox(mapBar, kHeaderBg, kBorder);
-    const int effMap = gModel.EffectiveRoomMap();
-    const std::string effModeWire = gModel.EffectiveRoomMode();
-    const uint16_t effMaxSeats = gModel.EffectiveRoomMaxSeats();
-    const char *effModeLabel = gModel.EffectiveRoomModeLabel();
-    DrawTextLeft(mapBar.x0 + 6.f, mapBar.y0 + 2.f, 234.f, kCream,
-                 std::string("Map: ") + CeOnlineMapName(effMap));
-    DrawTextLeft(mapBar.x0 + 246.f, mapBar.y0 + 2.f, 134.f, kCyan, effModeLabel);
-    char metaBuf[48];
-    std::snprintf(metaBuf, sizeof(metaBuf), "%uP  %s",
-                  unsigned(effMaxSeats), room.requireRelay ? "RELAY" : "P2P");
-    DrawTextRight(mapBar.x1 - 6.f, mapBar.y0 + 2.f, 80.f,
-                  room.requireRelay ? kCyan : kCream, metaBuf);
+    DrawTextLeft(mapBar.x0 + 6.f, mapBar.y0 + 2.f, 192.f, kWhite, CeOnlineMapName(effMap));
+    DrawFamilyPill({ mapBar.x0 + 202.f, mapBar.y0 + 2.f, mapBar.x0 + 278.f, mapBar.y0 + 17.f }, mapFam, true);
+    if (mapEntry && mapEntry->tier == CE_LEVEL_TIER_HARD) {
+        DrawPill({ mapBar.x0 + 282.f, mapBar.y0 + 2.f, mapBar.x0 + 324.f, mapBar.y0 + 17.f },
+                 "HARD", 0xd8441618u, kBad, kBad);
+    } else {
+        char szTag[16];
+        if (effModeWire == "versus_2v2") {
+            std::snprintf(szTag, sizeof(szTag), "%uv%u", unsigned(effMaxSeats / 2u), unsigned(effMaxSeats / 2u));
+        } else {
+            std::snprintf(szTag, sizeof(szTag), "%uP", unsigned(effMaxSeats));
+        }
+        DrawPill({ mapBar.x0 + 282.f, mapBar.y0 + 2.f, mapBar.x0 + 324.f, mapBar.y0 + 17.f },
+                 szTag, 0xd81a2432u, kBorder, kSteel);
+    }
+    DrawPill({ mapBar.x0 + 328.f, mapBar.y0 + 2.f, mapBar.x1 - 4.f, mapBar.y0 + 17.f },
+             room.requireRelay ? "RELAY" : "P2P",
+             room.requireRelay ? 0xd8103048u : 0xd81a2432u,
+             room.requireRelay ? kCyan : kBorder,
+             room.requireRelay ? kCyan : kCream);
+
+    std::string subLine;
+    if (mapEntry) {
+        subLine = std::string(mapEntry->livesSummary) + "   BEs: " + mapEntry->beSummary;
+    } else {
+        subLine = std::string(effModeLabel);
+    }
+    const bool mapRestrictedBe = (mapEntry && mapEntry->beSummary && strcmp(mapEntry->beSummary, "All BEs") != 0);
+    DrawTextLeft(mapBar.x0 + 6.f, mapBar.y0 + 19.f, 376.f, mapRestrictedBe ? kWarn : kCream, subLine);
 
     const CeOnlineRect rh = CeOnlineLayout::RoomRosterHeader();
     DrawPanelBox(rh, kHeaderBg, kBorder);
@@ -951,10 +1291,12 @@ void RenderRoom(float mx, float my, bool mouseMoved, int *wheel, bool canClick) 
 
     const int curPg = gModel.RosterCurrentPage();
     const int totPg = gModel.RosterPageCount();
-    const bool canPage = !gModel.PasswordPromptOpen() && !composing;
+    const bool canPage = !gModel.PasswordPromptOpen() && !composing && !picker;
 
     if (wheel && *wheel != 0) {
-        if (canPage) {
+        if (picker) {
+            gModel.MapPickerMoveIndex(*wheel > 0 ? -1 : 1);
+        } else if (canPage) {
             gModel.SetRoomZoneFocus(CeOnlineUiModel::ROOM_ZONE_ROSTER);
             gModel.RosterMoveSelection(*wheel > 0 ? -1 : 1);
         }
@@ -971,7 +1313,7 @@ void RenderRoom(float mx, float my, bool mouseMoved, int *wheel, bool canClick) 
         }
         const CeOnlineSeatView &s = room.seats[static_cast<size_t>(idx)];
         const bool sel = (idx == gModel.RosterSelectedIndex());
-        const bool hovered = !composing && sr.Contains(mx, my);
+        const bool hovered = !composing && !picker && sr.Contains(mx, my);
         const uint32_t rowBg = sel ? kRowSelBg : (hovered ? kRowHoverBg : ((vis & 1) ? kRowAltBg : kRowBg));
         const uint32_t rowBrd = sel ? (rsZone ? kBorderSel : kBorderHover) : (hovered ? kBorderHover : kBorder);
         DrawPanelBox(sr, rowBg, rowBrd);
@@ -1002,7 +1344,7 @@ void RenderRoom(float mx, float my, bool mouseMoved, int *wheel, bool canClick) 
         DrawTextLeft(sr.x0 + 414.f, sr.y0 + 1.f, 52.f, s.route == CE_ONLINE_ROUTE_RELAY ? kCyan : kGrey,
                      s.kind == CE_ONLINE_SEAT_HUMAN ? CeOnlineRouteLabel(s.route) : "--");
 
-        if (!composing && ClickedRect(sr, canClick)) {
+        if (!composing && ClickedRect(sr, bgClick)) {
             gModel.SetRoomZoneFocus(CeOnlineUiModel::ROOM_ZONE_ROSTER);
             gModel.RosterSelectIndex(idx);
             PlaySnd(CE_OUI_SND_MOVE);
@@ -1012,25 +1354,25 @@ void RenderRoom(float mx, float my, bool mouseMoved, int *wheel, bool canClick) 
     const bool ready = (me && me->ready);
     if (DrawButton(CeOnlineLayout::RoomReadyBtn(), ready ? "Ready: ON" : "Ready: OFF",
                    plZone && gModel.RoomPlayerFocus() == CeOnlineUiModel::ROOM_PL_READY,
-                   me != nullptr, mx, my, canClick, ready ? kReady : kSteel)) gModel.RoomToggleReady();
+                   !picker && me != nullptr, mx, my, bgClick, ready ? kReady : kSteel)) gModel.RoomToggleReady();
     const std::string sideBtn = std::string("Side: ") + (me ? CeOnlineSideLabel(me->team) : "--");
     if (DrawButton(CeOnlineLayout::RoomSideBtn(), sideBtn,
                    plZone && gModel.RoomPlayerFocus() == CeOnlineUiModel::ROOM_PL_SIDE,
-                   me != nullptr && effModeWire == "versus_2v2", mx, my, canClick)) gModel.RoomCycleSide(1);
+                   !picker && me != nullptr && effModeWire == "versus_2v2", mx, my, bgClick)) gModel.RoomCycleSide(1);
     const std::string beBtn = std::string("BE: ") +
         CeOnlineSanitizeForFont((me && !me->beCfg.empty()) ? me->beCfg : "Standard");
     if (DrawButton(CeOnlineLayout::RoomBeBtn(), beBtn,
                    plZone && gModel.RoomPlayerFocus() == CeOnlineUiModel::ROOM_PL_BE,
-                   me != nullptr, mx, my, canClick)) gModel.RoomCycleBeConfig(1);
+                   !picker && me != nullptr, mx, my, bgClick)) gModel.RoomCycleBeConfig(1);
     const CeOnlineSeatView *selSeat = gModel.SelectedSeat();
     const bool canMute = (selSeat && selSeat->kind == CE_ONLINE_SEAT_HUMAN && selSeat->seat != room.localSeat);
     const bool isMuted = canMute && gModel.IsPlayerMuted(selSeat->playerId);
     if (DrawButton(CeOnlineLayout::RoomMuteBtn(), isMuted ? "Unmute" : "Mute",
                    plZone && gModel.RoomPlayerFocus() == CeOnlineUiModel::ROOM_PL_MUTE,
-                   canMute, mx, my, canClick)) gModel.RoomToggleMuteSelected();
+                   !picker && canMute, mx, my, bgClick)) gModel.RoomToggleMuteSelected();
     if (DrawButton(CeOnlineLayout::RoomLeaveBtn(), "Leave",
                    plZone && gModel.RoomPlayerFocus() == CeOnlineUiModel::ROOM_PL_LEAVE,
-                   true, mx, my, canClick, kBad)) {
+                   !picker, mx, my, bgClick, kBad)) {
         gModel.RoomLeave();
         return;
     }
@@ -1038,28 +1380,31 @@ void RenderRoom(float mx, float my, bool mouseMoved, int *wheel, bool canClick) 
     std::string startReason;
     const bool canStart = gModel.RoomCanStartMatch(&startReason);
     if (isHost) {
-        if (DrawButton(CeOnlineLayout::RoomMapBtn(), "Next Map",
+        if (DrawButton(CeOnlineLayout::RoomMapBtn(), "Change Map",
                        hsZone && gModel.RoomHostFocus() == CeOnlineUiModel::ROOM_HS_MAP,
-                       true, mx, my, canClick)) gModel.RoomHostCycleMap(1);
+                       !picker, mx, my, bgClick, kCyan)) {
+            gModel.OpenRoomMapPicker();
+        }
         const bool canCycleMode = gModel.RoomHostCanCycleMode();
-        if (DrawButton(CeOnlineLayout::RoomModeBtn(), "Next Mode",
+        const char *modeBtnLabel = (effModeWire == "versus_2v2") ? "1v1 / 2v2" : "Next Mode";
+        if (DrawButton(CeOnlineLayout::RoomModeBtn(), modeBtnLabel,
                        hsZone && gModel.RoomHostFocus() == CeOnlineUiModel::ROOM_HS_MODE,
-                       canCycleMode, mx, my, canClick)) gModel.RoomHostCycleMode(1);
+                       !picker && canCycleMode, mx, my, bgClick)) gModel.RoomHostCycleMode(1);
         const bool canToggleSlot = (selSeat && selSeat->kind != CE_ONLINE_SEAT_HUMAN);
         if (DrawButton(CeOnlineLayout::RoomSlotBtn(), "Cycle Slot",
                        hsZone && gModel.RoomHostFocus() == CeOnlineUiModel::ROOM_HS_SLOT,
-                       canToggleSlot, mx, my, canClick)) gModel.RoomHostCycleSelectedSeatKind();
+                       !picker && canToggleSlot, mx, my, bgClick)) gModel.RoomHostCycleSelectedSeatKind();
         const bool canKick = (selSeat && selSeat->kind == CE_ONLINE_SEAT_HUMAN && selSeat->seat != room.hostSeat);
         if (DrawButton(CeOnlineLayout::RoomKickBtn(), "Kick",
                        hsZone && gModel.RoomHostFocus() == CeOnlineUiModel::ROOM_HS_KICK,
-                       canKick, mx, my, canClick, canKick ? kBad : 0)) gModel.RoomHostKickSelected();
+                       !picker && canKick, mx, my, bgClick, canKick ? kBad : 0)) gModel.RoomHostKickSelected();
         if (DrawButton(CeOnlineLayout::RoomStartBtn(), "Start Match",
                        hsZone && gModel.RoomHostFocus() == CeOnlineUiModel::ROOM_HS_START,
-                       canStart, mx, my, canClick, canStart ? kReady : 0, canStart)) gModel.RoomHostStartMatch();
+                       canStart, mx, my, bgClick, canStart ? kReady : 0, canStart)) gModel.RoomHostStartMatch();
     } else {
-        CeOnlineRect guestStatus = { 84.f, 288.f, 556.f, 308.f };
+        CeOnlineRect guestStatus = { 84.f, 297.f, 556.f, 315.f };
         DrawPanelBox(guestStatus, kPanelBg, kBorder);
-        DrawTextCenter(guestStatus, kCream, std::string("Mode: ") + effModeLabel + "   " + startReason);
+        DrawTextCenter(guestStatus, kCream, std::string(CeLevelFamilyBadge(mapFam)) + "   " + startReason);
     }
 
     const CeOnlineRect chatLog = CeOnlineLayout::RoomChatLog();
@@ -1069,7 +1414,7 @@ void RenderRoom(float mx, float my, bool mouseMoved, int *wheel, bool canClick) 
         DrawTextLeft(chatLog.x0 + 8.f, chatLog.y0 + 6.f, 450.f, kGrey, "No lobby messages yet.");
     } else {
         for (size_t i = 0; i < lines.size(); ++i) {
-            DrawTextLeft(chatLog.x0 + 8.f, chatLog.y0 + 3.f + float(i) * 13.5f, 456.f, kWhite, lines[i]);
+            DrawTextLeft(chatLog.x0 + 8.f, chatLog.y0 + 2.f + float(i) * 12.6f, 456.f, kWhite, lines[i]);
         }
     }
 
@@ -1077,24 +1422,30 @@ void RenderRoom(float mx, float my, bool mouseMoved, int *wheel, bool canClick) 
     DrawPanelBox(compose, (composing || chZone) ? kRowSelBg : kRowBg, (composing || chZone) ? kBorderSel : kBorder);
     if (composing) DrawTextLeft(compose.x0 + 6.f, compose.y0 + 2.f, 386.f, kWhite, "Say: " + gModel.ChatDraft(), true);
     else DrawTextLeft(compose.x0 + 6.f, compose.y0 + 2.f, 386.f, chZone ? kWarn : kGrey, "Press T, Enter or click here to chat...");
-    if (ClickedRect(compose, canClick)) { gModel.RoomOpenChat(); PlaySnd(CE_OUI_SND_SELECT); }
-    const bool canSendChat = composing && !gModel.ChatDraft().empty();
-    if (DrawButton(CeOnlineLayout::RoomChatSendBtn(), "Send", canSendChat, canSendChat, mx, my, canClick, kGood)) {
+    if (ClickedRect(compose, bgClick)) { gModel.RoomOpenChat(); PlaySnd(CE_OUI_SND_SELECT); }
+    const bool canSendChat = !picker && composing && !gModel.ChatDraft().empty();
+    if (DrawButton(CeOnlineLayout::RoomChatSendBtn(), "Send", canSendChat, canSendChat, mx, my, bgClick, kGood)) {
         gModel.RoomChatSubmit();
     }
 
+    if (picker) {
+        RenderMapPickerModal(mx, my, mouseMoved, canClick);
+    }
+
     char footer[140];
-    if (totPg > 1) {
+    if (picker) {
+        DrawHeaderAndFooter("Left/Right switch mode tab  Up/Down choose map  Enter select  Esc cancel");
+    } else if (totPg > 1) {
         std::snprintf(footer, sizeof(footer), "Seats %d/%d   %s", curPg, totPg, startReason.c_str());
         if (DrawButton(CeOnlineLayout::RoomPagePrevBtn(), "<",
                        hdZone && gModel.RoomHeaderFocus() == CeOnlineUiModel::ROOM_HD_PREV,
-                       canPage && curPg > 1, mx, my, canClick)) {
+                       canPage && curPg > 1, mx, my, bgClick)) {
             gModel.SetRoomHeaderFocus(CeOnlineUiModel::ROOM_HD_PREV);
             gModel.RosterPrevPage();
         }
         if (DrawButton(CeOnlineLayout::RoomPageNextBtn(), ">",
                        hdZone && gModel.RoomHeaderFocus() == CeOnlineUiModel::ROOM_HD_NEXT,
-                       canPage && curPg < totPg, mx, my, canClick)) {
+                       canPage && curPg < totPg, mx, my, bgClick)) {
             gModel.SetRoomHeaderFocus(CeOnlineUiModel::ROOM_HD_NEXT);
             gModel.RosterNextPage();
         }
@@ -1209,7 +1560,7 @@ int PortCeOnlineHostActive(void) {
 }
 
 const char *PortCeOnlineHostTitleUtf8(void) {
-    return CeOnlinePageTitle(gModel.Page());
+    return gModel.CurrentTitle();
 }
 
 void PortCeOnlineHostUpdate(uint64_t now_ms) {
@@ -1227,7 +1578,7 @@ void PortCeOnlineHostRender(float mouse_x, float mouse_y, int mouse_moved,
     switch (gModel.Page()) {
     case CE_ONLINE_PAGE_HOME:       RenderHome(mouse_x, mouse_y, moved, click); break;
     case CE_ONLINE_PAGE_BROWSER:    RenderBrowser(mouse_x, mouse_y, moved, mouse_wheel, click); break;
-    case CE_ONLINE_PAGE_CREATE:     RenderCreate(mouse_x, mouse_y, moved, click); break;
+    case CE_ONLINE_PAGE_CREATE:     RenderCreate(mouse_x, mouse_y, moved, mouse_wheel, click); break;
     case CE_ONLINE_PAGE_JOIN_CODE:  RenderJoinCode(mouse_x, mouse_y, moved, click); break;
     case CE_ONLINE_PAGE_ROOM:       RenderRoom(mouse_x, mouse_y, moved, mouse_wheel, click); break;
     case CE_ONLINE_PAGE_PROFILE:    RenderProfile(mouse_x, mouse_y, moved, click); break;
@@ -1241,6 +1592,14 @@ void PortCeOnlineHostButton(int btn) {
         PlaySnd(CE_OUI_SND_BACK);
         gModel.NavigateBack();
         HandleExitFlags();
+        return;
+    }
+    if (gModel.MapPickerOpen()) {
+        if (btn == CE_OUI_BTN_UP)     { gModel.MapPickerMoveIndex(-1); PlaySnd(CE_OUI_SND_MOVE); }
+        if (btn == CE_OUI_BTN_DOWN)   { gModel.MapPickerMoveIndex(1);  PlaySnd(CE_OUI_SND_MOVE); }
+        if (btn == CE_OUI_BTN_LEFT)   { gModel.MapPickerMoveCategory(-1); PlaySnd(CE_OUI_SND_MOVE); }
+        if (btn == CE_OUI_BTN_RIGHT)  { gModel.MapPickerMoveCategory(1);  PlaySnd(CE_OUI_SND_MOVE); }
+        if (btn == CE_OUI_BTN_SELECT) { PlaySnd(CE_OUI_SND_SELECT); gModel.MapPickerConfirm(); }
         return;
     }
     switch (gModel.Page()) {
@@ -1283,18 +1642,29 @@ void PortCeOnlineHostButton(int btn) {
             PlaySnd(CE_OUI_SND_MOVE);
         }
         if (btn == CE_OUI_BTN_SELECT) {
-            PlaySnd(CE_OUI_SND_SELECT);
-            if (gModel.CreateFocus() == CeOnlineUiModel::CREATE_NAME ||
-                gModel.CreateFocus() == CeOnlineUiModel::CREATE_PASSWORD) {
-                gModel.CreateMoveFocus(1);
-            } else if (gModel.CreateFocus() == CeOnlineUiModel::CREATE_SUBMIT) {
-                gModel.CreateSubmit();
-            } else if (gModel.CreateFocus() == CeOnlineUiModel::CREATE_DIRECT_LAN) {
-                gModel.TriggerDirectLan(); HandleExitFlags();
-            } else if (gModel.CreateFocus() == CeOnlineUiModel::CREATE_BACK) {
-                gModel.NavigateBack(); HandleExitFlags();
+            if (gModel.CreateFocus() == CeOnlineUiModel::CREATE_SUBMIT) {
+                const CeOnlineProfileView &prof = gModel.Profile();
+                const bool isOffline = (prof.connStatus == CE_ONLINE_CONN_OFFLINE || prof.connStatus == CE_ONLINE_CONN_ERROR);
+                if (isOffline) {
+                    PlaySnd(CE_OUI_SND_BACK);
+                } else {
+                    PlaySnd(CE_OUI_SND_SELECT);
+                    gModel.CreateSubmit();
+                }
             } else {
-                gModel.CreateAdjustFocused(1);
+                PlaySnd(CE_OUI_SND_SELECT);
+                if (gModel.CreateFocus() == CeOnlineUiModel::CREATE_NAME ||
+                    gModel.CreateFocus() == CeOnlineUiModel::CREATE_PASSWORD) {
+                    gModel.CreateMoveFocus(1);
+                } else if (gModel.CreateFocus() == CeOnlineUiModel::CREATE_MAP) {
+                    gModel.OpenCreateMapPicker();
+                } else if (gModel.CreateFocus() == CeOnlineUiModel::CREATE_DIRECT_LAN) {
+                    gModel.TriggerDirectLan(); HandleExitFlags();
+                } else if (gModel.CreateFocus() == CeOnlineUiModel::CREATE_BACK) {
+                    gModel.NavigateBack(); HandleExitFlags();
+                } else {
+                    gModel.CreateAdjustFocused(1);
+                }
             }
         }
         break;
@@ -1407,7 +1777,7 @@ int PortCeOnlineHostKey(int kind, char ch) {
     case CE_OUI_KEY_RIGHT: if (!gModel.WantsTextInput()) { PortCeOnlineHostButton(CE_OUI_BTN_RIGHT); return 1; } return 0;
     case CE_OUI_KEY_PGUP:
     case CE_OUI_KEY_PGDN:
-        if (gModel.PasswordPromptOpen() || gModel.ChatComposing()) return 1;
+        if (gModel.PasswordPromptOpen() || gModel.ChatComposing() || gModel.MapPickerOpen()) return 1;
         if (gModel.Page() == CE_ONLINE_PAGE_BROWSER) {
             if (kind == CE_OUI_KEY_PGUP) gModel.BrowserPrevPage();
             else gModel.BrowserNextPage();
@@ -1420,7 +1790,7 @@ int PortCeOnlineHostKey(int kind, char ch) {
         PlaySnd(CE_OUI_SND_MOVE);
         return 1;
     case CE_OUI_KEY_CHAT:
-        if (gModel.Page() == CE_ONLINE_PAGE_ROOM && !gModel.ChatComposing()) {
+        if (gModel.Page() == CE_ONLINE_PAGE_ROOM && !gModel.ChatComposing() && !gModel.MapPickerOpen()) {
             gModel.RoomOpenChat();
             PlaySnd(CE_OUI_SND_SELECT);
             return 1;
@@ -1435,6 +1805,7 @@ int PortCeOnlineHostKey(int kind, char ch) {
             }
             return 0;
         }
+        if (gModel.MapPickerOpen()) return 0;
         if (gModel.Page() == CE_ONLINE_PAGE_ROOM && !gModel.ChatComposing()) {
             if (ch == 'r' || ch == 'R') { PlaySnd(CE_OUI_SND_SELECT); gModel.RoomToggleReady(); return 1; }
             if (ch == 's' || ch == 'S') { PlaySnd(CE_OUI_SND_MOVE); gModel.RoomCycleSide(1); return 1; }

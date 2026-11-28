@@ -14,6 +14,7 @@ enum { MAX_PATH = 260, MCE_SUCCESS = 0, MCE_FAILURE = 1, MCE_FILEEXISTS = 2, ERR
 static const char SAVE_DIRECTORY[] = "authored/";
 static const char SAVE_EXTENSION[] = ".bes";
 static int boot_requested, lockstep_requested, creates, writes, deletes, options, option_failure, lookups, operation;
+static bool reserved;
 static long sFindHandle = -1;
 struct FindData { char name[256]; } sFindData;
 
@@ -35,6 +36,15 @@ static int CheatCreateSave(CPCMemoryCard *, int, WCHAR *, int *, BOOL) { return 
 #define PORT_LOG_PREFIX "[fence-test] "
 #endif
 static char *PortSaveFile(WCHAR *) { static char name[] = "authored"; return name; }
+static BOOL PortSaveBuildPath(const char *leaf, char *path, size_t cap)
+{
+    if (!leaf || !path || cap == 0) return FALSE;
+    int n = std::snprintf(path, cap, "%s%s%s", SAVE_DIRECTORY, leaf, SAVE_EXTENSION);
+    return n > 0 && (size_t)n < cap;
+}
+static char sFreshReservePath[MAX_PATH];
+#define PORT_SAVE_WRITE_CALL(expr) ((expr) == 0 ? MCE_SUCCESS : 1)
+static DWORD GetLastError() { return 0; }
 static WCHAR *PortSaveWide(char *) { static WCHAR name[] = L"authored"; return name; }
 static WCHAR *ToWCHAR(char *) { static WCHAR name[] = L"authored"; return name; }
 static int _wcsicmp(const WCHAR *, const WCHAR *) { return 0; }
@@ -44,7 +54,7 @@ static void SetLastError(DWORD) {}
 extern "C" unsigned PortSaveLookupUtf16(const void *, int *index)
 {
     ++lookups;
-    if (index) *index = operation == 1 ? -1 : 0;
+    if (index) *index = (operation == 1 && !reserved) ? -1 : 0;
     return 0;
 }
 extern "C" unsigned PortSavePathUtf8(const void *, char *path, unsigned capacity)
@@ -53,7 +63,7 @@ extern "C" unsigned PortSavePathUtf8(const void *, char *path, unsigned capacity
     std::strcpy(path, "authored");
     return 0;
 }
-extern "C" unsigned PortSaveReserveUtf8(const char *) { ++creates; return 0; }
+extern "C" unsigned PortSaveReserveUtf8(const char *) { ++creates; reserved = true; return 0; }
 static FILE *FakeOpen(const char *, const char *) { ++creates; return NULL; }
 static int FakeClose(FILE *) { return 0; }
 static int FakeDelete(const char *) { ++deletes; return 1; }
@@ -94,9 +104,9 @@ int main(int argc, char **argv)
     WCHAR name[] = L"authored";
     char content[] = "authored";
     int save = 77, save_new = 77;
-    operation = 1; int c = card.CreateSave(0, name, &save, 1);
-    operation = 1; int c_new = card.CreateSave(0, name, &save_new, 0);
-    operation = 1; int c_null = blocked ? card.CreateSave(0, name, NULL, 1) : 1;
+    operation = 1; reserved = false; int c = card.CreateSave(0, name, &save, 1);
+    operation = 1; reserved = false; int c_new = card.CreateSave(0, name, &save_new, 0);
+    operation = 1; reserved = false; int c_null = blocked ? card.CreateSave(0, name, NULL, 1) : 1;
     operation = 2; int w = card.WriteSave(0, 0, name, content, sizeof content);
     operation = 3; int d = card.DeleteSave(0, 0, name);
     CFEPOptions::WriteDefaultOptionsFile(content, sizeof content);

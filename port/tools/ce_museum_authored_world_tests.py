@@ -90,8 +90,8 @@ def audit_grand_hall_alignment():
          "Atrium south runner matches 1.45f spine width at y=20.0 and meets Rotunda at 29.74")
     need("RunnerStripY(0.0f, 42.26f, 52.00f, 1.45f, floorZ);" in hall,
          "Atrium north runner matches 1.45f spine width at y=52.0 and meets Rotunda at 42.26")
-    need("RunnerStripY(0.0f, 52.00f, 60.05f, 1.45f, floorZ);" in hall,
-         "Hangar south runner matches 1.45f spine width at y=52.0 and terminates cleanly at octagon 60.05")
+    need("RunnerStripY(0.0f, 52.00f, 65.0f - rInOuter, 1.45f, floorZ);" in hall,
+         "Hangar south runner matches 1.45f spine width at y=52.0 and meets exact octagon inradius without gap")
 
     # 2. Flush E-W runners across Atrium <-> Forseti/Muspell (1.15f) and Atrium <-> Art wings (1.00f)
     need("RunnerStripX(-16.0f, -5.50f, 41.0f, 1.15f, floorZ);" in hall
@@ -132,13 +132,15 @@ def audit_grand_hall_alignment():
          and "LocalBox( 19.45f, hiBay[bi][0], 9.60f,  19.65f, hiBay[bi][1], 10.40f, floorZ, kMatTrim, kBrass, true);" in hangar_sec,
          "Hangar vaulted roof ribs and upper friezes are symmetrical on West & East sides")
 
-    # 6. No depth-bias punch-through on 3D brass trim frames, and grounded coastal horizon
+    # 6. Zero depth-bias on all opaque hall materials, and grounded coastal archipelago horizon
     draw_sec = hall[hall.index("void PortCeMuseumHallDraw()"):]
-    is_inlay_match = re.search(r"const bool isInlay = \(([^;]+)\);", draw_sec)
-    need(bool(is_inlay_match) and "kMatTrim" not in is_inlay_match.group(1),
-         "kMatTrim is excluded from depth-biased isInlay pass")
-    need("const float oceanZ = 5.5f;" in hall and "gHallGpu.headlandVb" in hall,
-         "Grounded coastal horizon sits at oceanZ = 5.5f with static GPU headland islands")
+    need("const float bias = 0.0f, slope = 0.0f;" in draw_sec and "isInlay" not in draw_sec,
+         "all opaque museum hall materials use zero depth bias (no inlay punch-through)")
+    backdrop_sec = hall[hall.index("void PortCeMuseumAuthoredBackdrop()"):hall.index("static const float kHouseStep")]
+    need("const float oceanZ = 5.5f;" in hall and "gHallGpu.headlandVb" in hall
+         and "CeMuseumTextures::GetCoastalTerrainTex()" in backdrop_sec
+         and "CE_MUSEUM_TEX_LIMESTONE_WALL" not in backdrop_sec,
+         "Grounded coastal horizon sits at oceanZ = 5.5f with dedicated coastal headland terrain texture")
 
     # 7. Grand Entrance Facade retail assets, zero-clip pediment, stepped shadowboxes, mipmaps/aniso, and 14 portal signboards
     need('"FrontEnd\\\\v3\\\\FE_BEA_Title2.tga"' in hall
@@ -161,9 +163,11 @@ def audit_grand_hall_alignment():
          "Portal 6 east signboard clears west acoustic lining and Portal 0a bezel centers at z = 8.25 m")
     need("0.56f, 14.76f, ny[i] + 1.21f, 0.62f" in hangar_sec
          and "0.48f, 5.44f, 76.74f, 0.52f" in hangar_sec
-         and "LocalFloorGrid(-0.14f, 65.14f, 0.14f, 68.0f" in hangar_sec
-         and "LocalFloorGrid(-0.28f, 36.28f, 0.28f, 41.76f" in atrium_sec,
-         "Naval Bay & Scale Alcove brass collars sit below pier/dais tops and compass crosses split without overlap")
+         and "LocalOctagonRing(0.0f, 65.0f, 4.75f, 4.95f, 0.044f" in hangar_sec
+         and "LocalFloorGrid(-0.14f, 65.14f, 0.14f, 65.0f + rInMarble, 0.046f" in hangar_sec
+         and "EmitRectMinusOctagonAndCross(0.0f, 36.0f" in atrium_sec
+         and "LocalBox(-0.28f, 37.98f, 0.02f, 0.28f, 36.0f + rInRot, 0.072f" in atrium_sec,
+         "Naval Bay & Scale Alcove collars clear tops and Hub/Rotunda use non-overlapping annular rings & crosses")
     need("AddContactShadow(dx, dy, 1.65f, 0.35f, 0.72f, floorZ, 0.054f, 0.44f);" in atrium_sec
          and "tiered ? 0.056f : 0.052f" in hall
          and "CeMuseumDiorama::kDioramaCount" not in atrium_sec,

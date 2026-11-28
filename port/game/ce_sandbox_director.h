@@ -38,6 +38,30 @@ enum CeSandboxUnitRole {
 	CE_SB_ROLE_TURRET,
 };
 
+enum CeSandboxMatchOutcome {
+	CE_SB_MATCH_PLAYING = 0,
+	CE_SB_MATCH_FORSETI_VICTORY,
+	CE_SB_MATCH_MUSPELL_VICTORY,
+};
+
+enum CeSandboxVictoryReason {
+	CE_SB_REASON_NONE = 0,
+	CE_SB_REASON_HQ_DESTROYED,
+	CE_SB_REASON_TICKETS_DEPLETED,
+};
+
+enum CeSandboxToyboxAction {
+	CE_SB_TOY_FORSETI_TANKS = 0,
+	CE_SB_TOY_MUSPELL_TANKS,
+	CE_SB_TOY_FORSETI_AIR,
+	CE_SB_TOY_MUSPELL_AIR,
+	CE_SB_TOY_NAVAL_CLASH,
+	CE_SB_TOY_TOGGLE_WAVES,
+	CE_SB_TOY_CYCLE_LIGHTING,
+	CE_SB_TOY_REPAIR_PLAYER,
+	CE_SB_TOY_COUNT,
+};
+
 struct CeSandboxDirectorConfig {
 	int targetUnitCap;           // 180-220 under 16 MiB sandbox heap, 96 under retail heap
 	int minUnitCap;              // floor under severe frame/heap pressure
@@ -45,17 +69,20 @@ struct CeSandboxDirectorConfig {
 	float directorStepSec;       // 0.5f -> 2 Hz host-driven cadence (zero event timers)
 	float captureRadius;         // 28.0f m around each capture node
 	float captureRatePerUnit;    // control points per second per net unit
-	float hqRebuildSec;          // 60.0f s suppressed HQ regeneration
+	float hqRebuildSec;          // 60.0f s suppressed HQ regeneration (in endless mode)
 	float stuckReapSec;          // 90.0f s without >= 2 m travel or combat
 	float stuckMoveEps;          // 2.0f m
 	float regroupIntervalSec;    // 900.0f s (15 minutes)
 	float regroupDurationSec;    // 25.0f s diegetic regroup lull
-	float navalIntervalSec;      // 300.0f s (5 minutes)
+	float navalIntervalSec;      // 300.0f s (5 minutes; halved while Coastal Harbor is held)
 	float waveIntervalSec;       // 8.0f s reinforcement cadence
 	float frameDownshiftMs;      // 25.0f ms frame-time pressure threshold
 	float frameRecoverMs;        // 18.0f ms frame-time recovery threshold
 	uint32_t minThingHeapFreeBytes; // 768 KiB live mThingHeap safety floor
 	float maxEventLoadRatio;     // 0.50f -> 50% CEventManager capacity alarm
+	float initialTickets;        // 1000.0f frontline domination tickets per side
+	float ticketBleedBase;       // 4.0f tickets/s bleed for 3-node majority (8 for 4, 15 for 5)
+	bool endlessDefault;         // false = winnable match with [K] Keep Playing Endless option
 };
 
 inline CeSandboxDirectorConfig CeSandboxDefaultConfig(bool expandedSandboxHeap) {
@@ -77,6 +104,9 @@ inline CeSandboxDirectorConfig CeSandboxDefaultConfig(bool expandedSandboxHeap) 
 	c.frameRecoverMs = 18.0f;
 	c.minThingHeapFreeBytes = 768u * 1024u;
 	c.maxEventLoadRatio = 0.50f;
+	c.initialTickets = 1000.0f;
+	c.ticketBleedBase = 4.0f;
+	c.endlessDefault = false;
 	return c;
 }
 
@@ -137,7 +167,21 @@ struct CeSandboxTrackedSample {
 	bool alive;
 	bool playerHeld;        // its squad has a player order, or the player pilots one of its members
 	CeEntityHandle squad;   // the platoon squad it belongs to (invalid: none); members share one waypoint
+	bool nearPlayer;        // within player sight range (~110 m): nudge instead of popping out of sight
 };
+
+// Capture node presence weight law:
+// - The player's currently piloted unit carries weight = 4 so the player genuinely tips fights.
+// - When piloting another unit (Play Any Unit), the parked invulnerable stasis Battle Engine
+//   carries weight = 0 so it can NEVER camp capture progress while shielded.
+inline int CeSandboxCaptureWeightForUnit(bool isBattleEngine, bool isDrivenUnit, bool playerDrivingOther) {
+	if (playerDrivingOther) {
+		if (isDrivenUnit) return 4;
+		if (isBattleEngine) return 0;
+		return 1;
+	}
+	return isBattleEngine ? 4 : 1;
+}
 
 // Faction a banner speaks for (the strip colours it: Forseti cyan, Muspell crimson, amber for the strait).
 enum CeSandboxBannerTone {
@@ -263,12 +307,24 @@ struct CeSandboxHudState {
 	bool muspellHqSuppressed;
 	bool p0StasisActive;
 	bool pressureThrottled;
+	bool endlessMode;
+	bool wavesPaused;
+	CeSandboxMatchOutcome matchOutcome;
+	CeSandboxVictoryReason victoryReason;
+	float forsetiTickets;
+	float muspellTickets;
+	float maxTickets;
 	float nodeControl[CeSandboxWorld::kCaptureNodeCount]; // [-100..+100]
 	CeSandboxOwner nodeOwner[CeSandboxWorld::kCaptureNodeCount];
+	bool nodeContested[CeSandboxWorld::kCaptureNodeCount];
 	int activeFrontNode;
 	CeSandboxFrontState frontState;
 	CeSandboxBannerTone bannerTone;
 	uint32_t nodeFlipSerial[CeSandboxWorld::kCaptureNodeCount]; // +1 each time the node changes hands
+	uint64_t forsetiKills;
+	uint64_t muspellKills;
+	uint64_t totalNodeCaptures;
+	uint64_t totalPlayerRecalls;
 	double elapsedSec;
 	char headerLeft[32];
 	char headerMid[40];
@@ -276,6 +332,25 @@ struct CeSandboxHudState {
 	char bannerText[64];
 	bool showBanner;
 };
+
+inline const char *CeSandboxToyboxLabel(int action, bool wavesPaused, int lightingMode) {
+	switch (action) {
+	case CE_SB_TOY_FORSETI_TANKS:  return "1. FORSETI TANK PLATOON";
+	case CE_SB_TOY_MUSPELL_TANKS:  return "2. MUSPELL TANK PLATOON";
+	case CE_SB_TOY_FORSETI_AIR:    return "3. FORSETI AIR WING";
+	case CE_SB_TOY_MUSPELL_AIR:    return "4. MUSPELL AIR WING";
+	case CE_SB_TOY_NAVAL_CLASH:    return "5. TRIGGER NAVAL CLASH";
+	case CE_SB_TOY_TOGGLE_WAVES:   return wavesPaused ? "6. RESUME WAVES" : "6. PAUSE WAVES";
+	case CE_SB_TOY_CYCLE_LIGHTING: {
+		const int m = CeSandboxWorld::NormalizeLightingMode(lightingMode);
+		if (m == CeSandboxWorld::kLightSunset) return "7. LIGHT: SUNSET";
+		if (m == CeSandboxWorld::kLightNight)  return "7. LIGHT: NIGHT";
+		return "7. LIGHT: DAYLIGHT";
+	}
+	case CE_SB_TOY_REPAIR_PLAYER:  return "8. REPAIR AND REARM";
+	default:                       return "";
+	}
+}
 
 // FONT_SMALL lacks ~ \ _ $ @ [ ] ^ { | } — filter strictly so HUD text never
 // emits missing-glyph boxes or silent gaps.
@@ -309,6 +384,91 @@ inline void CeSandboxSanitizeHudText(const char *src, char *dst, size_t dstSize)
 	dst[out] = '\0';
 }
 
+// Formats a compact, FONT_SMALL-safe distance & relative direction readout toward the
+// active objective (e.g. "OBJ: CENTRAL CROSSROADS - 114M AHEAD").
+inline void CeSandboxFormatObjectiveBearing(float playerX, float playerY,
+                                            float fwdX, float fwdY,
+                                            float targetX, float targetY,
+                                            const char *targetName,
+                                            char *outBuf, size_t outCap) {
+	if (!outBuf || outCap == 0u) return;
+	const float dx = targetX - playerX;
+	const float dy = targetY - playerY;
+	const float dist = sqrtf(dx * dx + dy * dy);
+	const int distM = static_cast<int>(dist + 0.5f);
+	const char *dirStr = "HERE";
+	if (dist >= 12.0f) {
+		const float flen = sqrtf(fwdX * fwdX + fwdY * fwdY);
+		if (flen > 1e-4f) {
+			const float fx = fwdX / flen;
+			const float fy = fwdY / flen;
+			const float tx = dx / dist;
+			const float ty = dy / dist;
+			const float dot = fx * tx + fy * ty;
+			// Engine world XY is right-handed with +Y forward, +X right:
+			// right vector for (fx, fy) is (fy, -fx).
+			const float rightDot = fy * tx - fx * ty;
+			if (dot >= 0.80f) dirStr = "AHEAD";
+			else if (dot <= -0.60f) dirStr = "BEHIND";
+			else if (dot >= 0.25f) dirStr = (rightDot >= 0.0f) ? "AHEAD-RIGHT" : "AHEAD-LEFT";
+			else dirStr = (rightDot >= 0.0f) ? "RIGHT" : "LEFT";
+		} else {
+			dirStr = "AHEAD";
+		}
+	}
+	char raw[80] = {};
+	snprintf(raw, sizeof(raw), "OBJ: %s - %dM %s",
+	         (targetName && targetName[0]) ? targetName : "FRONT", distM, dirStr);
+	CeSandboxSanitizeHudText(raw, outBuf, outCap);
+}
+
+// Finds which capture node (0..4) the player currently stands inside, or -1 if outside all rings,
+// and formats a FONT_SMALL-safe capture bar title (e.g. "CAPTURING CENTRAL CROSSROADS: 64%").
+inline int CeSandboxFindPlayerCaptureNode(float playerX, float playerY, float captureRadius,
+                                          const float *nodeControl, const CeSandboxOwner *nodeOwner,
+                                          const bool *nodeContested,
+                                          char *outLabel, size_t outCap, float *outProgress01) {
+	if (outLabel && outCap > 0u) outLabel[0] = '\0';
+	if (outProgress01) *outProgress01 = 0.0f;
+	const float r2 = captureRadius * captureRadius;
+	int found = -1;
+	float bestD2 = r2 + 1.0f;
+	for (unsigned i = 0; i < CeSandboxWorld::kCaptureNodeCount; ++i) {
+		const CeSandboxWorld::CaptureNodeSpec &ns = CeSandboxWorld::CaptureNode(i);
+		const float dx = playerX - ns.x;
+		const float dy = playerY - ns.y;
+		const float d2 = dx * dx + dy * dy;
+		if (d2 <= r2 && d2 < bestD2) {
+			bestD2 = d2;
+			found = static_cast<int>(i);
+		}
+	}
+	if (found < 0 || !nodeControl || !nodeOwner) return -1;
+	const float ctrl = nodeControl[found]; // [-100..+100]
+	const CeSandboxOwner owner = nodeOwner[found];
+	const bool contested = nodeContested ? nodeContested[found] : false;
+	const float absPct = fabsf(ctrl);
+	const int pct = static_cast<int>(absPct + 0.5f);
+	if (outProgress01) *outProgress01 = CeSandboxWorld::Clamp01(absPct * 0.01f);
+	if (outLabel && outCap > 0u) {
+		const char *name = CeSandboxWorld::CaptureNode(static_cast<unsigned>(found)).name;
+		char raw[80] = {};
+		if (contested) {
+			snprintf(raw, sizeof(raw), "CONTESTED %s: %d%%", name, pct);
+		} else if (owner == CE_SB_OWNER_FORSETI && ctrl >= 99.0f) {
+			snprintf(raw, sizeof(raw), "FORSETI SECURED: %s", name);
+		} else if (owner == CE_SB_OWNER_MUSPELL) {
+			snprintf(raw, sizeof(raw), "NEUTRALIZING %s: %d%%", name, pct);
+		} else if (owner == CE_SB_OWNER_NEUTRAL && ctrl < -0.5f) {
+			snprintf(raw, sizeof(raw), "MUSPELL CAPTURING %s: %d%%", name, pct);
+		} else {
+			snprintf(raw, sizeof(raw), "CAPTURING %s: %d%%", name, pct);
+		}
+		CeSandboxSanitizeHudText(raw, outLabel, outCap);
+	}
+	return found;
+}
+
 struct CeSandboxHudRect {
 	float x, y, w, h;
 };
@@ -323,7 +483,11 @@ struct CeSandboxHudLayout {
 	CeSandboxHudRect nodePips[CeSandboxWorld::kCaptureNodeCount];
 	CeSandboxHudRect nodeTags[CeSandboxWorld::kCaptureNodeCount]; // one short tag centred under each pip
 	CeSandboxHudRect bannerBox;
+	CeSandboxHudRect captureBarBox;
 	CeSandboxHudRect cueBox;
+	CeSandboxHudRect onboardBox;
+	CeSandboxHudRect toyboxBox;
+	CeSandboxHudRect overlayBox;
 	bool showBanner;
 	bool showCue;
 };
@@ -341,13 +505,13 @@ inline CeSandboxHudLayout CeSandboxComputeHudLayout(float viewportW, float viewp
 	float panelW = floorf(480.0f * s);
 	if (panelW > maxPanelW) panelW = maxPanelW;
 	if (panelW < 280.0f) panelW = 280.0f;
-	const float tagH = floorf(11.0f * s);
+	const float tagH = floorf(10.0f * s);
 	const float tagGap = floorf(2.0f * s);
-	const float panelH = floorf(46.0f * s) + tagH + tagGap;
+	const float panelH = floorf(34.0f * s) + tagH + tagGap;
 	const float panelX = floorf((viewportW - panelW) * 0.5f);
 	const float panelY = safeTop > floorf(12.0f * s) ? safeTop : floorf(12.0f * s);
 
-	float r = floorf(13.0f * s);
+	float r = floorf(11.0f * s);
 	if (r > panelH * 0.45f) r = floorf(panelH * 0.45f);
 	if (r < 4.0f) r = 4.0f;
 	float glow = floorf(1.5f * s + 0.5f);
@@ -360,8 +524,8 @@ inline CeSandboxHudLayout CeSandboxComputeHudLayout(float viewportW, float viewp
 	const float pipAreaW = panelW - 2.0f * padX;
 	const float pipW = floorf((pipAreaW - pipGap * float(CeSandboxWorld::kCaptureNodeCount - 1)) /
 	                          float(CeSandboxWorld::kCaptureNodeCount));
-	const float pipH = floorf(10.0f * s);
-	const float pipY = panelY + panelH - pipH - floorf(7.0f * s) - tagH - tagGap;
+	const float pipH = floorf(8.0f * s);
+	const float pipY = panelY + panelH - pipH - floorf(5.0f * s) - tagH - tagGap;
 	const float totalPipsW = pipW * float(CeSandboxWorld::kCaptureNodeCount) +
 	                         pipGap * float(CeSandboxWorld::kCaptureNodeCount - 1);
 	const float pipStartX = floorf(panelX + (panelW - totalPipsW) * 0.5f);
@@ -379,23 +543,71 @@ inline CeSandboxHudLayout CeSandboxComputeHudLayout(float viewportW, float viewp
 
 	out.showBanner = showBanner;
 	if (showBanner) {
-		float bw = floorf(390.0f * s);
+		float bw = floorf(400.0f * s);
 		if (bw > maxPanelW) bw = maxPanelW;
-		const float bh = floorf(30.0f * s);
-		out.bannerBox = {floorf((viewportW - bw) * 0.5f), panelY + panelH + floorf(8.0f * s), bw, bh};
+		const float bh = floorf(22.0f * s);
+		out.bannerBox = {floorf((viewportW - bw) * 0.5f), panelY + panelH + floorf(4.0f * s), bw, bh};
 	}
+
+	// Capture progress bar sits cleanly below the top strip / banner when player stands inside a 28m ring.
+	{
+		float capW = floorf(330.0f * s);
+		if (capW > maxPanelW) capW = maxPanelW;
+		const float capH = floorf(26.0f * s);
+		const float topBase = showBanner ? (out.bannerBox.y + out.bannerBox.h + floorf(4.0f * s))
+		                                 : (panelY + panelH + floorf(4.0f * s));
+		out.captureBarBox = {floorf((viewportW - capW) * 0.5f), topBase, capW, capH};
+	}
+
+	// Retail CMessageBox draws its bottom-center cyan objective bracket across virtual Y [409..469]
+	// (60 px tall centred at y = 439 in 480-height space). Clear that entire band cleanly (>= 20 virtual px)
+	// while remaining well below the center aiming reticle (Y = 240).
+	const float retailBracketClear = floorf(92.0f * s);
 
 	out.showCue = showCue;
 	if (showCue) {
 		float cw = floorf(420.0f * s);
 		if (cw > maxPanelW) cw = maxPanelW;
 		const float ch = floorf(56.0f * s);
-		out.cueBox = {floorf((viewportW - cw) * 0.5f), viewportH - safeBot - ch, cw, ch};
+		out.cueBox = {floorf((viewportW - cw) * 0.5f), viewportH - retailBracketClear - ch, cw, ch};
+	}
+
+	// Dismissible 15-second onboarding strip at lower-center, clear of retail's bottom bracket (never drawn with cueBox).
+	{
+		float ow = floorf(510.0f * s);
+		if (ow > maxPanelW) ow = maxPanelW;
+		const float oh = floorf(42.0f * s);
+		out.onboardBox = {floorf((viewportW - ow) * 0.5f), viewportH - retailBracketClear - oh, ow, oh};
+	}
+
+	// Compact non-pausing corner Sandbox Toybox palette on right edge, anchored cleanly
+	// below bannerBox and captureBarBox so it never overlaps center HUD elements.
+	{
+		float tw = floorf(236.0f * s);
+		if (tw > maxPanelW * 0.42f) tw = floorf(maxPanelW * 0.42f);
+		if (tw < 176.0f) tw = 176.0f;
+		const float th = floorf(198.0f * s);
+		const float tx = viewportW - safeX - tw;
+		const float capFloor = out.captureBarBox.y + out.captureBarBox.h + floorf(12.0f * s);
+		float ty = capFloor;
+		const float maxTy = viewportH - safeBot - th - floorf(52.0f * s);
+		if (ty > maxTy) ty = maxTy > safeTop ? maxTy : safeTop;
+		out.toyboxBox = {tx, ty, tw, th};
+	}
+
+	// Centered Round Victory / Defeat summary overlay.
+	{
+		float vw = floorf(440.0f * s);
+		if (vw > maxPanelW) vw = maxPanelW;
+		const float vh = floorf(152.0f * s);
+		out.overlayBox = {floorf((viewportW - vw) * 0.5f), floorf((viewportH - vh) * 0.5f), vw, vh};
 	}
 	return out;
 }
 
 // Pure P0 survival & Play-Any-Unit Battle Engine stasis decision rule.
+// Lets the player fight all the way down to fatal destruction (< 1.5% HP / dead) or
+// genuine deep-water immersion instead of jarring 8% mid-fight teleports.
 struct CeSandboxPlayerStatus {
 	bool alive;
 	bool inWater;
@@ -415,12 +627,28 @@ inline CeSandboxPlayerAction CeSandboxEvaluatePlayerProtection(const CeSandboxPl
 		act.engageStasisShield = true;
 		return act;
 	}
-	const float critThreshold = (st.maxLife > 0.0f) ? (st.maxLife * 0.08f) : 8.0f;
-	const float minCrit = critThreshold > 8.0f ? critThreshold : 8.0f;
-	if (!st.alive || st.inWater || st.life <= minCrit) {
+	const float fatalThreshold = (st.maxLife > 0.0f) ? (st.maxLife * 0.015f) : 0.0f;
+	if (!st.alive || st.inWater || st.life <= fatalThreshold) {
 		act.recallToCitadel = true;
 	}
 	return act;
+}
+
+// Pure post-keepout clamp for Sandbox Toybox spawns: pushes outside the Sanctuary
+// Citadel keep-out ring and re-clamps back inside safe map bounds [44, 468] so
+// spawns near the map edge are never pushed out of bounds.
+inline void CeSandboxClampToyboxSpawnXY(float &sx, float &sy) {
+	constexpr float kMin = 44.0f;
+	constexpr float kMax = 468.0f;
+	if (sx < kMin) sx = kMin;
+	if (sx > kMax) sx = kMax;
+	if (sy < kMin) sy = kMin;
+	if (sy > kMax) sy = kMax;
+	CeSandboxWorld::ClampOutsideCitadelKeepOut(sx, sy, CeSandboxWorld::kDirectorSteerClearRadius + 4.0f);
+	if (sx < kMin) sx = kMin;
+	if (sx > kMax) sx = kMax;
+	if (sy < kMin) sy = kMin;
+	if (sy > kMax) sy = kMax;
 }
 
 class CeSandboxDirector {
@@ -452,11 +680,14 @@ public:
 		uint64_t directorSteps;
 		uint64_t totalSpawns;
 		uint64_t totalDeaths;
+		uint64_t forsetiKills;
+		uint64_t muspellKills;
 		uint64_t totalStuckReaps;
 		uint64_t totalRegroupLulls;
 		uint64_t totalHeapCoalesces;
 		uint64_t totalNavalEscalations;
 		uint64_t totalNodeCaptures;
+		uint64_t totalNodeRewards;
 		uint64_t totalHqSuppressions;
 		uint64_t totalHqRebuilds;
 		uint64_t totalPlayerRecalls;
@@ -477,6 +708,7 @@ private:
 	float regroupRemainSec_;
 	bool regroupCoalesced_;
 	float navalTimerSec_;
+	float harborBonusTimerSec_;
 	float bannerRemainSec_;
 	char bannerText_[64];
 	CeSandboxBannerTone bannerTone_;
@@ -486,6 +718,14 @@ private:
 
 	float nodeControl_[CeSandboxWorld::kCaptureNodeCount];
 	CeSandboxOwner nodeOwner_[CeSandboxWorld::kCaptureNodeCount];
+	bool nodeContested_[CeSandboxWorld::kCaptureNodeCount];
+
+	float forsetiTickets_;
+	float muspellTickets_;
+	bool endlessMode_;
+	bool wavesPaused_;
+	CeSandboxMatchOutcome matchOutcome_;
+	CeSandboxVictoryReason victoryReason_;
 
 	HqCoreState forsetiHq_;
 	HqCoreState muspellHq_;
@@ -511,8 +751,33 @@ private:
 		bannerTone_ = tone;
 	}
 
-	// The node the fight is over: the one nearest to changing hands.
+	// The node the fight is over: hold Central Crossroads while the opening
+	// objective banner is up and it remains neutral so FRONT: and the banner
+	// never disagree; otherwise prefer actively contested / moving neutral nodes
+	// over untouched 0.0 nodes, falling back to the node nearest to changing hands.
 	int ActiveFrontNode() const {
+		if (bannerRemainSec_ > 0.0f && elapsedSec_ < 8.0 &&
+		    nodeOwner_[2] == CE_SB_OWNER_NEUTRAL) {
+			return 2;
+		}
+		int bestNeutral = -1;
+		bool bestContested = false;
+		float bestProgress = -1.0f;
+		for (unsigned i = 0; i < CeSandboxWorld::kCaptureNodeCount; ++i) {
+			if (nodeOwner_[i] != CE_SB_OWNER_NEUTRAL) continue;
+			const float prog = nodeControl_[i] < 0.0f ? -nodeControl_[i] : nodeControl_[i];
+			const bool contested = nodeContested_[i];
+			if (bestNeutral < 0 ||
+			    (contested && !bestContested) ||
+			    (contested == bestContested &&
+			     (prog > bestProgress + 1e-3f ||
+			      (prog >= bestProgress - 1e-3f && i == 2u)))) {
+				bestNeutral = static_cast<int>(i);
+				bestContested = contested;
+				bestProgress = prog;
+			}
+		}
+		if (bestNeutral >= 0) return bestNeutral;
 		int best = 2;
 		float bestAbs = 1e30f;
 		for (unsigned i = 0; i < CeSandboxWorld::kCaptureNodeCount; ++i) {
@@ -600,26 +865,43 @@ private:
 		       StrEqualsIgnoreCase(name, kUnitMuspellHq);
 	}
 
-	void ChooseObjectiveFor(int allegiance, float &outX, float &outY, float &outZ) const {
+	// Unified objective router shared by AI squads, opening banner, and HUD objective indicator.
+	// Splits each side's squads across BOTH Central Crossroads (priority clash point, 2/3 of
+	// squads including laneKey 0) AND the flanks (West Ridge / Coastal Harbor, 1/3 of squads)
+	// so real combined-arms battles collide in the center from the first 15 seconds.
+	// Returns capture node index [0..4], or -1 when all 5 nodes are held (assault enemy HQ!).
+	int ChooseObjectiveNodeFor(int allegiance, unsigned laneKey = 0u) const {
 		using namespace CeSandboxWorld;
 		const CeSandboxOwner mine = (allegiance == kAllegianceForseti) ? CE_SB_OWNER_FORSETI : CE_SB_OWNER_MUSPELL;
-		const float hqX = (allegiance == kAllegianceForseti) ? kForsetiHqX : kMuspellHqX;
-		const float hqY = (allegiance == kAllegianceForseti) ? kForsetiHqY : kMuspellHqY;
+		const unsigned homeFwd = (allegiance == kAllegianceForseti) ? 0u : 4u;
+		const unsigned enemyFwd = (allegiance == kAllegianceForseti) ? 4u : 0u;
+		const bool flankLane = ((laneKey % 3u) == 2u);
 
-		int bestNode = -1;
-		float bestDist2 = 1e30f;
-		for (unsigned i = 0; i < kCaptureNodeCount; ++i) {
-			if (nodeOwner_[i] == mine) continue;
-			const CaptureNodeSpec &ns = CaptureNode(i);
-			const float dx = ns.x - hqX;
-			const float dy = ns.y - hqY;
-			const float d2 = dx * dx + dy * dy;
-			if (d2 < bestDist2) {
-				bestDist2 = d2;
-				bestNode = static_cast<int>(i);
-			}
+		if (flankLane) {
+			const unsigned primaryFlank = (((laneKey / 3u) & 1u) == 0u) ? 1u : 3u;
+			const unsigned secondaryFlank = (primaryFlank == 1u) ? 3u : 1u;
+			if (nodeOwner_[primaryFlank] != mine) return static_cast<int>(primaryFlank);
+			if (nodeOwner_[secondaryFlank] != mine) return static_cast<int>(secondaryFlank);
 		}
-		if (bestNode >= 0) {
+
+		// Main effort (and flank fallback): clash at CENTRAL CROSSROADS first!
+		if (nodeOwner_[2] != mine) return 2;
+		// Defend home forward outpost if lost.
+		if (nodeOwner_[homeFwd] != mine) return static_cast<int>(homeFwd);
+		// Secure remaining flanks before pushing enemy forward outpost.
+		const unsigned firstFlank = (allegiance == kAllegianceForseti) ? 1u : 3u;
+		const unsigned secondFlank = (firstFlank == 1u) ? 3u : 1u;
+		if (nodeOwner_[firstFlank] != mine) return static_cast<int>(firstFlank);
+		if (nodeOwner_[secondFlank] != mine) return static_cast<int>(secondFlank);
+		if (nodeOwner_[enemyFwd] != mine) return static_cast<int>(enemyFwd);
+		// All 5 nodes held: assault enemy HQ!
+		return -1;
+	}
+
+	void ChooseObjectiveFor(int allegiance, float &outX, float &outY, float &outZ, unsigned laneKey = 0u) const {
+		using namespace CeSandboxWorld;
+		const int bestNode = ChooseObjectiveNodeFor(allegiance, laneKey);
+		if (bestNode >= 0 && bestNode < static_cast<int>(kCaptureNodeCount)) {
 			const CaptureNodeSpec &ns = CaptureNode(static_cast<unsigned>(bestNode));
 			outX = ns.x;
 			outY = ns.y;
@@ -632,20 +914,14 @@ private:
 		outZ = HeightAt(outX, outY);
 	}
 
+	// Stage all reinforcements cleanly at HQ staging pads so units march/fly in organically
+	// from their factories instead of popping out of thin air on active capture nodes.
 	void ChooseStagingPoint(int allegiance, unsigned slot, bool air, float &outX, float &outY, float &outZ) const {
 		using namespace CeSandboxWorld;
-		// Prefer staging near the furthest securely owned rear node, else Main Base.
-		float baseX = (allegiance == kAllegianceForseti) ? kForsetiHqX + 24.0f : kMuspellHqX - 24.0f;
-		float baseY = (allegiance == kAllegianceForseti) ? kForsetiHqY + 18.0f : kMuspellHqY - 18.0f;
-		if (allegiance == kAllegianceForseti && nodeOwner_[0] == CE_SB_OWNER_FORSETI && (slot & 1u)) {
-			baseX = CaptureNode(0).x - 12.0f;
-			baseY = CaptureNode(0).y - 10.0f;
-		} else if (allegiance == kAllegianceMuspell && nodeOwner_[4] == CE_SB_OWNER_MUSPELL && (slot & 1u)) {
-			baseX = CaptureNode(4).x + 12.0f;
-			baseY = CaptureNode(4).y + 10.0f;
-		}
-		const float jitterX = float(static_cast<int>(slot % 5u) - 2) * 7.5f;
-		const float jitterY = float(static_cast<int>((slot / 5u) % 3u) - 1) * 7.5f;
+		const float baseX = (allegiance == kAllegianceForseti) ? (kForsetiHqX + 22.0f) : (kMuspellHqX - 22.0f);
+		const float baseY = (allegiance == kAllegianceForseti) ? (kForsetiHqY + 18.0f) : (kMuspellHqY - 18.0f);
+		const float jitterX = float(static_cast<int>(slot % 5u) - 2) * 6.5f;
+		const float jitterY = float(static_cast<int>((slot / 5u) % 3u) - 1) * 6.5f;
 		outX = baseX + jitterX;
 		outY = baseY + jitterY;
 		if (outX < 48.0f) outX = 48.0f;
@@ -682,13 +958,32 @@ private:
 		++hq.suppressCount;
 		++stats_.totalHqSuppressions;
 
-		// Momentum surge along the 5-node tug-of-war front (never triggers game over).
+		// Momentum surge along the 5-node tug-of-war front.
 		const float delta = (allegiance == CeSandboxWorld::kAllegianceMuspell) ? 18.0f : -18.0f;
 		for (unsigned i = 0; i < CeSandboxWorld::kCaptureNodeCount; ++i) {
 			nodeControl_[i] += delta;
 			if (nodeControl_[i] > 100.0f) nodeControl_[i] = 100.0f;
 			if (nodeControl_[i] < -100.0f) nodeControl_[i] = -100.0f;
 		}
+
+		if (!endlessMode_ && matchOutcome_ == CE_SB_MATCH_PLAYING) {
+			if (allegiance == CeSandboxWorld::kAllegianceMuspell) {
+				matchOutcome_ = CE_SB_MATCH_FORSETI_VICTORY;
+				victoryReason_ = CE_SB_REASON_HQ_DESTROYED;
+				muspellTickets_ = 0.0f;
+				SetBanner("VICTORY - MUSPELL HQ DESTROYED", 8.0f, CE_SB_TONE_FORSETI);
+			} else {
+				matchOutcome_ = CE_SB_MATCH_MUSPELL_VICTORY;
+				victoryReason_ = CE_SB_REASON_HQ_DESTROYED;
+				forsetiTickets_ = 0.0f;
+				SetBanner("DEFEAT - FORSETI HQ DESTROYED", 8.0f, CE_SB_TONE_MUSPELL);
+			}
+			return;
+		}
+		if (!endlessMode_ && matchOutcome_ != CE_SB_MATCH_PLAYING) {
+			return;
+		}
+
 		SetBanner(allegiance == CeSandboxWorld::kAllegianceMuspell
 		              ? "MUSPELL HQ SUPPRESSED - REBUILDING 60S"
 		              : "FORSETI HQ SUPPRESSED - REBUILDING 60S",
@@ -696,7 +991,47 @@ private:
 		          allegiance == CeSandboxWorld::kAllegianceMuspell ? CE_SB_TONE_MUSPELL : CE_SB_TONE_FORSETI);
 	}
 
-	void EmitNavalEscalation(CeSandboxStepOutput &out, bool venturerAvailable) {
+	// Coastal Harbor capture reward: deploys real naval / carrier support in the SE strait
+	// for the side that captured or holds COASTAL HARBOR. Returns units spawned.
+	int EmitFactionNavalSupport(CeSandboxStepOutput &out, int allegiance, bool venturerAvailable) {
+		using namespace CeSandboxWorld;
+		int spawned = 0;
+		if (allegiance == kAllegianceForseti) {
+			const char *ship = venturerAvailable ? kUnitVenturer : kUnitMarshall;
+			const float z = venturerAvailable ? -30.0f : kWaterLevel;
+			if (FindTrackedIndex(navalForsetiFlagship_) < 0) {
+				if (EmitSpawn(out, {
+					ship, kAllegianceForseti, CE_SB_ROLE_NAVAL,
+					352.0f, 118.0f, z, -1.35f,
+					418.0f, 136.0f, z, false, true, 1
+				})) ++spawned;
+			}
+			if (EmitSpawn(out, {
+				kUnitMonitorBomber, kAllegianceForseti, CE_SB_ROLE_AIR,
+				346.0f, 134.0f, -50.0f, -1.10f,
+				336.0f, 328.0f, -50.0f, false, true, 1
+			})) ++spawned;
+		} else {
+			if (FindTrackedIndex(navalMuspellFlagship_) < 0) {
+				if (EmitSpawn(out, {
+					kUnitManticore, kAllegianceMuspell, CE_SB_ROLE_NAVAL,
+					444.0f, 154.0f, kWaterLevel, 1.85f,
+					372.0f, 132.0f, kWaterLevel, false, true, 1
+				})) ++spawned;
+			}
+			if (EmitSpawn(out, {
+				kUnitSkyTyrant, kAllegianceMuspell, CE_SB_ROLE_AIR,
+				448.0f, 166.0f, -52.0f, 1.95f,
+				176.0f, 184.0f, -52.0f, false, true, 1
+			})) ++spawned;
+		}
+		if (spawned > 0) {
+			++stats_.totalNodeRewards;
+		}
+		return spawned;
+	}
+
+	int EmitNavalEscalation(CeSandboxStepOutput &out, bool venturerAvailable) {
 		using namespace CeSandboxWorld;
 		const char *forsetiShip = venturerAvailable ? kUnitVenturer : kUnitMarshall;
 		const float forsetiZ = venturerAvailable ? -30.0f : kWaterLevel;
@@ -730,6 +1065,7 @@ private:
 			++stats_.totalNavalEscalations;
 			SetBanner("NAVAL ESCALATION - COASTAL STRAIT ENGAGED", 6.5f, CE_SB_TONE_NAVAL);
 		}
+		return spawned;
 	}
 
 	void StepDirector2Hz(float stepDt, const CeSandboxPressure &pressure,
@@ -778,10 +1114,11 @@ private:
 			hysteresisPaused_ = false;
 		}
 
-		// 3. Update 5-node tug-of-war capture state machine.
+		// 3. Update 5-node tug-of-war capture state machine & node capture rewards.
 		float controlSumBefore = 0.0f;
 		for (unsigned i = 0; i < kCaptureNodeCount; ++i) controlSumBefore += nodeControl_[i];
 		for (unsigned i = 0; i < kCaptureNodeCount; ++i) {
+			const bool bothPresent = (presence.forsetiWeight[i] > 0 && presence.muspellWeight[i] > 0);
 			int diff = presence.forsetiWeight[i] - presence.muspellWeight[i];
 			if (diff > 6) diff = 6;
 			if (diff < -6) diff = -6;
@@ -797,27 +1134,80 @@ private:
 			else if (prev == CE_SB_OWNER_FORSETI && nodeControl_[i] < 15.0f) next = CE_SB_OWNER_NEUTRAL;
 			else if (prev == CE_SB_OWNER_MUSPELL && nodeControl_[i] > -15.0f) next = CE_SB_OWNER_NEUTRAL;
 
+			nodeContested_[i] = bothPresent ||
+			                    (next == CE_SB_OWNER_NEUTRAL && diff != 0) ||
+			                    (next == CE_SB_OWNER_FORSETI && diff < 0) ||
+			                    (next == CE_SB_OWNER_MUSPELL && diff > 0);
+
 			if (next != prev) {
 				nodeOwner_[i] = next;
 				++nodeFlipSerial_[i];
 				if (next != CE_SB_OWNER_NEUTRAL) {
 					++stats_.totalNodeCaptures;
+					const int capAlleg = (next == CE_SB_OWNER_FORSETI) ? kAllegianceForseti : kAllegianceMuspell;
+					const char *fac = (next == CE_SB_OWNER_FORSETI) ? "FORSETI" : "MUSPELL";
 					char msg[64] = {};
-					snprintf(msg, sizeof(msg), "%s CAPTURED %s",
-					         next == CE_SB_OWNER_FORSETI ? "FORSETI" : "MUSPELL",
-					         CaptureNode(i).name);
+					if (i == 1u) {
+						snprintf(msg, sizeof(msg), "%s CAPTURED WEST RIDGE - HEAVY SUPPORT", fac);
+					} else if (i == 3u) {
+						int harborSpawned = 0;
+						if (!pressureThrottled_ && (pressure.liveWorldUnits + out.spawnCount + 2 <= effectiveCap_)) {
+							harborSpawned = EmitFactionNavalSupport(out, capAlleg, pressure.venturerAvailable);
+						}
+						if (harborSpawned > 0) {
+							snprintf(msg, sizeof(msg), "%s CAPTURED COASTAL HARBOR - FLEET ACTIVE", fac);
+						} else {
+							snprintf(msg, sizeof(msg), "%s CAPTURED COASTAL HARBOR", fac);
+						}
+					} else {
+						snprintf(msg, sizeof(msg), "%s CAPTURED %s", fac, CaptureNode(i).name);
+					}
 					SetBanner(msg, 5.0f,
 					          next == CE_SB_OWNER_FORSETI ? CE_SB_TONE_FORSETI : CE_SB_TONE_MUSPELL);
 				}
 			}
 		}
 		float controlSumAfter = 0.0f;
-		for (unsigned i = 0; i < kCaptureNodeCount; ++i) controlSumAfter += nodeControl_[i];
+		int forsetiOwnedCount = 0;
+		int muspellOwnedCount = 0;
+		for (unsigned i = 0; i < kCaptureNodeCount; ++i) {
+			controlSumAfter += nodeControl_[i];
+			if (nodeOwner_[i] == CE_SB_OWNER_FORSETI) ++forsetiOwnedCount;
+			else if (nodeOwner_[i] == CE_SB_OWNER_MUSPELL) ++muspellOwnedCount;
+		}
 		UpdateFrontState(controlSumBefore, controlSumAfter, stepDt);
 
-		// 4. HQ suppression & 60 s regeneration timers (never ends the sandbox).
+		// 3b. Frontline domination ticket bleed (holding 3+ nodes drains enemy tickets).
+		if (!endlessMode_ && matchOutcome_ == CE_SB_MATCH_PLAYING) {
+			if (forsetiOwnedCount >= 3 && forsetiOwnedCount > muspellOwnedCount) {
+				const float rate = (forsetiOwnedCount >= 5) ? 15.0f
+				                 : (forsetiOwnedCount == 4) ? 8.0f
+				                                            : cfg_.ticketBleedBase;
+				muspellTickets_ -= rate * stepDt;
+				if (muspellTickets_ <= 0.0f) {
+					muspellTickets_ = 0.0f;
+					matchOutcome_ = CE_SB_MATCH_FORSETI_VICTORY;
+					victoryReason_ = CE_SB_REASON_TICKETS_DEPLETED;
+					SetBanner("VICTORY - FRONTLINE DOMINATION", 8.0f, CE_SB_TONE_FORSETI);
+				}
+			} else if (muspellOwnedCount >= 3 && muspellOwnedCount > forsetiOwnedCount) {
+				const float rate = (muspellOwnedCount >= 5) ? 15.0f
+				                 : (muspellOwnedCount == 4) ? 8.0f
+				                                            : cfg_.ticketBleedBase;
+				forsetiTickets_ -= rate * stepDt;
+				if (forsetiTickets_ <= 0.0f) {
+					forsetiTickets_ = 0.0f;
+					matchOutcome_ = CE_SB_MATCH_MUSPELL_VICTORY;
+					victoryReason_ = CE_SB_REASON_TICKETS_DEPLETED;
+					SetBanner("DEFEAT - FORSETI TICKETS DEPLETED", 8.0f, CE_SB_TONE_MUSPELL);
+				}
+			}
+		}
+
+		// 4. HQ suppression & 60 s regeneration timers (active in endless mode or after [K]).
 		auto tickHq = [&](HqCoreState &hq, int allegiance, float hx, float hy, float hyaw) {
 			if (!hq.suppressed) return;
+			if (!endlessMode_ && matchOutcome_ != CE_SB_MATCH_PLAYING) return;
 			hq.rebuildTimerSec -= stepDt;
 			if (hq.rebuildTimerSec <= 0.0f && !heapAlarm) {
 				if (!EmitSpawn(out, {
@@ -840,12 +1230,7 @@ private:
 		tickHq(forsetiHq_, kAllegianceForseti, kForsetiHqX, kForsetiHqY, -0.7854f);
 		tickHq(muspellHq_, kAllegianceMuspell, kMuspellHqX, kMuspellHqY,  2.3562f);
 
-		// 5. Update tracked unit mobility / stuck-unit reaper (>90 s) and issue front orders.
-		float forsetiObjX = 256.0f, forsetiObjY = 256.0f, forsetiObjZ = kValleyFloorZ;
-		float muspellObjX = 256.0f, muspellObjY = 256.0f, muspellObjZ = kValleyFloorZ;
-		ChooseObjectiveFor(kAllegianceForseti, forsetiObjX, forsetiObjY, forsetiObjZ);
-		ChooseObjectiveFor(kAllegianceMuspell, muspellObjX, muspellObjY, muspellObjZ);
-
+		// 5. Update tracked unit mobility / out-of-sight stuck-unit reaper (>90 s) & split-lane orders.
 		for (unsigned s = 0; s < sampleCount && samples; ++s) {
 			const CeSandboxTrackedSample &sm = samples[s];
 			const int idx = FindTrackedIndex(sm.handle);
@@ -882,15 +1267,21 @@ private:
 				tu.stuckSec = 0.0f;
 			} else {
 				tu.stuckSec += stepDt;
-				// Reap stuck units (>90 s) — or earlier (>45 s) during heap pressure / regroup lull.
+				// Reap stuck units (>90 s) only when far from the player (or under heap pressure)
+				// so units never abruptly pop out of existence right in front of the player!
 				const float reapLimit = (heapAlarm || regroupRemainSec_ > 0.0f)
 				                            ? (cfg_.stuckReapSec * 0.5f)
 				                            : cfg_.stuckReapSec;
-				if (tu.stuckSec >= reapLimit && out.reapCount < CeSandboxStepOutput::kMaxReaps) {
-					out.reaps[out.reapCount++] = {tu.handle};
-					++stats_.totalStuckReaps;
-					RemoveTrackedAt(static_cast<unsigned>(idx));
-					continue;
+				if (tu.stuckSec >= reapLimit) {
+					if (sm.nearPlayer && !heapAlarm) {
+						tu.stuckSec = reapLimit * 0.5f;
+						tu.orderCooldownSec = 0.0f;
+					} else if (out.reapCount < CeSandboxStepOutput::kMaxReaps) {
+						out.reaps[out.reapCount++] = {tu.handle};
+						++stats_.totalStuckReaps;
+						RemoveTrackedAt(static_cast<unsigned>(idx));
+						continue;
+					}
 				}
 			}
 
@@ -911,12 +1302,12 @@ private:
 					out.moves[out.moveCount++] = {tu.handle, tx, ty, sm.z};
 					tu.orderCooldownSec = 18.0f;
 				} else if (!sm.inCombat) {
-					float tx = (tu.allegiance == kAllegianceForseti) ? forsetiObjX : muspellObjX;
-					float ty = (tu.allegiance == kAllegianceForseti) ? forsetiObjY : muspellObjY;
-					// Platoon members share one waypoint (their squad keeps the formation);
-					// lone units fan out across the objective.
+					// Platoon members share one lane & waypoint (their squad keeps the formation);
+					// lone units use their own handle slot so lanes stay stable as other units die.
 					const unsigned spreadKey = CeEntityHandleIsValid(sm.squad)
-						? CeEntityHandleSlot(sm.squad) : s;
+						? CeEntityHandleSlot(sm.squad) : CeEntityHandleSlot(sm.handle);
+					float tx = 256.0f, ty = 256.0f, tz = kValleyFloorZ;
+					ChooseObjectiveFor(tu.allegiance, tx, ty, tz, spreadKey);
 					const float spreadX = float(static_cast<int>((spreadKey + waveSeq_) % 5u) - 2) * 8.0f;
 					const float spreadY = float(static_cast<int>(((spreadKey + waveSeq_) / 5u) % 5u) - 2) * 8.0f;
 					tx += spreadX;
@@ -951,25 +1342,61 @@ private:
 			}
 		}
 
-		// 7. Timed 5-minute Naval / Carrier Escalation in the SE coastal strait.
+		// 7. Timed Naval / Carrier Escalation in the SE coastal strait (5m dual escalation +
+		//    90s faction-specific air strike exclusively for the side holding Coastal Harbor).
+		//    Gated by strict unit cap headroom (+4), regroup lull, and event/heap pressure
+		//    (independent of land-wave hysteresis so busy marches from HQ never starve naval clashes).
 		navalTimerSec_ += stepDt;
-		if (navalTimerSec_ >= cfg_.navalIntervalSec &&
+		if (!wavesPaused_ &&
+		    navalTimerSec_ >= cfg_.navalIntervalSec &&
 		    regroupRemainSec_ <= 0.0f &&
 		    !pressureThrottled_ &&
-		    !hysteresisPaused_ &&
 		    (pressure.liveWorldUnits + 4 <= effectiveCap_)) {
-			navalTimerSec_ = 0.0f;
-			EmitNavalEscalation(out, pressure.venturerAvailable);
+			if (EmitNavalEscalation(out, pressure.venturerAvailable) > 0) {
+				navalTimerSec_ -= cfg_.navalIntervalSec;
+				if (navalTimerSec_ > cfg_.navalIntervalSec * 0.5f) {
+					navalTimerSec_ = cfg_.navalIntervalSec * 0.5f;
+				}
+			} else {
+				// Both flagships already active: retry shortly once one sinks instead of losing 5 min.
+				navalTimerSec_ = cfg_.navalIntervalSec - 10.0f;
+			}
+		}
+		if (nodeOwner_[3] != CE_SB_OWNER_NEUTRAL) {
+			harborBonusTimerSec_ += stepDt;
+			if (!wavesPaused_ &&
+			    harborBonusTimerSec_ >= 90.0f &&
+			    regroupRemainSec_ <= 0.0f &&
+			    !pressureThrottled_ &&
+			    !hysteresisPaused_ &&
+			    (pressure.liveWorldUnits + out.spawnCount + 1 <= effectiveCap_)) {
+				harborBonusTimerSec_ = 0.0f;
+				const bool forsetiHolds = (nodeOwner_[3] == CE_SB_OWNER_FORSETI);
+				if (EmitSpawn(out, forsetiHolds
+				    ? CeSandboxSpawnOrder{kUnitMonitorBomber, kAllegianceForseti, CE_SB_ROLE_AIR,
+				                          346.0f, 134.0f, -50.0f, -1.10f,
+				                          336.0f, 328.0f, -50.0f, false, true, 1}
+				    : CeSandboxSpawnOrder{kUnitSkyTyrant, kAllegianceMuspell, CE_SB_ROLE_AIR,
+				                          448.0f, 166.0f, -52.0f, 1.95f,
+				                          176.0f, 184.0f, -52.0f, false, true, 1})) {
+					++stats_.totalNodeRewards;
+				}
+			}
+		} else {
+			harborBonusTimerSec_ = 0.0f;
 		}
 
-		// 8. Combined-arms reinforcement waves (paused during regroup lull, hysteresis, or pressure).
+		// 8. Combined-arms reinforcement waves (split across Crossroads + flanks; West Ridge
+		//    grants bonus heavy armor / artillery support; pausable via Sandbox Toybox).
 		waveTimerSec_ += stepDt;
-		if (waveTimerSec_ >= cfg_.waveIntervalSec &&
+		if (!wavesPaused_ &&
+		    waveTimerSec_ >= cfg_.waveIntervalSec &&
 		    regroupRemainSec_ <= 0.0f &&
 		    !pressureThrottled_ &&
 		    !hysteresisPaused_) {
 			waveTimerSec_ = 0.0f;
-			int headroom = effectiveCap_ - (pressure.liveWorldUnits + out.spawnCount);
+			const int navalReserve = (!wavesPaused_ && navalTimerSec_ >= cfg_.navalIntervalSec - 15.0f) ? 4 : 0;
+			int headroom = (effectiveCap_ - navalReserve) - (pressure.liveWorldUnits + out.spawnCount);
 			if (headroom >= 2) {
 				static const char *const kForsetiRoster[8] = {
 					kUnitBroadsword, kUnitSabre, kUnitBeamTank, kUnitForsetiTrooper,
@@ -984,6 +1411,7 @@ private:
 				const int pairs = (headroom >= 6) ? 2 : 1;
 				for (int p = 0; p < pairs; ++p) {
 					const unsigned rIdx = (baseIdx * 2u + static_cast<unsigned>(p)) & 7u;
+					const unsigned laneKey = baseIdx + static_cast<unsigned>(p);
 					if (!forsetiHq_.suppressed && headroom > 0) {
 						const char *def = kForsetiRoster[rIdx];
 						const bool air = IsAirDef(def);
@@ -991,12 +1419,14 @@ private:
 						int size = CeSandboxPlatoonSizeFor(def, role);
 						if (size > headroom) size = headroom;
 						float sx = 0.0f, sy = 0.0f, sz = 0.0f;
-						ChooseStagingPoint(kAllegianceForseti, baseIdx + static_cast<unsigned>(p), air, sx, sy, sz);
-						const float tz = air ? -46.0f : forsetiObjZ;
+						ChooseStagingPoint(kAllegianceForseti, laneKey, air, sx, sy, sz);
+						float ox = 256.0f, oy = 256.0f, oz = kValleyFloorZ;
+						ChooseObjectiveFor(kAllegianceForseti, ox, oy, oz, laneKey);
+						const float tz = air ? -46.0f : oz;
 						if (EmitSpawn(out, {
 							def, kAllegianceForseti, role,
-							sx, sy, sz, ComputeYaw(sx, sy, forsetiObjX, forsetiObjY),
-							forsetiObjX, forsetiObjY, tz, false, false, size
+							sx, sy, sz, ComputeYaw(sx, sy, ox, oy),
+							ox, oy, tz, false, false, size
 						})) headroom -= size;
 					}
 					if (!muspellHq_.suppressed && headroom > 0) {
@@ -1006,13 +1436,41 @@ private:
 						int size = CeSandboxPlatoonSizeFor(def, role);
 						if (size > headroom) size = headroom;
 						float sx = 0.0f, sy = 0.0f, sz = 0.0f;
-						ChooseStagingPoint(kAllegianceMuspell, baseIdx + static_cast<unsigned>(p), air, sx, sy, sz);
-						const float tz = air ? -48.0f : muspellObjZ;
+						ChooseStagingPoint(kAllegianceMuspell, laneKey, air, sx, sy, sz);
+						float ox = 256.0f, oy = 256.0f, oz = kValleyFloorZ;
+						ChooseObjectiveFor(kAllegianceMuspell, ox, oy, oz, laneKey);
+						const float tz = air ? -48.0f : oz;
 						if (EmitSpawn(out, {
 							def, kAllegianceMuspell, role,
-							sx, sy, sz, ComputeYaw(sx, sy, muspellObjX, muspellObjY),
-							muspellObjX, muspellObjY, tz, false, false, size
+							sx, sy, sz, ComputeYaw(sx, sy, ox, oy),
+							ox, oy, tz, false, false, size
 						})) headroom -= size;
+					}
+				}
+
+				// West Ridge tactical reward: owning WEST RIDGE (node 1) dispatches bonus heavy
+				// armor / artillery support on alternating waves (within cap headroom).
+				if ((baseIdx & 1u) == 0u && headroom >= 2 && nodeOwner_[1] != CE_SB_OWNER_NEUTRAL) {
+					const bool forsetiBonus = (nodeOwner_[1] == CE_SB_OWNER_FORSETI);
+					if ((forsetiBonus && !forsetiHq_.suppressed) || (!forsetiBonus && !muspellHq_.suppressed)) {
+						const int alleg = forsetiBonus ? kAllegianceForseti : kAllegianceMuspell;
+						const char *def = forsetiBonus
+						    ? (((baseIdx & 2u) == 0u) ? kUnitPlasmaArtillery : kUnitBroadsword)
+						    : (((baseIdx & 2u) == 0u) ? kUnitMortarTank : kUnitHeavyGunTank);
+						int size = CeSandboxPlatoonSizeFor(def, CE_SB_ROLE_LINE);
+						if (size > headroom) size = headroom;
+						float sx = 0.0f, sy = 0.0f, sz = 0.0f;
+						ChooseStagingPoint(alleg, baseIdx + 7u, false, sx, sy, sz);
+						float ox = 256.0f, oy = 256.0f, oz = kValleyFloorZ;
+						ChooseObjectiveFor(alleg, ox, oy, oz, 0u);
+						if (EmitSpawn(out, {
+							def, alleg, CE_SB_ROLE_LINE,
+							sx, sy, sz, ComputeYaw(sx, sy, ox, oy),
+							ox, oy, oz, false, false, size
+						})) {
+							headroom -= size;
+							++stats_.totalNodeRewards;
+						}
 					}
 				}
 			}
@@ -1042,6 +1500,7 @@ public:
 		regroupRemainSec_ = 0.0f;
 		regroupCoalesced_ = false;
 		navalTimerSec_ = 0.0f;
+		harborBonusTimerSec_ = 0.0f;
 		bannerRemainSec_ = 0.0f;
 		bannerText_[0] = '\0';
 		bannerTone_ = CE_SB_TONE_NEUTRAL;
@@ -1055,7 +1514,15 @@ public:
 			nodeOwner_[i] = ns.initialControl >= 50.0f ? CE_SB_OWNER_FORSETI
 			              : ns.initialControl <= -50.0f ? CE_SB_OWNER_MUSPELL
 			                                            : CE_SB_OWNER_NEUTRAL;
+			nodeContested_[i] = false;
 		}
+
+		forsetiTickets_ = cfg_.initialTickets > 0.0f ? cfg_.initialTickets : 1000.0f;
+		muspellTickets_ = cfg_.initialTickets > 0.0f ? cfg_.initialTickets : 1000.0f;
+		endlessMode_ = cfg_.endlessDefault;
+		wavesPaused_ = false;
+		matchOutcome_ = CE_SB_MATCH_PLAYING;
+		victoryReason_ = CE_SB_REASON_NONE;
 
 		forsetiHq_ = {};
 		muspellHq_ = {};
@@ -1080,7 +1547,16 @@ public:
 	void BeginLevel(const CeSandboxDirectorConfig &cfg) {
 		Reset(cfg);
 		phase_ = CE_SB_ACTIVE;
-		SetBanner("THE FRONT IS OPEN - HOLD THE CROSSROADS", 5.5f);
+		// Derive the opening banner directly from the same router that steers Forseti's army.
+		const int primaryNode = ChooseObjectiveNodeFor(CeSandboxWorld::kAllegianceForseti, 0u);
+		char openMsg[64] = {};
+		if (primaryNode >= 0 && primaryNode < static_cast<int>(CeSandboxWorld::kCaptureNodeCount)) {
+			snprintf(openMsg, sizeof(openMsg), "THE FRONT IS OPEN - CAPTURE %s",
+			         CeSandboxWorld::CaptureNode(static_cast<unsigned>(primaryNode)).name);
+		} else {
+			snprintf(openMsg, sizeof(openMsg), "THE FRONT IS OPEN - ASSAULT MUSPELL HQ");
+		}
+		SetBanner(openMsg, 5.5f, CE_SB_TONE_NEUTRAL);
 	}
 
 	void EndLevel(bool keepArmed) {
@@ -1101,19 +1577,114 @@ public:
 	bool IsRegroupActive() const { return regroupRemainSec_ > 0.0f; }
 	bool IsForsetiHqSuppressed() const { return forsetiHq_.suppressed; }
 	bool IsMuspellHqSuppressed() const { return muspellHq_.suppressed; }
+	bool IsEndlessMode() const { return endlessMode_; }
+	bool AreWavesPaused() const { return wavesPaused_; }
+	CeSandboxMatchOutcome MatchOutcome() const { return matchOutcome_; }
+	CeSandboxVictoryReason VictoryReason() const { return victoryReason_; }
+	float ForsetiTickets() const { return forsetiTickets_; }
+	float MuspellTickets() const { return muspellTickets_; }
 	float NodeControl(unsigned idx) const {
 		return idx < CeSandboxWorld::kCaptureNodeCount ? nodeControl_[idx] : 0.0f;
 	}
 	CeSandboxOwner NodeOwner(unsigned idx) const {
 		return idx < CeSandboxWorld::kCaptureNodeCount ? nodeOwner_[idx] : CE_SB_OWNER_NEUTRAL;
 	}
+	bool NodeContested(unsigned idx) const {
+		return idx < CeSandboxWorld::kCaptureNodeCount ? nodeContested_[idx] : false;
+	}
 	double ElapsedSec() const { return elapsedSec_; }
+
+	int QueryObjectiveNode(int allegiance, unsigned laneKey = 0u) const {
+		return ChooseObjectiveNodeFor(allegiance, laneKey);
+	}
+
+	void QueryObjectivePosition(int allegiance, float &outX, float &outY, float &outZ, unsigned laneKey = 0u) const {
+		ChooseObjectiveFor(allegiance, outX, outY, outZ, laneKey);
+	}
+
+	// Read-only node query exported for Commander Map and external overlays.
+	bool QueryNodeInfo(int idx, float *x, float *y, float *control, int *owner, const char **name) const {
+		if (!IsRunning() || idx < 0 || idx >= static_cast<int>(CeSandboxWorld::kCaptureNodeCount))
+			return false;
+		const CeSandboxWorld::CaptureNodeSpec &ns = CeSandboxWorld::CaptureNode(static_cast<unsigned>(idx));
+		if (x) *x = ns.x;
+		if (y) *y = ns.y;
+		if (control) *control = nodeControl_[idx];
+		if (owner) *owner = static_cast<int>(nodeOwner_[idx]);
+		if (name) *name = ns.name;
+		return true;
+	}
+
+	// Selects the nearest Forseti-owned capture node for player respawn (falling back to
+	// the Forseti HQ staging pad if Forseti holds 0 nodes), facing the active front.
+	void ChoosePlayerRespawnPoint(float fromX, float fromY,
+	                              float &outX, float &outY, float &outZ, float &outYaw,
+	                              const char **outNodeName = nullptr) const {
+		using namespace CeSandboxWorld;
+		int best = -1;
+		float bestD2 = 1e30f;
+		for (unsigned i = 0; i < kCaptureNodeCount; ++i) {
+			if (nodeOwner_[i] != CE_SB_OWNER_FORSETI) continue;
+			const CaptureNodeSpec &ns = CaptureNode(i);
+			const float dx = ns.x - fromX;
+			const float dy = ns.y - fromY;
+			const float d2 = dx * dx + dy * dy;
+			if (d2 < bestD2) {
+				bestD2 = d2;
+				best = static_cast<int>(i);
+			}
+		}
+		if (best >= 0) {
+			const CaptureNodeSpec &ns = CaptureNode(static_cast<unsigned>(best));
+			// Offset 6 m back from center beacon emitter pedestal so BE spawns on clear ground.
+			outX = ns.x - 4.5f;
+			outY = ns.y - 4.5f;
+			if (outNodeName) *outNodeName = ns.name;
+		} else {
+			outX = kForsetiHqX + 20.0f;
+			outY = kForsetiHqY + 20.0f;
+			if (outNodeName) *outNodeName = "FORSETI HQ";
+		}
+		ClampOutsideCitadelKeepOut(outX, outY, kDirectorSteerClearRadius);
+		outZ = HeightAt(outX, outY);
+		float fx = 256.0f, fy = 256.0f, fz = kValleyFloorZ;
+		ChooseObjectiveFor(kAllegianceForseti, fx, fy, fz, 0u);
+		outYaw = ComputeYaw(outX, outY, fx, fy);
+	}
 
 	void SetP0StasisActive(bool active) { p0StasisActive_ = active; }
 
-	void RecordPlayerRecall() {
+	bool ToggleWavesPaused() {
+		wavesPaused_ = !wavesPaused_;
+		SetBanner(wavesPaused_ ? "SANDBOX WAVES PAUSED" : "SANDBOX WAVES RESUMED",
+		          4.0f, CE_SB_TONE_NEUTRAL);
+		return wavesPaused_;
+	}
+
+	void ContinueEndless() {
+		if (!IsRunning()) return;
+		endlessMode_ = true;
+		matchOutcome_ = CE_SB_MATCH_PLAYING;
+		victoryReason_ = CE_SB_REASON_NONE;
+		forsetiTickets_ = cfg_.initialTickets > 0.0f ? cfg_.initialTickets : 1000.0f;
+		muspellTickets_ = cfg_.initialTickets > 0.0f ? cfg_.initialTickets : 1000.0f;
+		SetBanner("ENDLESS MODE ACTIVE - BATTLE CONTINUES", 5.5f, CE_SB_TONE_FORSETI);
+	}
+
+	void ShowCustomBanner(const char *raw, float durationSec = 4.0f,
+	                      CeSandboxBannerTone tone = CE_SB_TONE_NEUTRAL) {
+		SetBanner(raw, durationSec, tone);
+	}
+
+	void RecordPlayerRecall(const char *respawnNodeName = nullptr) {
 		++stats_.totalPlayerRecalls;
-		SetBanner("EMERGENCY RECALL - SANCTUARY CITADEL", 5.0f, CE_SB_TONE_FORSETI);
+		char msg[64] = {};
+		if (respawnNodeName && respawnNodeName[0]) {
+			snprintf(msg, sizeof(msg), "REDEPLOYED AT %s - SHIELDED 3S", respawnNodeName);
+		} else {
+			snprintf(msg, sizeof(msg), "REDEPLOYED AT FORSETI LINE - SHIELDED 3S");
+		}
+		SetBanner(msg, 3.5f, CE_SB_TONE_FORSETI);
 	}
 
 	void TriggerNavalEscalationNow(CeSandboxStepOutput &out, bool venturerAvailable) {
@@ -1158,6 +1729,24 @@ public:
 		if (!IsRunning() || !CeEntityHandleIsValid(handle)) return;
 		++stats_.totalDeaths;
 
+		const int idx = FindTrackedIndex(handle);
+		if (idx >= 0) {
+			const int deadAlleg = tracked_[idx].allegiance;
+			if (deadAlleg == CeSandboxWorld::kAllegianceMuspell) {
+				++stats_.forsetiKills;
+				if (!endlessMode_ && matchOutcome_ == CE_SB_MATCH_PLAYING && muspellTickets_ > 0.0f) {
+					muspellTickets_ -= 2.0f;
+					if (muspellTickets_ < 0.0f) muspellTickets_ = 0.0f;
+				}
+			} else if (deadAlleg == CeSandboxWorld::kAllegianceForseti) {
+				++stats_.muspellKills;
+				if (!endlessMode_ && matchOutcome_ == CE_SB_MATCH_PLAYING && forsetiTickets_ > 0.0f) {
+					forsetiTickets_ -= 2.0f;
+					if (forsetiTickets_ < 0.0f) forsetiTickets_ = 0.0f;
+				}
+			}
+		}
+
 		if (handle == forsetiHq_.handle && forsetiHq_.seen && forsetiHq_.alive) {
 			SuppressHq(CeSandboxWorld::kAllegianceForseti);
 		} else if (handle == muspellHq_.handle && muspellHq_.seen && muspellHq_.alive) {
@@ -1166,7 +1755,6 @@ public:
 		if (handle == navalForsetiFlagship_) navalForsetiFlagship_ = kCeEntityHandleInvalid;
 		if (handle == navalMuspellFlagship_) navalMuspellFlagship_ = kCeEntityHandleInvalid;
 
-		const int idx = FindTrackedIndex(handle);
 		if (idx >= 0) RemoveTrackedAt(static_cast<unsigned>(idx));
 	}
 
@@ -1215,6 +1803,17 @@ public:
 		h.muspellHqSuppressed = muspellHq_.suppressed;
 		h.p0StasisActive = p0StasisActive_;
 		h.pressureThrottled = pressureThrottled_;
+		h.endlessMode = endlessMode_;
+		h.wavesPaused = wavesPaused_;
+		h.matchOutcome = matchOutcome_;
+		h.victoryReason = victoryReason_;
+		h.forsetiTickets = forsetiTickets_;
+		h.muspellTickets = muspellTickets_;
+		h.maxTickets = cfg_.initialTickets > 0.0f ? cfg_.initialTickets : 1000.0f;
+		h.forsetiKills = stats_.forsetiKills;
+		h.muspellKills = stats_.muspellKills;
+		h.totalNodeCaptures = stats_.totalNodeCaptures;
+		h.totalPlayerRecalls = stats_.totalPlayerRecalls;
 		h.elapsedSec = elapsedSec_;
 		h.activeFrontNode = ActiveFrontNode();
 		h.frontState = frontState_;
@@ -1223,6 +1822,7 @@ public:
 		for (unsigned i = 0; i < CeSandboxWorld::kCaptureNodeCount; ++i) {
 			h.nodeControl[i] = nodeControl_[i];
 			h.nodeOwner[i] = nodeOwner_[i];
+			h.nodeContested[i] = nodeContested_[i];
 			h.nodeFlipSerial[i] = nodeFlipSerial_[i];
 			if (nodeOwner_[i] == CE_SB_OWNER_FORSETI) ++h.forsetiNodes;
 			else if (nodeOwner_[i] == CE_SB_OWNER_MUSPELL) ++h.muspellNodes;
@@ -1232,8 +1832,22 @@ public:
 		// The middle of the strip says where the battle stands, in the world's own
 		// words: never a unit counter or an internal state name.
 		char leftRaw[32], midRaw[40], rightRaw[32];
-		snprintf(leftRaw, sizeof(leftRaw), "FORSETI %d", h.forsetiNodes);
-		if (h.regroupActive) {
+		const int fTix = static_cast<int>(forsetiTickets_ + 0.5f);
+		const int mTix = static_cast<int>(muspellTickets_ + 0.5f);
+		if (endlessMode_) {
+			snprintf(leftRaw, sizeof(leftRaw), "FORSETI %d", h.forsetiNodes);
+			snprintf(rightRaw, sizeof(rightRaw), "%d MUSPELL", h.muspellNodes);
+		} else {
+			snprintf(leftRaw, sizeof(leftRaw), "FORSETI %d", fTix);
+			snprintf(rightRaw, sizeof(rightRaw), "%d MUSPELL", mTix);
+		}
+		if (matchOutcome_ == CE_SB_MATCH_FORSETI_VICTORY) {
+			snprintf(midRaw, sizeof(midRaw), "FORSETI VICTORY");
+		} else if (matchOutcome_ == CE_SB_MATCH_MUSPELL_VICTORY) {
+			snprintf(midRaw, sizeof(midRaw), "MUSPELL VICTORY");
+		} else if (wavesPaused_) {
+			snprintf(midRaw, sizeof(midRaw), "SANDBOX WAVES PAUSED");
+		} else if (h.regroupActive) {
 			snprintf(midRaw, sizeof(midRaw), "BOTH SIDES REGROUPING");
 		} else if (h.p0StasisActive) {
 			snprintf(midRaw, sizeof(midRaw), "BATTLE ENGINE SHIELDED");
@@ -1247,7 +1861,6 @@ public:
 			snprintf(midRaw, sizeof(midRaw), "FRONT: %s",
 			         CeSandboxWorld::CaptureNode(static_cast<unsigned>(h.activeFrontNode)).name);
 		}
-		snprintf(rightRaw, sizeof(rightRaw), "%d MUSPELL", h.muspellNodes);
 
 		CeSandboxSanitizeHudText(leftRaw, h.headerLeft, sizeof(h.headerLeft));
 		CeSandboxSanitizeHudText(midRaw, h.headerMid, sizeof(h.headerMid));
@@ -1281,6 +1894,10 @@ bool PortCeLivingSandboxVenturerReady(void);
 int PortCeLivingSandboxReadWorld(const char *gamePath, const void **bytes, unsigned *length);
 void PortCeLivingSandboxMarkRetryReset(void);
 void PortCeLivingSandboxSetMessage(const char *message);
+bool PortCeLivingSandboxSetLightingMode(int mode);
+int PortCeLivingSandboxGetLightingMode(void);
+bool PortCeLivingSandboxNodeInfo(int idx, float *x, float *y, float *control, int *owner, const char **name);
+void PortCeLivingSandboxInvalidateStateBlock(void);
 
 bool PortCeLivingSandboxRescuePlayer(int playerNumber);
 int PortCeLivingSandboxBeInStasis(const void *be);

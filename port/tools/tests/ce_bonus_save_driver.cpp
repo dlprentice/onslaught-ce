@@ -125,6 +125,11 @@ struct CFEPOptions
 };
 bool PortCeTakeOptionsFailure() { bool result = pendingOptionsFailure; pendingOptionsFailure = false; return result; }
 void PortCeSaveFailedNotice() { ++notices; }
+#ifdef CE_VERSION
+bool PortCeProjectCareerAllowed() noexcept { return !museumVisit && !gEditorRequested; }
+#else
+bool PortCeProjectCareerAllowed() noexcept { return true; }
+#endif
 struct CPauseMenu
 {
  bool mOptionsPage;

@@ -458,7 +458,8 @@ struct PartView {
 
 inline bool ParsePartChunk(const unsigned char *mesp, uint32_t mespSize,
                            uint32_t partIndex, uint32_t partCount, uint32_t texCount,
-                           SwapArena *arena, PartView *pv, ParseError *outErr) {
+                           SwapArena *arena, PartView *pv, ParseError *outErr,
+                           uint32_t restFrame = 0u) {
     ChunkCursor pc = {mesp, 0, mespSize};
     const unsigned char *p = NULL;
     uint32_t sz = 0;
@@ -483,7 +484,8 @@ inline bool ParsePartChunk(const unsigned char *mesp, uint32_t mespSize,
     pv->worldOri = IdentityMat3();
     pv->worldPos = Vec3{0.0f, 0.0f, 0.0f};
 
-    uint32_t key0 = 0;
+    const unsigned char *vhfmData = NULL;
+    uint32_t vhfmLen = 0;
     bool haveVhfm = false;
     const unsigned char *horiData = NULL;
     uint32_t horiFrames = 0;
@@ -527,7 +529,8 @@ inline bool ParsePartChunk(const unsigned char *mesp, uint32_t mespSize,
                 *outErr = kParseBadMesp;
                 return false;
             }
-            key0 = p[0];
+            vhfmData = p;
+            vhfmLen = sz;
             haveVhfm = true;
         } else if (std::memcmp(tag, "HORI", 4) == 0) {
             if (sz % 48u != 0u || (declaredHFrames && sz != declaredHFrames * 48u)) {
@@ -674,8 +677,16 @@ inline bool ParsePartChunk(const unsigned char *mesp, uint32_t mespSize,
         }
     }
 
-    // Evaluate local rest-pose orientation & position from key0.
-    const uint32_t kIdx = haveVhfm ? key0 : 0u;
+    // Evaluate local rest-pose orientation & position at restFrame (clamped to part frame count).
+    uint32_t kIdx = 0u;
+    if (haveVhfm && vhfmLen > 0u) {
+        const uint32_t vf = (restFrame < vhfmLen) ? restFrame : (vhfmLen - 1u);
+        kIdx = vhfmData[vf];
+    } else if (restFrame > 0u) {
+        uint32_t avail = horiFrames;
+        if (hposFrames > 0u && (avail == 0u || hposFrames < avail)) avail = hposFrames;
+        if (avail > 0u) kIdx = (restFrame < avail) ? restFrame : (avail - 1u);
+    }
     if (horiData && horiFrames > 0u) {
         if (kIdx >= horiFrames) {
             *outErr = kParseBadMesp;
@@ -739,7 +750,8 @@ inline bool WalkPartHierarchy(PartView *parts, uint32_t partCount,
 // 2-pass parser: validates every chunk, evaluates rest-pose hierarchy, allocates exact
 // arena-backed vertices/indices/batches grouped by texture slot, and computes exact AABB.
 inline ParseError ParseMeshFromArenaStream(const unsigned char *stream, size_t streamSize,
-                                           SwapArena *arena, ParsedMesh *out) {
+                                           SwapArena *arena, ParsedMesh *out,
+                                           uint32_t restFrame = 0u) {
     if (!stream || !arena || !arena->base || !out) return kParseNullArg;
     std::memset(out, 0, sizeof(*out));
 
@@ -811,7 +823,7 @@ inline ParseError ParseMeshFromArenaStream(const unsigned char *stream, size_t s
     for (uint32_t pi = 0; pi < numParts; ++pi) {
         if (!c.Take("MESP", p, sz)) return kParseBadMesp;
         ParseError pe = kParseOk;
-        if (!Detail::ParsePartChunk(p, sz, pi, numParts, numTextures, arena, &parts[pi], &pe))
+        if (!Detail::ParsePartChunk(p, sz, pi, numParts, numTextures, arena, &parts[pi], &pe, restFrame))
             return pe;
         if (parts[pi].partType == 3u) ++out->skeletalPartCount;
         if (parts[pi].partType == 6u) ++out->referencePartCount;
@@ -1011,13 +1023,14 @@ inline ParseError ParseMeshFromArenaStream(const unsigned char *stream, size_t s
 }
 
 inline ParseError DecompressAndParseAyaMesh(const unsigned char *ayaBytes, size_t ayaSize,
-                                            SwapArena *arena, ParsedMesh *out) {
+                                            SwapArena *arena, ParsedMesh *out,
+                                            uint32_t restFrame = 0u) {
     if (!arena || !out) return kParseNullArg;
     unsigned char *stream = NULL;
     size_t streamSize = 0;
     const ParseError derr = DecompressAyaToArena(ayaBytes, ayaSize, arena, &stream, &streamSize);
     if (derr != kParseOk) return derr;
-    return ParseMeshFromArenaStream(stream, streamSize, arena, out);
+    return ParseMeshFromArenaStream(stream, streamSize, arena, out, restFrame);
 }
 
 // -----------------------------------------------------------------------------

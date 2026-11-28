@@ -14,10 +14,14 @@
 
 static constexpr int kCeHudMaxPlacards = 32;
 static constexpr int kCeHudMaxVisiblePlacards = 6;
-static constexpr int kCeHudCardButtons = 6;
+static constexpr int kCeHudCardButtons = 8;
+static constexpr int kCeHudQueueSlots = 5;
 static constexpr int kCeHudNameLen = 32;
 static constexpr int kCeHudShortLen = 20;
 static constexpr int kCeHudBadgeLen = 20;
+static constexpr int kCeMinimapGrid = 64;
+static constexpr int kCeMinimapMaxBlips = 256;
+static constexpr int kCeMinimapMaxNodes = 16;
 
 enum CeCmdPlacardKind
 {
@@ -49,7 +53,10 @@ enum CeCmdCardAction
 	CE_CARD_BUILD_3,
 	CE_CARD_CANCEL_BUILD,
 	CE_CARD_SELECT_DELIVERED,
-	CE_CARD_TAKE_DELIVERED
+	CE_CARD_TAKE_DELIVERED,
+	CE_CARD_PATROL,
+	CE_CARD_FALLBACK,
+	CE_CARD_RALLY
 };
 
 struct CeCmdHudRect
@@ -83,6 +90,7 @@ struct CeCmdCardButton
 	char hotkey[12];
 	bool enabled;
 	bool active;					// armed or currently highlighted
+	int badgeCount;					// > 0 shows queued count badge on production buttons
 };
 
 struct CeCmdCardModel
@@ -98,6 +106,10 @@ struct CeCmdCardModel
 	int progressPercent;			// 0..100
 	char progressLabel[40];
 	CeCmdCardButton buttons[kCeHudCardButtons];
+	int queueCount;					// 0..kCeHudQueueSlots active + waiting factory builds
+	char queueLabels[kCeHudQueueSlots][16];
+	bool hasRally;
+	char countBadge[16];			// right-aligned unit/squad count badge (e.g. "x3"), never truncated
 };
 
 struct CeCmdHudPalette
@@ -290,6 +302,9 @@ inline void CeCmdHudShortName(const char *rawName, bool plural, bool isStructure
 		else if (CeCmdHudContainsCI(clean, "Hangar")) mapped = "Hangar";
 		else if (CeCmdHudContainsCI(clean, "Helipad")) mapped = "Helipad";
 		else if (CeCmdHudContainsCI(clean, "Shipyard")) mapped = "Shipyard";
+		else if (CeCmdHudContainsCI(clean, "Venturer")) mapped = "Venturer";
+		else if (CeCmdHudContainsCI(clean, "Fenrir")) mapped = "Fenrir";
+		else if (CeCmdHudContainsCI(clean, "Carrier")) mapped = "Carrier";
 		else if (CeCmdHudContainsCI(clean, "Factory")) mapped = "Factory";
 	}
 	else
@@ -305,7 +320,11 @@ inline void CeCmdHudShortName(const char *rawName, bool plural, bool isStructure
 		else if (CeCmdHudContainsCI(clean, "Mech")) mapped = plural ? "Mechs" : "Mech";
 		else if (CeCmdHudContainsCI(clean, "Bomber")) mapped = plural ? "Bombers" : "Bomber";
 		else if (CeCmdHudContainsCI(clean, "Fighter")) mapped = plural ? "Fighters" : "Fighter";
+		else if (CeCmdHudContainsCI(clean, "Dropship")) mapped = plural ? "Dropships" : "Dropship";
 		else if (CeCmdHudContainsCI(clean, "Gunship")) mapped = plural ? "Gunships" : "Gunship";
+		else if (CeCmdHudContainsCI(clean, "Submarine")) mapped = plural ? "Submarines" : "Submarine";
+		else if (CeCmdHudContainsCI(clean, "Boat")) mapped = plural ? "Boats" : "Boat";
+		else if (CeCmdHudContainsCI(clean, "Turret")) mapped = plural ? "Turrets" : "Turret";
 		else if (CeCmdHudContainsCI(clean, "Tank")) mapped = plural ? "Tanks" : "Tank";
 	}
 	if (mapped)
@@ -508,8 +527,8 @@ inline CeCmdHudLayout CeCmdHudComputeLayout(float viewportW, float viewportH, fl
 	const float innerH = barH - 2.f * innerPad;
 	const float innerY = barY + innerPad;
 
-	// Right dock: RTS Command Card. Target ~244*u on 4:3, ~286*u on 16:9, clamped cleanly.
-	const float desiredCardW = (viewportW / viewportH >= 1.55f) ? std::floor(286.f * u) : std::floor(244.f * u);
+	// Right dock: RTS Command Card. Target ~252*u on 4:3, ~316*u on 16:9 for a crisp 2x4 button grid, clamped cleanly.
+	const float desiredCardW = (viewportW / viewportH >= 1.55f) ? std::floor(316.f * u) : std::floor(252.f * u);
 	float cardW = desiredCardW;
 	const float maxCardW = std::floor(innerW * 0.45f);
 	if (cardW > maxCardW) cardW = maxCardW;
@@ -560,23 +579,23 @@ inline CeCmdHudLayout CeCmdHudComputeLayout(float viewportW, float viewportH, fl
 	for (int i = 0; i < slots; ++i)
 		out.placardRects[i] = {out.trayRect.x + float(i) * (slotW + cardGap), rowY, slotW, rowH};
 
-	// Right dock: Command Card header (sized generously for 2 non-overlapping lines) + 2x3 metallic button grid
+	// Right dock: Command Card header (sized generously for 2 non-overlapping lines) + 2x4 metallic button grid
 	const float cardHdrH = std::floor(26.f * u);
 	out.cardHeaderRect = {out.cardRect.x, out.cardRect.y, cardW, cardHdrH};
 	const float gridTop = out.cardRect.y + cardHdrH + std::floor(3.f * u);
 	const float gridH = out.cardRect.h - cardHdrH - std::floor(3.f * u);
 	const float btnGapX = std::floor(4.f * u);
 	const float btnGapY = std::floor(3.f * u);
-	const float btnW = std::floor((cardW - 2.f * btnGapX) / 3.f);
+	const float btnW = std::floor((cardW - 3.f * btnGapX) / 4.f);
 	const float btnH = std::floor((gridH - btnGapY) * 0.5f);
 	// Structure progress bar sits cleanly inside the bottom strip of cardHeaderRect.
 	out.cardProgressRect = {out.cardRect.x, out.cardRect.y + cardHdrH - std::floor(3.f * u), cardW, std::floor(2.f * u)};
 
 	for (int row = 0; row < 2; ++row)
 	{
-		for (int col = 0; col < 3; ++col)
+		for (int col = 0; col < 4; ++col)
 		{
-			const int idx = row * 3 + col;
+			const int idx = row * 4 + col;
 			out.buttonRects[idx] = {out.cardRect.x + float(col) * (btnW + btnGapX),
 			                        gridTop + float(row) * (btnH + btnGapY), btnW, btnH};
 		}
@@ -680,5 +699,214 @@ void CeCmdHudDrawBar(const CeCmdHudDrawOps &draw, const CeCmdHudLayout &layout,
                      const CeCmdCardModel &card, const char *forcesSummary,
                      float mouseX, float mouseY, const std::uint64_t *buttonFlashNs,
                      std::uint64_t nowNs, int allegiance = 0);
+
+// Compact 5-slot factory build queue strip docked cleanly above cardRect when a structure has queued builds.
+struct CeCmdHudQueueLayout
+{
+	bool valid;
+	CeCmdHudRect stripRect;
+	CeCmdHudRect slotRects[kCeHudQueueSlots];
+};
+
+inline CeCmdHudQueueLayout CeCmdHudComputeQueueLayout(const CeCmdHudLayout &layout, int queueCount)
+{
+	CeCmdHudQueueLayout out = {};
+	if (!layout.valid || queueCount <= 0) return out;
+	const float u = layout.scale;
+	const float stripH = std::floor(22.f * u);
+	const float gap = std::floor(5.f * u);
+	const float stripX = layout.cardRect.x;
+	const float stripW = layout.cardRect.w;
+	const float stripY = layout.barRect.y - stripH - gap;
+	if (stripW < 100.f || stripY < std::floor(30.f * u)) return out;
+	out.valid = true;
+	out.stripRect = {stripX, stripY, stripW, stripH};
+	const float labelW = std::floor(36.f * u);
+	const float pad = std::floor(3.f * u);
+	const float slotGap = std::floor(3.f * u);
+	const float availW = stripW - labelW - 2.f * pad;
+	const float slotW = std::floor((availW - float(kCeHudQueueSlots - 1) * slotGap) / float(kCeHudQueueSlots));
+	const float slotH = stripH - 2.f * pad;
+	for (int i = 0; i < kCeHudQueueSlots; ++i)
+		out.slotRects[i] = {stripX + labelW + pad + float(i) * (slotW + slotGap), stripY + pad, slotW, slotH};
+	return out;
+}
+
+inline int CeCmdHudQueueHitTest(const CeCmdHudQueueLayout &ql, float px, float py, int queueCount)
+{
+	if (!ql.valid || queueCount <= 0) return -1;
+	const int n = queueCount < kCeHudQueueSlots ? queueCount : kCeHudQueueSlots;
+	for (int i = 0; i < n; ++i)
+		if (CeCmdHudRectContains(ql.slotRects[i], px, py)) return i;
+	return -1;
+}
+
+// Live 3D Tactical Minimap inset (bottom-left above FORCES bar, toggleable with N).
+enum CeCmdMinimapBlipKind
+{
+	CE_MM_FRIEND_UNIT = 0,
+	CE_MM_FRIEND_SELECTED,
+	CE_MM_FRIEND_STRUCT,
+	CE_MM_ENEMY_UNIT,
+	CE_MM_ENEMY_STRUCT,
+	CE_MM_RALLY,
+	CE_MM_PILOT
+};
+
+struct CeCmdMinimapBlip
+{
+	float wx, wy;
+	CeCmdMinimapBlipKind kind;
+};
+
+struct CeCmdMinimapNode
+{
+	float wx, wy;
+	float control; // 0..1 capture progress
+	int owner;     // 0=Forseti, 1=Muspell, else Neutral
+	char name[24];
+};
+
+struct CeCmdMinimapLayout
+{
+	bool valid;
+	CeCmdHudRect frameRect;
+	CeCmdHudRect headerRect;
+	CeCmdHudRect mapRect;
+	float worldX0, worldY0, worldX1, worldY1;
+};
+
+struct CeCmdMinimapData
+{
+	const std::uint32_t *terrainPixels;
+	int terrainGrid;
+	const CeCmdMinimapBlip *blips;
+	int blipCount;
+	const CeCmdMinimapNode *nodes;
+	int nodeCount;
+	bool hasFrustum;
+	float frustumX[4];
+	float frustumY[4];
+	float camFocusX, camFocusY;
+};
+
+inline CeCmdMinimapLayout CeCmdMinimapComputeLayout(const CeCmdHudLayout &hudLayout,
+                                                    float boundsX0, float boundsY0,
+                                                    float boundsX1, float boundsY1)
+{
+	CeCmdMinimapLayout out = {};
+	if (!hudLayout.valid || !(boundsX1 > boundsX0) || !(boundsY1 > boundsY0)) return out;
+	const float u = hudLayout.scale;
+	const float pad = std::floor(4.f * u);
+	const float hdrH = std::floor(13.f * u);
+	const float gap = std::floor(8.f * u);
+	const float topMinY = std::floor(34.f * u);
+	float side = std::floor(108.f * u);
+	if (side < 96.f) side = 96.f;
+	if (side > 224.f) side = 224.f;
+	const float maxAvailH = hudLayout.barRect.y - gap - topMinY - hdrH - 2.f * pad;
+	if (maxAvailH < 72.f) return out;
+	if (side > maxAvailH) side = std::floor(maxAvailH);
+	const float frameW = side + 2.f * pad;
+	const float frameH = hdrH + side + 2.f * pad;
+	const float frameX = hudLayout.barRect.x;
+	const float frameY = hudLayout.barRect.y - frameH - gap;
+	out.valid = true;
+	out.frameRect = {frameX, frameY, frameW, frameH};
+	out.headerRect = {frameX + pad, frameY + pad * 0.5f, side, hdrH};
+	out.mapRect = {frameX + pad, frameY + hdrH + pad, side, side};
+	out.worldX0 = boundsX0;
+	out.worldY0 = boundsY0;
+	out.worldX1 = boundsX1;
+	out.worldY1 = boundsY1;
+	return out;
+}
+
+inline bool CeCmdMinimapWorldToScreen(const CeCmdMinimapLayout &ml, float wx, float wy, float *outX, float *outY)
+{
+	if (!ml.valid || !outX || !outY || !std::isfinite(wx) || !std::isfinite(wy)) return false;
+	const float spanX = ml.worldX1 - ml.worldX0;
+	const float spanY = ml.worldY1 - ml.worldY0;
+	if (!(spanX > 0.f) || !(spanY > 0.f)) return false;
+	float fx = (wx - ml.worldX0) / spanX;
+	float fy = (wy - ml.worldY0) / spanY;
+	if (fx < 0.f) fx = 0.f;
+	if (fx > 1.f) fx = 1.f;
+	if (fy < 0.f) fy = 0.f;
+	if (fy > 1.f) fy = 1.f;
+	*outX = ml.mapRect.x + fx * ml.mapRect.w;
+	*outY = ml.mapRect.y + fy * ml.mapRect.h;
+	return true;
+}
+
+inline bool CeCmdMinimapWorldToScreenUnclamped(const CeCmdMinimapLayout &ml, float wx, float wy, float *outX, float *outY)
+{
+	if (!ml.valid || !outX || !outY || !std::isfinite(wx) || !std::isfinite(wy)) return false;
+	const float spanX = ml.worldX1 - ml.worldX0;
+	const float spanY = ml.worldY1 - ml.worldY0;
+	if (!(spanX > 0.f) || !(spanY > 0.f)) return false;
+	const float fx = (wx - ml.worldX0) / spanX;
+	const float fy = (wy - ml.worldY0) / spanY;
+	*outX = ml.mapRect.x + fx * ml.mapRect.w;
+	*outY = ml.mapRect.y + fy * ml.mapRect.h;
+	return std::isfinite(*outX) && std::isfinite(*outY);
+}
+
+// Liang-Barsky segment clip against `rect`: preserves true edge slopes instead
+// of bending off-map frustum edges onto the minimap border.
+inline bool CeCmdMinimapClipSegment(const CeCmdHudRect &rect, float &x0, float &y0, float &x1, float &y1)
+{
+	if (!(rect.w > 0.f) || !(rect.h > 0.f) ||
+	    !std::isfinite(x0) || !std::isfinite(y0) || !std::isfinite(x1) || !std::isfinite(y1))
+		return false;
+	const float dx = x1 - x0;
+	const float dy = y1 - y0;
+	const float p[4] = {-dx, dx, -dy, dy};
+	const float q[4] = {x0 - rect.x, (rect.x + rect.w) - x0, y0 - rect.y, (rect.y + rect.h) - y0};
+	float t0 = 0.f, t1 = 1.f;
+	for (int i = 0; i < 4; ++i)
+	{
+		if (std::fabs(p[i]) < 1e-6f)
+		{
+			if (q[i] < 0.f) return false;
+		}
+		else
+		{
+			const float r = q[i] / p[i];
+			if (p[i] < 0.f)
+			{
+				if (r > t1) return false;
+				if (r > t0) t0 = r;
+			}
+			else
+			{
+				if (r < t0) return false;
+				if (r < t1) t1 = r;
+			}
+		}
+	}
+	const float nx0 = x0 + t0 * dx, ny0 = y0 + t0 * dy;
+	const float nx1 = x0 + t1 * dx, ny1 = y0 + t1 * dy;
+	x0 = nx0; y0 = ny0; x1 = nx1; y1 = ny1;
+	return true;
+}
+
+inline bool CeCmdMinimapScreenToWorld(const CeCmdMinimapLayout &ml, float px, float py, float *outWX, float *outWY)
+{
+	if (!ml.valid || !outWX || !outWY || !CeCmdHudRectContains(ml.mapRect, px, py)) return false;
+	const float fx = (px - ml.mapRect.x) / ml.mapRect.w;
+	const float fy = (py - ml.mapRect.y) / ml.mapRect.h;
+	*outWX = ml.worldX0 + fx * (ml.worldX1 - ml.worldX0);
+	*outWY = ml.worldY0 + fy * (ml.worldY1 - ml.worldY0);
+	return std::isfinite(*outWX) && std::isfinite(*outWY);
+}
+
+inline bool CeCmdMinimapHitTest(const CeCmdMinimapLayout &ml, float px, float py)
+{
+	return ml.valid && CeCmdHudRectContains(ml.frameRect, px, py);
+}
+
+void CeCmdHudDrawMinimap(const CeCmdHudDrawOps &draw, const CeCmdMinimapLayout &ml,
+                         const CeCmdMinimapData &data, float uiScale, int allegiance = 0);
 
 #endif

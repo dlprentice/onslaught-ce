@@ -35,6 +35,9 @@ extern "C" uint64_t PortCeD3dDeviceGeneration(void) __attribute__((weak));
 
 namespace CeMuseumTextures {
 
+constexpr unsigned kFoundersSteleWidth = 512u;
+constexpr unsigned kFoundersSteleHeight = 512u;
+
 namespace {
 
 static const char *const kPortalSignLabels[CE_MUSEUM_SIGN_COUNT] = {
@@ -626,6 +629,8 @@ static_assert(static_cast<unsigned>(CE_MUSEUM_TEX_COUNT) == static_cast<unsigned
 IDirect3DTexture9 *gTextures[CE_MUSEUM_TEX_COUNT] = {};
 IDirect3DTexture9 *gPortalSignAtlas = NULL;
 IDirect3DTexture9 *gDirectoryAtlas = NULL;
+IDirect3DTexture9 *gCoastalTerrainTex = NULL;
+IDirect3DTexture9 *gFoundersSteleTex = NULL;
 IDirect3DDevice9 *gDevice = NULL;
 uint64_t gDeviceGen = 0u;
 bool gLoaded = false;
@@ -667,6 +672,90 @@ IDirect3DTexture9 *UploadManagedArgbAtlas(IDirect3DDevice9 *device, const unsign
                 CeMuseumTextures::DownsamplePortalSignAtlasLevel(argb, lvl, mipBuf.data());
             else
                 CeMuseumTextures::DownsampleDirectoryAtlasLevel(argb, lvl, mipBuf.data());
+            src = mipBuf.data();
+        }
+        D3DLOCKED_RECT lr = {};
+        if (FAILED(tex->LockRect(static_cast<UINT>(lvl), &lr, NULL, 0)) || !lr.pBits) {
+            tex->Release();
+            return NULL;
+        }
+        unsigned char *dstBytes = static_cast<unsigned char *>(lr.pBits);
+        for (unsigned y = 0u; y < lh; ++y) {
+            std::memcpy(dstBytes + static_cast<size_t>(y) * static_cast<size_t>(lr.Pitch),
+                        src + static_cast<size_t>(y) * static_cast<size_t>(lw),
+                        static_cast<size_t>(lw) * sizeof(uint32_t));
+        }
+        tex->UnlockRect(static_cast<UINT>(lvl));
+    }
+    return tex;
+}
+
+// Upload the 512x256 coastal headland terrain texture with a full software mip chain down to 1x1
+// (horizontal U wrap, vertical V clamp) so distant coastal sea-stacks stay crisp without shimmer.
+IDirect3DTexture9 *UploadManagedCoastalTerrain(IDirect3DDevice9 *device, const unsigned int *argb) {
+    if (!device || !argb) return NULL;
+    IDirect3DTexture9 *tex = NULL;
+    const HRESULT hr = device->CreateTexture(
+        static_cast<UINT>(kCoastalTexWidth), static_cast<UINT>(kCoastalTexHeight),
+        0, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &tex, NULL);
+    if (FAILED(hr) || !tex) {
+        if (tex) tex->Release();
+        return NULL;
+    }
+    const unsigned levels = static_cast<unsigned>(tex->GetLevelCount());
+    RawBuf<unsigned int> mipBuf;
+    for (unsigned lvl = 0u; lvl < levels; ++lvl) {
+        const unsigned lw = (kCoastalTexWidth >> lvl) > 0u ? (kCoastalTexWidth >> lvl) : 1u;
+        const unsigned lh = (kCoastalTexHeight >> lvl) > 0u ? (kCoastalTexHeight >> lvl) : 1u;
+        const unsigned int *src = argb;
+        if (lvl > 0u) {
+            if (!mipBuf.resize(static_cast<size_t>(lw) * static_cast<size_t>(lh))) {
+                tex->Release();
+                return NULL;
+            }
+            CeMuseumTextures::DownsampleCoastalTerrainLevel(argb, lvl, mipBuf.data());
+            src = mipBuf.data();
+        }
+        D3DLOCKED_RECT lr = {};
+        if (FAILED(tex->LockRect(static_cast<UINT>(lvl), &lr, NULL, 0)) || !lr.pBits) {
+            tex->Release();
+            return NULL;
+        }
+        unsigned char *dstBytes = static_cast<unsigned char *>(lr.pBits);
+        for (unsigned y = 0u; y < lh; ++y) {
+            std::memcpy(dstBytes + static_cast<size_t>(y) * static_cast<size_t>(lr.Pitch),
+                        src + static_cast<size_t>(y) * static_cast<size_t>(lw),
+                        static_cast<size_t>(lw) * sizeof(uint32_t));
+        }
+        tex->UnlockRect(static_cast<UINT>(lvl));
+    }
+    return tex;
+}
+
+// Upload the 512x512 engraved Founders Commemorative Stele plaque with a full box-filtered mip chain.
+IDirect3DTexture9 *UploadManagedFoundersStele(IDirect3DDevice9 *device, const unsigned int *argb) {
+    if (!device || !argb) return NULL;
+    IDirect3DTexture9 *tex = NULL;
+    const HRESULT hr = device->CreateTexture(
+        static_cast<UINT>(kFoundersSteleWidth), static_cast<UINT>(kFoundersSteleHeight),
+        0, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &tex, NULL);
+    if (FAILED(hr) || !tex) {
+        if (tex) tex->Release();
+        return NULL;
+    }
+    const unsigned levels = static_cast<unsigned>(tex->GetLevelCount());
+    RawBuf<uint32_t> mipBuf;
+    for (unsigned lvl = 0u; lvl < levels; ++lvl) {
+        const unsigned lw = (kFoundersSteleWidth >> lvl) > 0u ? (kFoundersSteleWidth >> lvl) : 1u;
+        const unsigned lh = (kFoundersSteleHeight >> lvl) > 0u ? (kFoundersSteleHeight >> lvl) : 1u;
+        const uint32_t *src = reinterpret_cast<const uint32_t *>(argb);
+        if (lvl > 0u) {
+            if (!mipBuf.resize(static_cast<size_t>(lw) * static_cast<size_t>(lh))) {
+                tex->Release();
+                return NULL;
+            }
+            BoxDownsample(reinterpret_cast<const uint32_t *>(argb), kFoundersSteleWidth, kFoundersSteleHeight,
+                          mipBuf.data(), lw, lh);
             src = mipBuf.data();
         }
         D3DLOCKED_RECT lr = {};
@@ -996,6 +1085,73 @@ void BakeDirectoryAtlasRgba(unsigned int *outArgb) {
                   kDirectoryAtlasWidth, kDirectoryAtlasHeight);
 }
 
+// Bake the 512x512 Founders Commemorative Stele engraved obsidian-and-brass inscription tablet
+// (2x supersampled 1024x1024 -> box-downsampled 512x512, featuring a winged crest emblem and
+// tribute inscription to the Lost Toys team behind Battle Engine Aquila, 2003).
+void BakeFoundersSteleRgba(unsigned int *outArgb) {
+    if (!outArgb) return;
+    constexpr unsigned kHiW = kFoundersSteleWidth * 2u;  // 1024
+    constexpr unsigned kHiH = kFoundersSteleHeight * 2u; // 1024
+    RawBuf<uint32_t> hi(static_cast<size_t>(kHiW) * static_cast<size_t>(kHiH), 0xff161c22u);
+    StrokeMask mask(kHiW, kHiH);
+    if (hi.empty() || mask.cov.empty()) return;
+
+    // 1. Honed dark obsidian stone tablet with vertical architectural lighting gradient
+    for (unsigned y = 0u; y < kHiH; ++y) {
+        const float t = float(y) / float(kHiH - 1u);
+        const uint32_t rowCol = BlendRgb(0xff1e2630u, 0xff11161cu, t);
+        uint32_t *row = &hi[y * kHiW];
+        for (unsigned x = 0u; x < kHiW; ++x) row[x] = rowCol;
+    }
+    FillRectAlpha(hi.data(), kHiW, kHiH, 54, 54, int(kHiW) - 54, int(kHiH) - 54, 0xff0c1015u, 0.28f);
+
+    // 2. Neoclassical antique-brass double frame, corner rivets, and divider rules
+    DrawRectOutline(hi.data(), kHiW, kHiH, 16, 16, int(kHiW) - 16, int(kHiH) - 16, 8, 0xffe8c46au);
+    DrawRectOutline(hi.data(), kHiW, kHiH, 36, 36, int(kHiW) - 36, int(kHiH) - 36, 3, 0xffb28e42u);
+    const int rPos[2] = {50, int(kHiW) - 68};
+    for (int ix = 0; ix < 2; ++ix)
+        for (int iy = 0; iy < 2; ++iy)
+            FillRect(hi.data(), kHiW, kHiH, rPos[ix], rPos[iy], rPos[ix] + 18, rPos[iy] + 18, 0xffcca652u);
+
+    // Horizontal architectural divider rules separating crest, title block, and dedication footer
+    FillRect(hi.data(), kHiW, kHiH, 112, 276, int(kHiW) - 112, 282, 0xffc8a250u);
+    FillRect(hi.data(), kHiW, kHiH, 180, 770, int(kHiW) - 180, 775, 0xffb28e42u);
+    DrawDiscRgba(hi.data(), kHiW, kHiH, float(kHiW) * 0.5f, 279.0f, 10.0f, 0xffe8c46au);
+    DrawDiscRgba(hi.data(), kHiW, kHiH, float(kHiW) * 0.5f, 772.5f, 8.0f, 0xffe8c46au);
+
+    // 3. Geometric engraved winged crest emblem crowning the stele tablet
+    const float cx = float(kHiW) * 0.5f;
+    const float cy = 160.0f;
+    DrawDiscRgba(hi.data(), kHiW, kHiH, cx, cy, 48.0f, 0xffb28e42u);
+    DrawDiscRgba(hi.data(), kHiW, kHiH, cx, cy, 38.0f, 0xff161d25u);
+    // Central diamond star emblem
+    DrawLineRgba(hi.data(), kHiW, kHiH, cx, cy - 28.0f, cx + 22.0f, cy, 4.5f, 0xfff0d07cu);
+    DrawLineRgba(hi.data(), kHiW, kHiH, cx + 22.0f, cy, cx, cy + 28.0f, 4.5f, 0xfff0d07cu);
+    DrawLineRgba(hi.data(), kHiW, kHiH, cx, cy + 28.0f, cx - 22.0f, cy, 4.5f, 0xfff0d07cu);
+    DrawLineRgba(hi.data(), kHiW, kHiH, cx - 22.0f, cy, cx, cy - 28.0f, 4.5f, 0xfff0d07cu);
+    DrawDiscRgba(hi.data(), kHiW, kHiH, cx, cy, 8.5f, 0xffffebaeu);
+    // Symmetrical swept wing blades flanking the medallion
+    for (int side = -1; side <= 1; side += 2) {
+        const float s = float(side);
+        DrawLineRgba(hi.data(), kHiW, kHiH, cx + s * 56.0f, cy - 18.0f, cx + s * 288.0f, cy - 42.0f, 5.5f, 0xffe8c46au);
+        DrawLineRgba(hi.data(), kHiW, kHiH, cx + s * 60.0f, cy - 2.0f,  cx + s * 252.0f, cy - 14.0f, 4.5f, 0xffd8b25cu);
+        DrawLineRgba(hi.data(), kHiW, kHiH, cx + s * 56.0f, cy + 16.0f, cx + s * 206.0f, cy + 12.0f, 4.0f, 0xffb28e42u);
+        DrawLineRgba(hi.data(), kHiW, kHiH, cx + s * 288.0f, cy - 42.0f, cx + s * 206.0f, cy + 12.0f, 4.0f, 0xffcca652u);
+    }
+
+    // 4. Engraved antique-gold commemorative lettering
+    DrawCenteredText(mask, "FOUNDERS STELE",        cx, 354.0f, 840.0f, 64.0f, 0.22f, 0.072f);
+    DrawCenteredText(mask, "LOST TOYS",             cx, 468.0f, 820.0f, 92.0f, 0.24f, 0.068f);
+    DrawCenteredText(mask, "BATTLE ENGINE AQUILA",  cx, 586.0f, 850.0f, 52.0f, 0.18f, 0.076f);
+    DrawCenteredText(mask, "2003",                  cx, 684.0f, 440.0f, 68.0f, 0.28f, 0.070f);
+    DrawCenteredText(mask, "IN TRIBUTE TO THE",     cx, 836.0f, 820.0f, 38.0f, 0.18f, 0.080f);
+    DrawCenteredText(mask, "CREATORS & ARTISTS",    cx, 898.0f, 820.0f, 42.0f, 0.18f, 0.080f);
+    CompositeEngravedMask(hi.data(), mask, 0xffe8c46au, 0xffffebaeu, 0xff080a0du, 3, 4);
+
+    BoxDownsample(hi.data(), kHiW, kHiH, reinterpret_cast<uint32_t *>(outArgb),
+                  kFoundersSteleWidth, kFoundersSteleHeight);
+}
+
 void DownsamplePortalSignAtlasLevel(const unsigned int *baseArgb, unsigned level, unsigned int *outArgb) {
     if (!baseArgb || !outArgb || level >= kAtlasMipLevels) return;
     const unsigned scale = 1u << level;
@@ -1077,6 +1233,202 @@ void DownsampleDirectoryAtlasLevel(const unsigned int *baseArgb, unsigned level,
     }
 }
 
+namespace {
+
+static inline float CoastalHash2(uint32_t x, uint32_t y, uint32_t seed) {
+    uint32_t h = x * 374761393u + y * 668265263u + seed * 2147483647u;
+    h = (h ^ (h >> 13u)) * 1274126177u;
+    h ^= (h >> 16u);
+    return float(h & 0xffffu) * (1.0f / 65535.0f);
+}
+
+static inline float CoastalPeriodicNoise(float u, float v, unsigned px, unsigned py, uint32_t seed) {
+    const float fx = u * float(px);
+    const float fy = v * float(py);
+    const int ix = static_cast<int>(std::floor(fx));
+    const int iy = static_cast<int>(std::floor(fy));
+    const unsigned ux0 = static_cast<unsigned>(((ix % int(px)) + int(px)) % int(px));
+    const unsigned ux1 = (ux0 + 1u) % px;
+    const unsigned uy0 = iy < 0 ? 0u : static_cast<unsigned>(iy);
+    const unsigned uy1 = uy0 + 1u;
+    const float tx = fx - std::floor(fx);
+    const float ty = fy - std::floor(fy);
+    const float sx = tx * tx * (3.0f - 2.0f * tx);
+    const float sy = ty * ty * (3.0f - 2.0f * ty);
+    const float n00 = CoastalHash2(ux0, uy0, seed);
+    const float n10 = CoastalHash2(ux1, uy0, seed);
+    const float n01 = CoastalHash2(ux0, uy1, seed);
+    const float n11 = CoastalHash2(ux1, uy1, seed);
+    const float nx0 = n00 + (n10 - n00) * sx;
+    const float nx1 = n01 + (n11 - n01) * sx;
+    return nx0 + (nx1 - nx0) * sy;
+}
+
+static inline float CoastalFbm(float u, float v, unsigned px, unsigned py, uint32_t seed) {
+    const float o0 = CoastalPeriodicNoise(u, v, px, py, seed);
+    const float o1 = CoastalPeriodicNoise(u, v, px * 2u, py * 2u, seed + 17u);
+    const float o2 = CoastalPeriodicNoise(u, v, px * 4u, py * 4u, seed + 41u);
+    return o0 * 0.5714286f + o1 * 0.2857143f + o2 * 0.1428571f;
+}
+
+} // namespace
+
+// Bake a seamless-U 512x256 coastal archipelago headland & sea-stack terrain texture:
+//   v = 0.00..0.12 : alpha-feathered ragged coastal pine/cypress skyline silhouette
+//   v = 0.10..0.40 : evergreen pine-clad upper slopes & coastal scrub
+//   v = 0.36..0.86 : weathered craggy coastal limestone/granite sea-cliff strata & fissures
+//   v = 0.85..0.95 : dark wet intertidal volcanic basalt band
+//   v = 0.95..1.00 : frothy turquoise-and-white coastal surf breaker line
+void BakeCoastalTerrainRgba(unsigned int *outArgb) {
+    if (!outArgb) return;
+    uint32_t *dst = reinterpret_cast<uint32_t *>(outArgb);
+    for (unsigned y = 0u; y < kCoastalTexHeight; ++y) {
+        const float v = (float(y) + 0.5f) / float(kCoastalTexHeight);
+        uint32_t *row = dst + y * kCoastalTexWidth;
+        for (unsigned x = 0u; x < kCoastalTexWidth; ++x) {
+            const float u = (float(x) + 0.5f) / float(kCoastalTexWidth);
+
+            // Organic undulating band boundaries (horizontally periodic across u = 0 / 1)
+            auto periodicConiferLayer = [](float su, unsigned count, uint32_t seed) -> float {
+                const float f = su * float(count);
+                const int baseCell = static_cast<int>(std::floor(f));
+                float best = 0.0f;
+                for (int dc = -1; dc <= 1; ++dc) {
+                    const int raw = baseCell + dc;
+                    const unsigned cell = static_cast<unsigned>(((raw % int(count)) + int(count)) % int(count));
+                    const float ctr = float(raw) + 0.18f + 0.64f * CoastalHash2(cell, 1u, seed);
+                    const float halfW = 0.24f + 0.22f * CoastalHash2(cell, 2u, seed);
+                    const float hScale = 0.42f + 0.58f * CoastalHash2(cell, 3u, seed);
+                    const float dist = std::fabs(f - ctr) / halfW;
+                    if (dist < 1.0f) {
+                        const float spire = std::pow(1.0f - dist, 1.38f) * hScale;
+                        if (spire > best) best = spire;
+                    }
+                }
+                return best;
+            };
+            const float crownMacro = CoastalFbm(u, 0.20f, 8u, 4u, 11u);
+            const float spireTall  = periodicConiferLayer(u, 22u, 31u);
+            const float spireMid   = periodicConiferLayer(u, 38u, 53u);
+            const float spireFine  = periodicConiferLayer(u, 66u, 79u);
+            const float spirePeak  = std::fmax(spireTall, std::fmax(0.82f * spireMid, 0.58f * spireFine));
+            const float groveAmp   = 0.72f + 0.28f * crownMacro;
+            // Tall jagged conifer skyline (tips reach v = 0.025, valleys dip to v = 0.136 -> ~28 px serrated pines)
+            const float crownEdge  = 0.136f - 0.111f * Clamp01(groveAmp * spirePeak);
+
+            const float gullyNoise = CoastalFbm(u, 0.55f, 6u, 4u, 29u);
+            const float rockEdge = 0.34f + 0.20f * (gullyNoise - 0.5f)
+                                         + 0.07f * (CoastalPeriodicNoise(u, 1.2f, 18u, 6u, 43u) - 0.5f);
+            const float tideEdge = 0.855f + 0.038f * (CoastalFbm(u, 2.2f, 10u, 6u, 59u) - 0.5f);
+            const float surfEdge = 0.945f + 0.018f * (CoastalFbm(u, 3.6f, 18u, 8u, 73u) - 0.5f);
+
+            // Multi-scale coastal geology (directional relief-shaded cliff faces & vertical rock ribs) & conifer canopy
+            const float foliageMacro = CoastalFbm(u, v * 2.0f, 16u, 12u, 101u);
+            const float foliageFine  = CoastalPeriodicNoise(u, v * 5.0f, 56u, 36u, 113u);
+            const float warpU        = u + 0.030f * (CoastalFbm(u, v * 1.8f, 8u, 8u, 127u) - 0.5f);
+            auto sampleCliffH = [&](float su, float sv) -> float {
+                const float rib   = CoastalFbm(su, sv * 0.55f, 12u, 5u, 139u);
+                const float facet = CoastalFbm(su + sv * 0.12f, sv * 1.6f, 22u, 12u, 149u);
+                const float fine  = CoastalFbm(su - sv * 0.07f, sv * 3.2f, 44u, 22u, 167u);
+                return 0.50f * rib + 0.34f * facet + 0.16f * fine;
+            };
+            const float hC = sampleCliffH(warpU, v);
+            const float hR = sampleCliffH(warpU + 0.008f, v);
+            const float hD = sampleCliffH(warpU, v + 0.012f);
+            // Directional coastal raking sunlight across 3D rock relief (sun from upper-left)
+            const float slopeX = (hC - hR) * 14.0f;
+            const float slopeY = (hC - hD) * 10.0f;
+            const float reliefLit = Clamp01(0.52f + 0.38f * slopeX + 0.24f * slopeY + 0.22f * (hC - 0.5f));
+            const float cliffGrain = CoastalPeriodicNoise(u, v * 6.0f, 64u, 32u, 179u);
+            const float surfFoam   = CoastalFbm(u, v * 3.0f, 24u, 10u, 191u);
+
+            // 1. Evergreen pine/cypress canopy color (also kept in transparent crown margin for halo-free filtering)
+            const float canopySpan = (rockEdge - crownEdge) > 0.08f ? (rockEdge - crownEdge) : 0.08f;
+            const float canopyGrad = Clamp01((v - crownEdge) / canopySpan);
+            const float boughShade = 0.55f + 0.45f * spirePeak;
+            const float sunlitCanopy = Clamp01(0.50f * foliageMacro + 0.36f * foliageFine + 0.14f * boughShade + 0.14f * (1.0f - canopyGrad));
+            uint32_t pineCol = BlendRgb(0xff142619u, 0xff2f512eu, Clamp01(sunlitCanopy * 1.35f));
+            pineCol = BlendRgb(pineCol, 0xff547740u, Clamp01((sunlitCanopy - 0.54f) * 2.0f));
+            // Crisp dark backlit silhouette contrast along the serrated treetop crowns and lower overhang
+            const float tipRim = 1.0f - Clamp01((v - crownEdge) / 0.048f);
+            pineCol = BlendRgb(pineCol, 0xff132718u, tipRim * 0.42f);
+            pineCol = BlendRgb(pineCol, 0xff152419u, Clamp01((canopyGrad - 0.70f) * 2.0f));
+
+            // 2. Sculpted coastal limestone/granite sea-cliff: directional sunlit facets, cool shadows & rock grain
+            const float rockShade = Clamp01(0.84f * reliefLit + 0.16f * cliffGrain);
+            uint32_t rockCol = BlendRgb(0xff3b4650u, 0xff818077u, Clamp01(rockShade * 1.35f));
+            rockCol = BlendRgb(rockCol, 0xffc9bca4u, Clamp01((rockShade - 0.52f) * 2.2f));
+            // Subtle darker ambient occlusion inside recessed gullies (low hC)
+            const float gullyAO = Clamp01((0.36f - hC) * 2.4f);
+            rockCol = BlendRgb(rockCol, 0xff2f3842u, gullyAO * 0.55f);
+            // Clinging hillside grass & coastal moss cascading down upper rock gullies
+            const float mossZone = Clamp01(1.0f - (v - rockEdge) / 0.24f);
+            const float mossPatch = Clamp01((gullyNoise + foliageMacro * 0.6f - 0.68f) * 2.6f) * mossZone * 0.72f;
+            rockCol = BlendRgb(rockCol, 0xff435e37u, mossPatch);
+
+            // Blend pine canopy into rock cliff across an organic broken transition
+            const float rockBlend = Clamp01((v - (rockEdge - 0.035f)) / 0.070f);
+            uint32_t col = BlendRgb(pineCol, rockCol, rockBlend);
+
+            // 3. Dark wet intertidal basalt band above the surf line
+            if (v > tideEdge - 0.035f) {
+                const float wetT = Clamp01((v - (tideEdge - 0.035f)) / 0.055f);
+                const uint32_t basalt = BlendRgb(0xff222d35u, 0xff3b4952u, rockShade);
+                col = BlendRgb(col, basalt, wetT * 0.88f);
+            }
+
+            // 4. Frothy coastal whitewater surf line along sea level
+            if (v > surfEdge - 0.020f) {
+                const float surfT = Clamp01((v - (surfEdge - 0.020f)) / 0.042f);
+                const float lace = Clamp01(surfT * 1.15f + (surfFoam - 0.45f) * 0.72f);
+                const uint32_t surfCol = BlendRgb(0xff5ba2b4u, 0xffe6f4f8u, Clamp01(lace * 1.15f));
+                col = BlendRgb(col, surfCol, Clamp01(surfT * (0.65f + 0.35f * surfFoam)));
+            }
+
+            // Crisp alpha feather across the serrated pine crown skyline (0 above crest, 255 solid below).
+            // Clamp AFTER float->int so /QIfist x87 round-to-nearest-even (255.5f -> 256) never wraps alpha to 0!
+            const float alphaF = Clamp01((v - crownEdge) / 0.008f);
+            unsigned int alphaRaw = static_cast<unsigned int>(alphaF * 255.0f + 0.5f);
+            const uint32_t alphaB = alphaRaw > 255u ? 255u : static_cast<uint32_t>(alphaRaw);
+            row[x] = (alphaB << 24u) | (col & 0x00ffffffu);
+        }
+    }
+}
+
+void DownsampleCoastalTerrainLevel(const unsigned int *baseArgb, unsigned level, unsigned int *outArgb) {
+    if (!baseArgb || !outArgb || level >= 16u) return;
+    const unsigned dw = (kCoastalTexWidth >> level) > 0u ? (kCoastalTexWidth >> level) : 1u;
+    const unsigned dh = (kCoastalTexHeight >> level) > 0u ? (kCoastalTexHeight >> level) : 1u;
+    if (level == 0u) {
+        std::memcpy(outArgb, baseArgb, static_cast<size_t>(dw) * static_cast<size_t>(dh) * sizeof(unsigned int));
+        return;
+    }
+    const unsigned rx = kCoastalTexWidth / dw;
+    const unsigned ry = kCoastalTexHeight / dh;
+    const unsigned area = rx * ry;
+    const uint32_t *src = reinterpret_cast<const uint32_t *>(baseArgb);
+    uint32_t *dst = reinterpret_cast<uint32_t *>(outArgb);
+    for (unsigned y = 0u; y < dh; ++y) {
+        for (unsigned x = 0u; x < dw; ++x) {
+            unsigned a = 0u, r = 0u, g = 0u, b = 0u;
+            for (unsigned dy = 0u; dy < ry; ++dy) {
+                const uint32_t *srow = src + (y * ry + dy) * kCoastalTexWidth + x * rx;
+                for (unsigned dx = 0u; dx < rx; ++dx) {
+                    const uint32_t p = srow[dx];
+                    a += (p >> 24u) & 255u;
+                    r += (p >> 16u) & 255u;
+                    g += (p >> 8u) & 255u;
+                    b += p & 255u;
+                }
+            }
+            dst[y * dw + x] = PackArgb((a + area / 2u) / area,
+                                       (r + area / 2u) / area,
+                                       (g + area / 2u) / area,
+                                       (b + area / 2u) / area);
+        }
+    }
+}
+
 #ifndef CE_MUSEUM_TEXTURES_HOST_TEST
 
 const char *Name(CeMuseumTexId id) {
@@ -1099,6 +1451,14 @@ void ReleaseAll() {
     if (gDirectoryAtlas) {
         gDirectoryAtlas->Release();
         gDirectoryAtlas = NULL;
+    }
+    if (gCoastalTerrainTex) {
+        gCoastalTerrainTex->Release();
+        gCoastalTerrainTex = NULL;
+    }
+    if (gFoundersSteleTex) {
+        gFoundersSteleTex->Release();
+        gFoundersSteleTex = NULL;
     }
     gDevice = NULL;
     gDeviceGen = 0u;
@@ -1165,10 +1525,29 @@ void LoadAll(IDirect3DDevice9 *device) {
         }
     }
 
+    // Bake the 512x256 seamless coastal archipelago cliff & pine terrain texture ONCE with full mip chain.
+    if (!ForcedMissing("coastal_terrain")) {
+        RawBuf<unsigned int> pixels(static_cast<size_t>(kCoastalTexWidth) * static_cast<size_t>(kCoastalTexHeight), 0xff2d4a2du);
+        if (!pixels.empty()) {
+            BakeCoastalTerrainRgba(pixels.data());
+            gCoastalTerrainTex = UploadManagedCoastalTerrain(device, pixels.data());
+        }
+    }
+
+    // Bake the 512x512 engraved Founders Commemorative Stele tablet ONCE with full mip chain.
+    if (!ForcedMissing("founders_stele")) {
+        RawBuf<unsigned int> pixels(static_cast<size_t>(kFoundersSteleWidth) * static_cast<size_t>(kFoundersSteleHeight), 0xff161c22u);
+        if (!pixels.empty()) {
+            BakeFoundersSteleRgba(pixels.data());
+            gFoundersSteleTex = UploadManagedFoundersStele(device, pixels.data());
+        }
+    }
+
     PortSessionLog(PORT_SESSION_GAME, false,
-                   "museum: loaded %u of %u architectural textures (signage=%u, directory=%u)",
+                   "museum: loaded %u of %u architectural textures (signage=%u, directory=%u, coastal=%u, stele=%u)",
                    loaded, static_cast<unsigned>(CE_MUSEUM_TEX_COUNT),
-                   gPortalSignAtlas ? 1u : 0u, gDirectoryAtlas ? 1u : 0u);
+                   gPortalSignAtlas ? 1u : 0u, gDirectoryAtlas ? 1u : 0u,
+                   gCoastalTerrainTex ? 1u : 0u, gFoundersSteleTex ? 1u : 0u);
 }
 
 IDirect3DTexture9 *Get(CeMuseumTexId id) {
@@ -1197,6 +1576,22 @@ IDirect3DTexture9 *GetDirectoryAtlas() {
     return (gLoaded && gDevice == cur && gDeviceGen == gen) ? gDirectoryAtlas : NULL;
 }
 
+IDirect3DTexture9 *GetCoastalTerrainTex() {
+    IDirect3DDevice9 *cur = LT.GetDevice();
+    if (!cur) return NULL;
+    const uint64_t gen = CurrentDeviceGen();
+    if (!gLoaded || gDevice != cur || gDeviceGen != gen) LoadAll(cur);
+    return (gLoaded && gDevice == cur && gDeviceGen == gen) ? gCoastalTerrainTex : NULL;
+}
+
+IDirect3DTexture9 *GetFoundersSteleTex() {
+    IDirect3DDevice9 *cur = LT.GetDevice();
+    if (!cur) return NULL;
+    const uint64_t gen = CurrentDeviceGen();
+    if (!gLoaded || gDevice != cur || gDeviceGen != gen) LoadAll(cur);
+    return (gLoaded && gDevice == cur && gDeviceGen == gen) ? gFoundersSteleTex : NULL;
+}
+
 #else // CE_MUSEUM_TEXTURES_HOST_TEST
 void LoadAll(IDirect3DDevice9 *) {}
 void ReleaseAll() {}
@@ -1204,6 +1599,8 @@ IDirect3DTexture9 *Get(CeMuseumTexId) { return 0; }
 const char *Name(CeMuseumTexId) { return ""; }
 IDirect3DTexture9 *GetPortalSignAtlas() { return 0; }
 IDirect3DTexture9 *GetDirectoryAtlas() { return 0; }
+IDirect3DTexture9 *GetCoastalTerrainTex() { return 0; }
+IDirect3DTexture9 *GetFoundersSteleTex() { return 0; }
 #endif // !CE_MUSEUM_TEXTURES_HOST_TEST
 
 } // namespace CeMuseumTextures
@@ -1220,6 +1617,8 @@ IDirect3DTexture9 *Get(CeMuseumTexId) { return 0; }
 const char *Name(CeMuseumTexId) { return ""; }
 IDirect3DTexture9 *GetPortalSignAtlas() { return 0; }
 IDirect3DTexture9 *GetDirectoryAtlas() { return 0; }
+IDirect3DTexture9 *GetCoastalTerrainTex() { return 0; }
+IDirect3DTexture9 *GetFoundersSteleTex() { return 0; }
 const char *PortalSignLabel(CeMuseumPortalSignId) { return ""; }
 const char *DirectoryButtonLabel(CeMuseumDirButtonId) { return ""; }
 CeMuseumAtlasUv PortalSignUv(CeMuseumPortalSignId) { return CeMuseumAtlasUv{0.0f, 0.0f, 1.0f, 1.0f}; }
@@ -1227,7 +1626,10 @@ CeMuseumAtlasUv DirectoryMapUv() { return CeMuseumAtlasUv{0.0f, 0.0f, 1.0f, 1.0f
 CeMuseumAtlasUv DirectoryButtonUv(CeMuseumDirButtonId) { return CeMuseumAtlasUv{0.0f, 0.0f, 1.0f, 1.0f}; }
 void BakePortalSignAtlasRgba(unsigned int *) {}
 void BakeDirectoryAtlasRgba(unsigned int *) {}
+void BakeFoundersSteleRgba(unsigned int *) {}
+void BakeCoastalTerrainRgba(unsigned int *) {}
 void DownsamplePortalSignAtlasLevel(const unsigned int *, unsigned, unsigned int *) {}
 void DownsampleDirectoryAtlasLevel(const unsigned int *, unsigned, unsigned int *) {}
+void DownsampleCoastalTerrainLevel(const unsigned int *, unsigned, unsigned int *) {}
 } // namespace CeMuseumTextures
 #endif

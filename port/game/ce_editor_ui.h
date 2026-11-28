@@ -67,6 +67,7 @@ struct CeEditorUiModel {
     bool placingPlayerStart;             // the next click on the map sets the start
     char cardNote[CeEditorUiTextMax];    // a sentence under the card's rows, or empty
     bool gamepad;                        // true when a connected gamepad drove the editor most recently
+    bool standalonePlay;                 // true for standalone saved-mission play (hides Playtest banner, keeps objective/notices)
 };
 
 // Width of text at the 640 x 480 scale (the caller multiplies by the screen's scale).
@@ -116,6 +117,17 @@ int CeEditorUiButtonAt(const CeEditorUiLayout &layout, const CeEditorUiModel &mo
 int CeEditorUiScrollAt(const CeEditorUiLayout &layout, const CeEditorUiModel &model, float x, float y);
 // False for a marker whose ring would cross a panel or capsule that shows: such a ring is not drawn.
 bool CeEditorUiMarkerClear(const CeEditorUiLayout &layout, const CeEditorUiModel &model, const CeEditorUiMarker &marker);
+// Adaptive ring detail and skyward density culling parameters for on-map markers.
+struct CeEditorUiMarkerLod {
+    int segments;
+    float radius;
+    float cullCellPx;
+};
+CeEditorUiMarkerLod CeEditorUiChooseMarkerLod(int markerCount, float scale);
+// Marks which markers in model.markers[0..markerCount-1] should be rendered (1 = draw, 0 = skip).
+// Selected markers that clear UI furniture are never culled. Returns count of kept markers.
+int CeEditorUiCullMarkers(const CeEditorUiLayout &layout, const CeEditorUiModel &model,
+                          unsigned char *keepFlags, int capacity);
 // True over any panel, so a click there never picks or drags an object in the level behind it.
 bool CeEditorUiOverFurniture(const CeEditorUiLayout &layout, const CeEditorUiModel &model, float x, float y);
 

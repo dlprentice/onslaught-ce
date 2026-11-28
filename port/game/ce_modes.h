@@ -23,7 +23,8 @@ enum CeMode
 	CE_MODE_LIVING_SANDBOX = 8,	// World-owner (career-fenced)
 	CE_MODE_FLAGSHIP_DUEL = 9,	// World-owner (career-fenced)
 	CE_MODE_ONLINE_MATCH = 10,	// World-owner (career-fenced; complements 0185 PCMemoryCard fence)
-	CE_MODE_COUNT				// 11 (< 32, fits unsigned CeModeActiveMask())
+	CE_MODE_TEST_BENCH = 11,	// World-owner (career-fenced; --test-kit blank calibration arena)
+	CE_MODE_COUNT				// 12 (< 32, fits unsigned CeModeActiveMask())
 };
 
 enum CeModeRefusal { CE_MODE_BEGUN = 0, CE_MODE_ALREADY_ACTIVE, CE_MODE_CONFLICT, CE_MODE_INVALID };

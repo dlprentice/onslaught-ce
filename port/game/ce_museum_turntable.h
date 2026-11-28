@@ -23,8 +23,65 @@ enum StageStyle {
     kStageFlight,      // elevated & banked on a flight pylon
     kStageNaval,       // scaled vessel staged over a recessed water basin
     kStageHero,        // monumental courtyard centerpiece
-    kStageScale        // relative scale alcove (stationary comparison, toggleable)
+    kStageScale,       // relative scale alcove (stationary comparison, toggleable)
+    kStageMural        // full-width flat wall-mounted panoramic mural
 };
+
+constexpr unsigned kPanoramaPanelCount = 5u;
+// Retail m_panorama.msh panel circumference-to-height ratio (94.248 / 5 / 10.0 = 1.88496).
+constexpr float kPanoramaPanelAspect = 1.885f;
+// True seamless 360-degree left-to-right stitch order across retail section01..05 textures.
+static constexpr int kPanoramaDisplayOrder[kPanoramaPanelCount] = {1, 2, 3, 5, 4};
+// Grand Atrium South Wall East mural placement (facing +Y North, 25 mm proud of slate mat at y = 20.345).
+constexpr float kPanoramaMuralMinX = 6.95f;
+constexpr float kPanoramaMuralMaxX = 14.95f;
+constexpr float kPanoramaMuralY = 20.370f;
+constexpr float kPanoramaMuralCenterZ = 1.92f;
+constexpr float kPanoramaMuralWidth = kPanoramaMuralMaxX - kPanoramaMuralMinX;
+constexpr float kPanoramaMuralHeight = kPanoramaMuralWidth / (float(kPanoramaPanelCount) * kPanoramaPanelAspect);
+// Default 360-degree panorama phase offset placing the wrap seam cleanly inside the empty office
+// partition gap between developers (s = 0.848 across stitched 01->02->03->05->04) so no face is sliced.
+constexpr float kPanoramaSeamPhase = 0.848f;
+constexpr float kPanoramaSeamYawRad = kPanoramaSeamPhase * 6.283185307f;
+
+// Parse retail panorama texture section index (1..5) from a texture name, or 0 if invalid/unrelated.
+inline int ParsePanoramaSection(const char *name) {
+    if (!name || !*name) return 0;
+    auto lower = [](char c) -> char {
+        return (c >= 'A' && c <= 'Z') ? char(c + ('a' - 'A')) : c;
+    };
+    auto matchPrefix = [&](const char *s, const char *lit) -> bool {
+        while (*lit) {
+            if (!*s || lower(*s) != *lit) return false;
+            ++s; ++lit;
+        }
+        return true;
+    };
+    bool hasPanorama = false;
+    int section = 0;
+    for (const char *p = name; *p; ++p) {
+        if (!hasPanorama && matchPrefix(p, "panorama")) hasPanorama = true;
+        if (!section && matchPrefix(p, "section")) {
+            const char *d = p + 7;
+            int v = 0;
+            bool any = false;
+            while (*d >= '0' && *d <= '9') {
+                if (v < 1000) v = v * 10 + (*d - '0');
+                any = true;
+                ++d;
+            }
+            if (any && v >= 1 && v <= int(kPanoramaPanelCount)) section = v;
+        }
+    }
+    return hasPanorama ? section : 0;
+}
+
+// Map retail panorama section index (1..5) into left-to-right display slot [0..4], or -1 if invalid.
+inline int PanoramaSlotForSection(int section) {
+    for (unsigned slot = 0u; slot < kPanoramaPanelCount; ++slot)
+        if (kPanoramaDisplayOrder[slot] == section) return static_cast<int>(slot);
+    return -1;
+}
 
 struct Spec {
     int goodieId;             // retail goodie_NN_res_PC.aya index (verified GT_MESH in FEPGoodies.cpp)
@@ -67,15 +124,15 @@ static const Spec kManifest[kManifestCount] = {
      "Mach 2.5 jet interceptor built from stolen XF-28 data, banked on the eastern pylon.",
      10.2f, 0.5f, 2.35f, 1.40f, 3.2f, -0.34f, -1.0f, 0.0f, false},
 
-    // ---- Grand Atrium North Heritage Alcoves (2 exhibits: Aquila Stealth Config + Lost Toys Panorama Monument) ----
+    // ---- Grand Atrium Heritage Exhibits (Aquila Stealth Config + Atrium South Wall Lost Toys Team Panorama) ----
     {11, CeMuseumTour::kWingAtrium, kStageGround,
      "BE:A Unit-04S 'Sniper'", "Aquila Stealth Configuration",
      "Cloaked machine built from downed Vilifier stealth tech and armed with a Rail Gun.",
      -5.4f, 48.0f, 0.95f, 1.25f, 2.7f, 0.0f, 0.0f, -1.0f, false},
-    {76, CeMuseumTour::kWingAtrium, kStageGround,
-     "Lost Toys Panorama Monument", "Commemorative Studio Archive",
-     "Panoramic studio commemorative sculpture celebrating the creators of Battle Engine Aquila.",
-     5.4f, 48.0f, 0.95f, 1.25f, 2.8f, 0.0f, 0.0f, -1.0f, false},
+    {76, CeMuseumTour::kWingAtrium, kStageMural,
+     "Lost Toys Team Panorama", "Commemorative Studio Mural",
+     "Full-width 360-degree studio portrait celebrating the creators of Battle Engine Aquila.",
+     7.25f, 20.55f, 1.36f, 0.66f, 8.0f, 0.0f, 0.0f, 1.0f, true},
 
     // ---- Forseti Forces Wing (9 Goodie 3D exhibits alongside the 6 native bay displays — all 5 Forseti Turrets!) ----
     {16, CeMuseumTour::kWingForseti, kStageGround,
@@ -258,10 +315,15 @@ struct BankState {
     int hoveredIndex;
 };
 
+inline float InitialYaw(unsigned index) {
+    if (index < kManifestCount && kManifest[index].style == kStageMural) return 0.0f;
+    return 0.55f + 0.35f * float(index % 4u);
+}
+
 inline void Reset(BankState *s) {
     if (!s) return;
     for (unsigned i = 0; i < kManifestCount; ++i) {
-        s->slots[i].yawRad = 0.55f + 0.35f * float(i % 4u);
+        s->slots[i].yawRad = InitialYaw(i);
         s->slots[i].paused = kManifest[i].defaultPaused;
         s->slots[i].loaded = false;
         s->slots[i].missing = false;
@@ -351,9 +413,16 @@ inline int FocusExhibit(float visitorX, float visitorY, float forwardX, float fo
     for (unsigned i = 0; i < kManifestCount; ++i) {
         if (kManifest[i].wing != currentWing) continue;
         const Spec &sp = kManifest[i];
-        const float dx = sp.localX - visitorX, dy = sp.localY - visitorY;
+        float tx = sp.localX, ty = sp.localY;
+        if (sp.style == kStageMural) {
+            tx = visitorX < kPanoramaMuralMinX ? kPanoramaMuralMinX
+               : (visitorX > kPanoramaMuralMaxX ? kPanoramaMuralMaxX : visitorX);
+            ty = kPanoramaMuralY;
+        }
+        const float dx = tx - visitorX, dy = ty - visitorY;
         const float d = std::sqrt(dx * dx + dy * dy);
-        const float maxD = sp.style == kStageHero ? 14.0f : 9.5f;
+        const float maxD = sp.style == kStageHero ? 14.0f
+                         : (sp.style == kStageMural ? 12.0f : 9.5f);
         if (d < 0.2f || d > maxD) continue;
         const float cosA = (dx * fx + dy * fy) / d;
         if (cosA < 0.86f) continue;

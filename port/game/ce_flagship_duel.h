@@ -47,29 +47,34 @@ struct CeFdPatrolPoint {
 	float z;
 };
 
-// Authentic Level 888 North-vs-South broadside patrol stations:
-// F.S. Venturer holds the North sector (Y = 368..428, centered around Y = 420)
-// while Fenrir holds the South sector (Y = 92..152, centered around Y = 100),
-// keeping ~270..330 m horizontal separation and staggered altitudes across legs.
+// North-vs-South parallel broadside patrol stations:
+// F.S. Venturer holds the North sector (Y = 362..386) while Fenrir holds the
+// South sector (Y = 146..152), pacing West-East-West in phase on 110..111 m
+// legs so all four stations stay within 212..240 m firing range with staggered
+// altitudes and zero waypoint orbiting.
 static constexpr CeFdPatrolPoint kCeFdVenturerPatrol[] = {
-	{256.0f, 420.0f, -60.0f},
-	{168.0f, 396.0f, -58.0f},
-	{256.0f, 372.0f, -64.0f},
-	{344.0f, 396.0f, -60.0f},
+	{256.0f, 386.0f, -60.0f},
+	{146.0f, 374.0f, -56.0f},
+	{256.0f, 362.0f, -64.0f},
+	{366.0f, 374.0f, -58.0f},
 };
 static constexpr size_t kCeFdVenturerPatrolCount =
 	sizeof(kCeFdVenturerPatrol) / sizeof(kCeFdVenturerPatrol[0]);
 
 static constexpr CeFdPatrolPoint kCeFdFenrirPatrol[] = {
-	{256.0f, 100.0f, -60.0f},
-	{344.0f, 124.0f, -66.0f},
-	{256.0f, 148.0f, -56.0f},
-	{168.0f, 124.0f, -62.0f},
+	{256.0f, 146.0f, -60.0f},
+	{146.0f, 152.0f, -66.0f},
+	{256.0f, 150.0f, -54.0f},
+	{366.0f, 152.0f, -64.0f},
 };
 static constexpr size_t kCeFdFenrirPatrolCount =
 	sizeof(kCeFdFenrirPatrol) / sizeof(kCeFdFenrirPatrol[0]);
 
+static constexpr float kCeFdWaypointArrivalDist = 14.0f;
+static constexpr float kCeFdPatrolStallSec = 90.0f;
 static constexpr float kCeFdSeparationGuardDist = 175.0f;
+static constexpr float kCeFdSeparationResumeMargin = 10.0f;
+static constexpr float kCeFdGuardResumeTimeoutSec = 12.0f;
 static constexpr float kCeFdSeparationCooldownSec = 3.0f;
 static constexpr float kCeFdHardSeparationDist = 135.0f;
 static constexpr float kCeFdMaxPushStepPerTick = 2.5f;
@@ -149,8 +154,17 @@ public:
 		mHoldRemainingSec = 0.0f;
 		mNextEscortWaveSec = cfg.escortWaveIntervalSec;
 		mNextPatrolUpdateSec = 0.5f;
-		mVenturerPatrolIdx = 0u;
-		mFenrirPatrolIdx = 0u;
+		mVenturerPatrolIdx = 1u;
+		mFenrirPatrolIdx = 1u;
+		mInitialPatrolIssued = false;
+		mPositionsKnown = false;
+		mVenturerX = 0.0f;
+		mVenturerY = 0.0f;
+		mFenrirX = 0.0f;
+		mFenrirY = 0.0f;
+		mPatrolInterruptedByGuard = false;
+		mVenturerPatrolStallSec = 0.0f;
+		mFenrirPatrolStallSec = 0.0f;
 		mVenturer = kCeEntityHandleInvalid;
 		mFenrir = kCeEntityHandleInvalid;
 		mVenturerHealthFrac = 1.0f;
@@ -200,6 +214,17 @@ public:
 		mHoldRemainingSec = 0.0f;
 		mNextEscortWaveSec = mCfg.escortWaveIntervalSec;
 		mNextPatrolUpdateSec = 0.5f;
+		mVenturerPatrolIdx = 1u;
+		mFenrirPatrolIdx = 1u;
+		mInitialPatrolIssued = false;
+		mPositionsKnown = false;
+		mVenturerX = 0.0f;
+		mVenturerY = 0.0f;
+		mFenrirX = 0.0f;
+		mFenrirY = 0.0f;
+		mPatrolInterruptedByGuard = false;
+		mVenturerPatrolStallSec = 0.0f;
+		mFenrirPatrolStallSec = 0.0f;
 	}
 
 	bool RegisterEscort(int allegiance, CeEntityHandle h) {
@@ -349,8 +374,16 @@ public:
 	                             float fx, float fy, float fz) {
 		(void)vz;
 		(void)fz;
-		if (mPhase != CeFlagshipDuelPhase::kRunning || !mVenturerAlive || !mFenrirAlive)
+		const bool finite = (vx == vx) && (vy == vy) && (fx == fx) && (fy == fy);
+		if (!finite || mPhase != CeFlagshipDuelPhase::kRunning || !mVenturerAlive || !mFenrirAlive) {
+			mPositionsKnown = false;
 			return false;
+		}
+		mPositionsKnown = true;
+		mVenturerX = vx;
+		mVenturerY = vy;
+		mFenrirX = fx;
+		mFenrirY = fy;
 		const float dx = vx - fx;
 		const float dy = vy - fy;
 		const float dist = std::sqrt(dx * dx + dy * dy);
@@ -381,11 +414,16 @@ public:
 			}
 			mSeparationRedirectPending = true;
 			mSeparationCooldownSec = kCeFdSeparationCooldownSec;
+			mPatrolInterruptedByGuard = true;
+			mVenturerPatrolStallSec = 0.0f;
+			mFenrirPatrolStallSec = 0.0f;
 			++mSeparationGuardTriggers;
 			return true;
 		}
 		return false;
 	}
+
+	void ClearFlagshipPositions() { mPositionsKnown = false; }
 
 	bool ConsumeSeparationRedirect(CeFdPatrolPoint *outVenturer, CeFdPatrolPoint *outFenrir) {
 		if (!mSeparationRedirectPending) return false;
@@ -397,6 +435,8 @@ public:
 
 	struct TickDecision {
 		bool advancePatrol;
+		bool advanceVenturerPatrol;
+		bool advanceFenrirPatrol;
 		CeFdPatrolPoint venturerGoal;
 		CeFdPatrolPoint fenrirGoal;
 		uint32_t spawnForsetiEscorts;
@@ -416,6 +456,8 @@ public:
 			return d;
 
 		mElapsedSec += dtSec;
+		mVenturerPatrolStallSec += dtSec;
+		mFenrirPatrolStallSec += dtSec;
 		if (mActBannerRemainingSec > 0.0f) {
 			mActBannerRemainingSec -= dtSec;
 			if (mActBannerRemainingSec < 0.0f) mActBannerRemainingSec = 0.0f;
@@ -474,14 +516,65 @@ public:
 			return d;
 		}
 
-		if (mElapsedSec >= mNextPatrolUpdateSec) {
-			d.advancePatrol = true;
-			d.venturerGoal = kCeFdVenturerPatrol[mVenturerPatrolIdx % kCeFdVenturerPatrolCount];
-			d.fenrirGoal = kCeFdFenrirPatrol[mFenrirPatrolIdx % kCeFdFenrirPatrolCount];
+		d.venturerGoal = kCeFdVenturerPatrol[mVenturerPatrolIdx % kCeFdVenturerPatrolCount];
+		d.fenrirGoal = kCeFdFenrirPatrol[mFenrirPatrolIdx % kCeFdFenrirPatrolCount];
+		if (!mInitialPatrolIssued) {
+			if (mElapsedSec >= mNextPatrolUpdateSec) {
+				mInitialPatrolIssued = true;
+				d.advanceVenturerPatrol = true;
+				d.advanceFenrirPatrol = true;
+				mVenturerPatrolStallSec = 0.0f;
+				mFenrirPatrolStallSec = 0.0f;
+				mNextPatrolUpdateSec = mElapsedSec + 22.0f;
+			}
+		} else if (mPositionsKnown) {
+			if (mPatrolInterruptedByGuard && mSeparationCooldownSec <= 0.0f) {
+				const float sepDx = mVenturerX - mFenrirX;
+				const float sepDy = mVenturerY - mFenrirY;
+				const float resumeDist = kCeFdSeparationGuardDist + kCeFdSeparationResumeMargin;
+				if ((sepDx * sepDx + sepDy * sepDy >= resumeDist * resumeDist) ||
+				    (mVenturerPatrolStallSec >= kCeFdGuardResumeTimeoutSec)) {
+					mPatrolInterruptedByGuard = false;
+					d.advanceVenturerPatrol = true;
+					d.advanceFenrirPatrol = true;
+					mVenturerPatrolStallSec = 0.0f;
+					mFenrirPatrolStallSec = 0.0f;
+				}
+			}
+			if (!mPatrolInterruptedByGuard) {
+				// Phase-lock broadside leg advancement: when either flagship nears its
+				// current waypoint (or stalls), both advance together so a slower
+				// damaged-engine Fenrir cannot drift out of phase across opposite X ends.
+				const CeFdPatrolPoint &curV = kCeFdVenturerPatrol[mVenturerPatrolIdx % kCeFdVenturerPatrolCount];
+				const float vdx = mVenturerX - curV.x;
+				const float vdy = mVenturerY - curV.y;
+				const CeFdPatrolPoint &curF = kCeFdFenrirPatrol[mFenrirPatrolIdx % kCeFdFenrirPatrolCount];
+				const float fdx = mFenrirX - curF.x;
+				const float fdy = mFenrirY - curF.y;
+				const float arrSq = kCeFdWaypointArrivalDist * kCeFdWaypointArrivalDist;
+				const bool venturerArrived = (vdx * vdx + vdy * vdy < arrSq) || (mVenturerPatrolStallSec >= kCeFdPatrolStallSec);
+				const bool fenrirArrived = (fdx * fdx + fdy * fdy < arrSq) || (mFenrirPatrolStallSec >= kCeFdPatrolStallSec);
+				if (venturerArrived || fenrirArrived) {
+					mVenturerPatrolIdx = (mVenturerPatrolIdx + 1u) % kCeFdVenturerPatrolCount;
+					mFenrirPatrolIdx = (mFenrirPatrolIdx + 1u) % kCeFdFenrirPatrolCount;
+					mVenturerPatrolStallSec = 0.0f;
+					mFenrirPatrolStallSec = 0.0f;
+					d.advanceVenturerPatrol = true;
+					d.advanceFenrirPatrol = true;
+					d.venturerGoal = kCeFdVenturerPatrol[mVenturerPatrolIdx];
+					d.fenrirGoal = kCeFdFenrirPatrol[mFenrirPatrolIdx];
+				}
+			}
+		} else if (mElapsedSec >= mNextPatrolUpdateSec) {
 			mVenturerPatrolIdx = (mVenturerPatrolIdx + 1u) % kCeFdVenturerPatrolCount;
 			mFenrirPatrolIdx = (mFenrirPatrolIdx + 1u) % kCeFdFenrirPatrolCount;
+			d.advanceVenturerPatrol = true;
+			d.advanceFenrirPatrol = true;
+			d.venturerGoal = kCeFdVenturerPatrol[mVenturerPatrolIdx];
+			d.fenrirGoal = kCeFdFenrirPatrol[mFenrirPatrolIdx];
 			mNextPatrolUpdateSec = mElapsedSec + 22.0f;
 		}
+		d.advancePatrol = d.advanceVenturerPatrol || d.advanceFenrirPatrol;
 
 		if (mElapsedSec >= mNextEscortWaveSec) {
 			mNextEscortWaveSec = mElapsedSec + ActEscortWaveIntervalSec();
@@ -576,6 +669,8 @@ public:
 	}
 	float MinObservedSeparation() const { return mMinObservedSeparation; }
 	uint32_t SeparationGuardTriggers() const { return mSeparationGuardTriggers; }
+	uint32_t VenturerPatrolIndex() const { return mVenturerPatrolIdx; }
+	uint32_t FenrirPatrolIndex() const { return mFenrirPatrolIdx; }
 
 private:
 	static float Clamp01(float v) {
@@ -592,6 +687,15 @@ private:
 	float mNextPatrolUpdateSec;
 	uint32_t mVenturerPatrolIdx;
 	uint32_t mFenrirPatrolIdx;
+	bool mInitialPatrolIssued;
+	bool mPositionsKnown;
+	float mVenturerX;
+	float mVenturerY;
+	float mFenrirX;
+	float mFenrirY;
+	bool mPatrolInterruptedByGuard;
+	float mVenturerPatrolStallSec;
+	float mFenrirPatrolStallSec;
 	CeEntityHandle mVenturer;
 	CeEntityHandle mFenrir;
 	float mVenturerHealthFrac;

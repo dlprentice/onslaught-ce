@@ -33,6 +33,7 @@
 #endif
 #include "../platform/common/runmode.h"
 #include "ce_menu_fit.h"
+#include "ce_level_catalog.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -49,6 +50,9 @@ extern int	MOUSE_X, MOUSE_Y;
 bool	MouseClickedInRect(float tlx, float tly, float brx, float bry);
 // The lobby's player slot: the original's level orb (port/game/ce_network_lobby_slots.cpp).
 void	PortCeNetDrawSlot(float x, float y, bool present);
+// Cached top-down tactical map preview (port/game/ce_map_preview.cpp), weak so standalone menu fixtures link cleanly.
+extern "C" void PortCeMapPreviewDraw(int level, float x0, float y0, float x1, float y1) __attribute__((weak));
+extern "C" void PortCeMapPreviewClear(void) __attribute__((weak));
 
 #ifndef CE_NETWORK_OFF
 // Online multiplayer lobby UI (port/game/ce_online_ui.cpp): weak hooks so standalone direct-LAN
@@ -843,11 +847,15 @@ public:
         }
 }
 
-	// The co-op missions by name (a level number is not a name: house style principle). The second Building Defence map
-	// needs a name of the owner's choosing; "Building Defence 2" tells the two apart until then.
+	// The co-op missions by name (a level number is not a name: house style principle), backed by ce_level_catalog.h.
 	static const char	*MissionName(uint32_t level)
 	{
-		return level == 856 ? "Building Defence" : level == 858 ? "Building Defence 2" : level == 100 ? "Tutorial" : "Mission";
+#ifdef CE_LEVEL_CATALOG_H
+		const CeLevelEntry *e = CeLevelFind(static_cast<int>(level));
+		if (e && e->name && e->name[0])
+			return e->name;
+#endif
+		return level == 856 ? "Building Defence" : level == 858 ? "Building Defence 2" : level == 100 ? "1.00 - Training Level" : "Custom Mission";
 	}
 	static bool	CampaignRowWanted() { const char *v = getenv("BEA_NET_LOBBY_CAMPAIGN"); return v && !strcmp(v, "1"); }
 
@@ -1942,10 +1950,20 @@ public:
 			const char *about = RelayRequested() ? "This launch is set up for the two-player relay pilot. Each of you needs the same version of Onslaught CE."
 												 : "Play a mission with a friend on another PC. You both need the same version of Onslaught CE.";
 			const char *careers = "A network game does not change your careers.";
+#ifndef CE_NETWORK_OFF
+			const bool onlineAvailable = (PortCeOnlineUiOffered && PortCeOnlineUiOffered() != 0);
+#else
+			const bool onlineAvailable = false;
+#endif
+			const char *lanScope = onlineAvailable
+				? "2P Direct LAN/IP: Building Defence and Mission 1.00 Tutorial - use Play Online for 2-4P modes."
+				: "2P Direct LAN/IP: Building Defence and Mission 1.00 Tutorial.";
 			if (y + Height(about, FONT_SMALL, kPageWidth) <= top)
 				y = Lines(about, y, kCream, FONT_SMALL, kPageWidth) + 6.f;
 			if (y + Height(careers, FONT_SMALL, kPageWidth) <= top)
-				Lines(careers, y, kGrey, FONT_SMALL, kPageWidth);
+				y = Lines(careers, y, kGrey, FONT_SMALL, kPageWidth) + 6.f;
+			if (!RelayRequested() && y + Height(lanScope, FONT_SMALL, kPageWidth) <= top)
+				Lines(lanScope, y, kCream, FONT_SMALL, kPageWidth);
 			break;
 		}
         case NP_INVITATION_INPUT:
@@ -2229,6 +2247,15 @@ public:
 				{
 					if (y + tGap + Height(mOutcome, FONT_SMALL, kPageWidth) <= limit)
 						Lines(mOutcome, y + tGap, kWhite, FONT_SMALL, kPageWidth);
+				}
+				if (PortCeMapPreviewDraw)
+				{
+					// Top-right 72x72 1:1 square tactical preview: clear of Player 2 orb (x<=440)
+					// and strictly above y=232 where mission/notice/outcome lines and list begin.
+					PortCeMapPreviewDraw(static_cast<int>(s.level), 468.f, 134.f, 540.f, 206.f);
+					LT.SRS(D3DRS_ZWRITEENABLE, FALSE);
+					LT.SRS(D3DRS_ZENABLE, FALSE);
+					RENDERINFO.Apply();
 				}
 				break;
 			}
@@ -2642,6 +2669,8 @@ void	PortCeNetShutdown()
 	if (PortCeOnlineUiClose)
 		PortCeOnlineUiClose();
 #endif
+	if (PortCeMapPreviewClear)
+		PortCeMapPreviewClear();
 	if (sMenu)
 	{
 		sMenu->Trap(false);

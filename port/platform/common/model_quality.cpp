@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "model_quality.h"
 extern "C" int PortCeRecordFeaturesAllowed(void) __attribute__((weak));
+extern "C" bool PortCeEditorForceLod(void) __attribute__((weak));
 #include "portlog.h"
 #include <SDL3/SDL_timer.h>
 #include <limits.h>
@@ -166,16 +167,19 @@ void CeModelQualityBeginFrame()
 bool CeUnitModelsQualityEnabled()
 {
     // The render hooks only read this snapshot, with no filesystem or environment access.
+    if (PortCeEditorForceLod && PortCeEditorForceLod()) return false;
     return unitActive;
 }
 
 bool CeTreeModelsQualityEnabled()
 {
+    if (PortCeEditorForceLod && PortCeEditorForceLod()) return false;
     return treeActive;
 }
 
 bool CeModelQualityEnabled()
 {
+    if (PortCeEditorForceLod && PortCeEditorForceLod()) return false;
     return unitActive && treeActive;
 }
 

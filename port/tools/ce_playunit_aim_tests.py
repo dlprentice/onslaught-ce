@@ -108,7 +108,7 @@ def main():
                  "const bool playerAiming = false;", 1),
                 ("pitch-still-ai", 0, "const bool playerAiming = PortCePlayUnitAimPoint(this, playerAim);",
                  "const bool playerAiming = false;", 2),
-                ("other-unit-owned", 1, "unit != Held() || ", "", 1),
+                ("other-unit-owned", 1, "(unit != held && !IsOwnOrAttached(held, unit)) || ", "", 1),
                 ("handback-owned", 1, "!gDriving || ", "", 1),
                 ("mode-fence-ignored", 1, " || !Allowed(true)", "", 1),
                 ("invalid-point-reused", 1, "!gAimValid || ", "", 1),

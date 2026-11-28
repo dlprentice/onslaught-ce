@@ -15,7 +15,10 @@ enum
 	CE_RULE_ADVANCE,
 	CE_RULE_HOLD,
 	CE_RULE_FALLBACK,
-	CE_RULE_RELEASE
+	CE_RULE_RELEASE,
+	CE_RULE_ATTACK_TARGET,
+	CE_RULE_PATROL,
+	CE_RULE_PACK_MOVE
 };
 
 // A march with a goal to reach: Move, Advance and Fall back.
@@ -188,6 +191,186 @@ inline void CeCmdFallbackRally(float px, float py, float towardX, float towardY,
 	const float away = d > 1e-3f && clamped > 0.f ? (clamped / d) : 0.f;		// never past half the distance to the threat
 	*rx = px + dx * away;
 	*ry = py + dy * away;
+}
+
+// Extended march verbs added for RTS upgrades: Patrol and explicit artillery pack-and-move.
+inline bool CeCmdMarchesExtended(int verb)
+{
+	return CeCmdMarches(verb) || verb == CE_RULE_PATROL || verb == CE_RULE_PACK_MOVE;
+}
+
+// Pack-and-move transitions to Hold upon arrival so artillery automatically deploys and defends its new position.
+inline bool CeCmdHoldsOnArrivalExtended(int verb, bool arrived)
+{
+	return CeCmdHoldsOnArrival(verb, arrived) || (arrived && verb == CE_RULE_PACK_MOVE);
+}
+
+// Shift-queued waypoint chain (up to 6 waypoints per squad or individual unit).
+static const int kCeCmdMaxWaypoints = 6;
+struct CeCmdWaypoint
+{
+	float x, y;
+	int verb; // CE_RULE_MOVE or CE_RULE_ADVANCE
+};
+
+struct CeCmdWaypointQueue
+{
+	int count;
+	CeCmdWaypoint items[kCeCmdMaxWaypoints];
+};
+
+inline void CeCmdWaypointsClear(CeCmdWaypointQueue &q)
+{
+	q.count = 0;
+}
+
+inline bool CeCmdWaypointsPush(CeCmdWaypointQueue &q, float x, float y, int verb)
+{
+	if (!isfinite(x) || !isfinite(y) || q.count < 0 || q.count >= kCeCmdMaxWaypoints) return false;
+	if (verb != CE_RULE_MOVE && verb != CE_RULE_ADVANCE && verb != CE_RULE_PACK_MOVE) return false;
+	q.items[q.count].x = x;
+	q.items[q.count].y = y;
+	q.items[q.count].verb = verb;
+	++q.count;
+	return true;
+}
+
+inline bool CeCmdWaypointsPop(CeCmdWaypointQueue &q, CeCmdWaypoint *out)
+{
+	if (q.count <= 0) return false;
+	if (out) *out = q.items[0];
+	for (int i = 1; i < q.count; ++i) q.items[i - 1] = q.items[i];
+	--q.count;
+	return true;
+}
+
+// 2-point loop patrol: reverses cleanly between anchor A (origin) and anchor B (clicked point) upon arrival.
+struct CeCmdPatrolState
+{
+	bool active;
+	float ax, ay;
+	float bx, by;
+	bool headingToB;
+};
+
+inline void CeCmdPatrolClear(CeCmdPatrolState &p)
+{
+	p.active = false;
+	p.ax = p.ay = p.bx = p.by = 0.f;
+	p.headingToB = true;
+}
+
+inline bool CeCmdPatrolStart(CeCmdPatrolState &p, float ax, float ay, float bx, float by)
+{
+	if (!isfinite(ax) || !isfinite(ay) || !isfinite(bx) || !isfinite(by)) return false;
+	const float dx = bx - ax, dy = by - ay;
+	if (dx * dx + dy * dy < 1.0f) return false;
+	p.active = true;
+	p.ax = ax;
+	p.ay = ay;
+	p.bx = bx;
+	p.by = by;
+	p.headingToB = true;
+	return true;
+}
+
+// Advances patrol state when the unit/squad arrives within arriveRadius of its active leg goal.
+// Returns true when the patrol reversed direction and wrote the new leg target into outGoalX/Y.
+inline bool CeCmdPatrolStep(CeCmdPatrolState &p, float curX, float curY, float arriveRadius, float *outGoalX, float *outGoalY)
+{
+	if (!p.active || !isfinite(curX) || !isfinite(curY) || !(arriveRadius > 0.f)) return false;
+	const float gx = p.headingToB ? p.bx : p.ax;
+	const float gy = p.headingToB ? p.by : p.ay;
+	const float dx = curX - gx, dy = curY - gy;
+	if (dx * dx + dy * dy <= arriveRadius * arriveRadius)
+	{
+		p.headingToB = !p.headingToB;
+		if (outGoalX) *outGoalX = p.headingToB ? p.bx : p.ax;
+		if (outGoalY) *outGoalY = p.headingToB ? p.by : p.ay;
+		return true;
+	}
+	if (outGoalX) *outGoalX = gx;
+	if (outGoalY) *outGoalY = gy;
+	return false;
+}
+
+// Continuous Follow Battle Engine cadence: re-issue escort advance every ~1.5s (30 ticks at 20 Hz)
+// whenever the Battle Engine has moved more than 18 world meters from the last rallied anchor.
+static const unsigned kCeCmdFollowIntervalTicks = 30u;
+static const float kCeCmdFollowDriftMeters = 18.0f;
+
+inline bool CeCmdShouldReissueFollow(bool active, unsigned tick, unsigned lastTick,
+                                     float beX, float beY, float lastBeX, float lastBeY, bool hasIssuedOnce)
+{
+	if (!active || !isfinite(beX) || !isfinite(beY)) return false;
+	if (!hasIssuedOnce) return true;
+	if (!isfinite(lastBeX) || !isfinite(lastBeY)) return true;
+	if (tick < lastTick || (tick - lastTick) < kCeCmdFollowIntervalTicks) return false;
+	const float dx = beX - lastBeX, dy = beY - lastBeY;
+	return (dx * dx + dy * dy) > (kCeCmdFollowDriftMeters * kCeCmdFollowDriftMeters);
+}
+
+// Deterministic flank/escort rally position beside the Battle Engine for slotIndex (0..7).
+inline void CeCmdFollowRallyOffset(float beX, float beY, float headingX, float headingY, int slotIndex, float radius, float *outX, float *outY)
+{
+	if (!outX || !outY) return;
+	const float hLen = sqrtf(headingX * headingX + headingY * headingY);
+	const float fx = hLen > 1e-3f ? (headingX / hLen) : 0.f;
+	const float fy = hLen > 1e-3f ? (headingY / hLen) : 1.f;
+	const float rx = fy, ry = -fx;
+	static const float kSlotAngles[8][2] = {
+		{ 1.0f, -0.35f}, {-1.0f, -0.35f}, { 0.0f, -1.0f}, { 0.85f,  0.55f},
+		{-0.85f,  0.55f}, { 1.35f, -0.85f}, {-1.35f, -0.85f}, { 0.0f,  1.0f}
+	};
+	const int idx = ((slotIndex % 8) + 8) % 8;
+	const float r = radius > 0.f ? radius : 14.f;
+	*outX = beX + (rx * kSlotAngles[idx][0] + fx * kSlotAngles[idx][1]) * r;
+	*outY = beY + (ry * kSlotAngles[idx][0] + fy * kSlotAngles[idx][1]) * r;
+}
+
+// Factory production multi-item build queue (depth 5 per structure).
+static const int kCeCmdBuildQueueDepth = 5;
+struct CeCmdBuildQueue
+{
+	int count;
+	int options[kCeCmdBuildQueueDepth];
+};
+
+inline void CeCmdBuildQueueClear(CeCmdBuildQueue &q)
+{
+	q.count = 0;
+}
+
+inline bool CeCmdBuildQueuePush(CeCmdBuildQueue &q, int optionIndex)
+{
+	if (optionIndex < 0 || q.count < 0 || q.count >= kCeCmdBuildQueueDepth) return false;
+	q.options[q.count++] = optionIndex;
+	return true;
+}
+
+inline bool CeCmdBuildQueuePop(CeCmdBuildQueue &q, int *outOption)
+{
+	if (q.count <= 0) return false;
+	if (outOption) *outOption = q.options[0];
+	for (int i = 1; i < q.count; ++i) q.options[i - 1] = q.options[i];
+	--q.count;
+	return true;
+}
+
+inline bool CeCmdBuildQueueCancelAt(CeCmdBuildQueue &q, int slotIndex)
+{
+	if (slotIndex < 0 || slotIndex >= q.count) return false;
+	for (int i = slotIndex + 1; i < q.count; ++i) q.options[i - 1] = q.options[i];
+	--q.count;
+	return true;
+}
+
+inline int CeCmdBuildQueueCountFor(const CeCmdBuildQueue &q, int optionIndex)
+{
+	int n = 0;
+	for (int i = 0; i < q.count && i < kCeCmdBuildQueueDepth; ++i)
+		if (q.options[i] == optionIndex) ++n;
+	return n;
 }
 
 #endif

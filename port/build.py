@@ -468,7 +468,7 @@ def network_module(source):
     """The files that exist only for the network (their callers' hooks are guarded by CE_NETWORK_OFF)."""
     path = Path(source)
     return (path.parent == PORT / "network" or path.name in ("monocypher.c", "monocypher-ed25519.c", "ce_netlobby.cpp", "ce_netcode.cpp",
-                                                           "ce_netpages.cpp", "typeinfo_bridge.cpp", "private_ui_input.cpp")
+                                                           "ce_netpages.cpp", "ce_map_preview.cpp", "typeinfo_bridge.cpp", "private_ui_input.cpp")
             or (path.parent == PORT / "game" and (path.name.startswith("ce_network_") or path.name.startswith("ce_online_"))))
 
 
@@ -637,7 +637,7 @@ def port_sources(target):
     # units beside them that own host STL buffers and native handles: they are compiled as port code and never see those renames.
     # The chat overlay, the network mission's ring and the co-op start's waiting screen are game-object hooks that also handle SDL events; the Windows
     # toolchain has no SDL of its own.
-    game_extra = {name: f"-I{cc_path(deps.PREFIX_WIN / 'include')}" for name in ("ce_network_chat_ui.cpp", "ce_network_ring.cpp", "ce_network_wait.cpp")} \
+    game_extra = {name: f"-I{cc_path(deps.PREFIX_WIN / 'include')}" for name in ("ce_network_chat_ui.cpp", "ce_network_ring.cpp", "ce_network_wait.cpp", "ce_map_preview.cpp")} \
         if target == "windows" else {}
     # The museum's room writer takes two class identifiers from the game's oids.h, a header that holds only an enumeration.
     # -iquote lets the mirror answer quoted includes and nothing else: as -I it would also stand before the system directories
@@ -661,7 +661,7 @@ def port_sources(target):
     # compile as the candidate's: the kit reaches the game through testhooks.h and the features' plain accessors, so no
     # production file is compiled differently (the object receipt, write_object_receipt, shows it).
     if not TEST_KIT:
-        out = [o for o in out if "testkit" not in Path(str(o[0])).name]
+        out = [o for o in out if "testkit" not in Path(str(o[0])).name and Path(str(o[0])).name != "ce_test_bench.cpp"]
     if PUBLIC:
         # The default public build has no network (CE_NETWORK_OFF, defined below): none of its modules or hooks are compiled.
         # --with-network leaves those modules and hooks in, as a private build has them.

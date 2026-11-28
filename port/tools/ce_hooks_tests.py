@@ -649,13 +649,14 @@ int main() {
     Check(CeModesCompatible(CE_MODE_PROJECT, CE_MODE_EDITOR) && !CeModesCompatible(CE_MODE_BONUS_LEVEL, CE_MODE_MUSEUM_VISIT), "symmetric pairs");
     // Additive v3 modes 7..10 and compatibility with COMMANDER / PLAY_UNIT.
     Check(CeModeEnd(CE_MODE_COMMANDER), "commander ends");
-    Check(CE_MODE_CARRIER_CLASH == 7 && CE_MODE_LIVING_SANDBOX == 8 && CE_MODE_FLAGSHIP_DUEL == 9 && CE_MODE_ONLINE_MATCH == 10 && CE_MODE_COUNT == 11, "additive numeric stability");
-    const CeMode worldOwners[7] = {CE_MODE_EDITOR, CE_MODE_MUSEUM_VISIT, CE_MODE_BONUS_LEVEL, CE_MODE_CARRIER_CLASH, CE_MODE_LIVING_SANDBOX, CE_MODE_FLAGSHIP_DUEL, CE_MODE_ONLINE_MATCH};
-    for (int i = 0; i < 7; ++i) {
+    Check(CE_MODE_CARRIER_CLASH == 7 && CE_MODE_LIVING_SANDBOX == 8 && CE_MODE_FLAGSHIP_DUEL == 9 && CE_MODE_ONLINE_MATCH == 10 && CE_MODE_TEST_BENCH == 11 && CE_MODE_COUNT == 12, "additive numeric stability");
+    const CeMode worldOwners[8] = {CE_MODE_EDITOR, CE_MODE_MUSEUM_VISIT, CE_MODE_BONUS_LEVEL, CE_MODE_CARRIER_CLASH, CE_MODE_LIVING_SANDBOX, CE_MODE_FLAGSHIP_DUEL, CE_MODE_ONLINE_MATCH, CE_MODE_TEST_BENCH};
+    for (int i = 0; i < 8; ++i) {
         Check(CeModeIsCareerFenced(worldOwners[i]), "world owner is career-fenced");
-        for (int j = i + 1; j < 7; ++j)
+        for (int j = i + 1; j < 8; ++j)
             Check(!CeModesCompatible(worldOwners[i], worldOwners[j]), "world owners pairwise incompatible");
     }
+    Check(CeModesCompatible(CE_MODE_TEST_BENCH, CE_MODE_COMMANDER) && CeModesCompatible(CE_MODE_TEST_BENCH, CE_MODE_PLAY_UNIT), "test bench allows tactical");
     Check(CeModesCompatible(CE_MODE_CARRIER_CLASH, CE_MODE_COMMANDER) && CeModesCompatible(CE_MODE_CARRIER_CLASH, CE_MODE_PLAY_UNIT), "carrier clash allows tactical");
     Check(CeModesCompatible(CE_MODE_LIVING_SANDBOX, CE_MODE_COMMANDER) && CeModesCompatible(CE_MODE_LIVING_SANDBOX, CE_MODE_PLAY_UNIT), "sandbox allows tactical");
     Check(CeModesCompatible(CE_MODE_FLAGSHIP_DUEL, CE_MODE_COMMANDER) && CeModesCompatible(CE_MODE_FLAGSHIP_DUEL, CE_MODE_PLAY_UNIT), "flagship duel allows tactical");
@@ -727,16 +728,16 @@ class SaveHazardTests(unittest.TestCase):
 #include <cstdio>
 #include <cstring>
 int main() {
-    const CeMode modes[7] = {
+    const CeMode modes[8] = {
         CE_MODE_EDITOR, CE_MODE_BONUS_LEVEL, CE_MODE_MUSEUM_VISIT,
-        CE_MODE_CARRIER_CLASH, CE_MODE_LIVING_SANDBOX, CE_MODE_FLAGSHIP_DUEL, CE_MODE_ONLINE_MATCH
+        CE_MODE_CARRIER_CLASH, CE_MODE_LIVING_SANDBOX, CE_MODE_FLAGSHIP_DUEL, CE_MODE_ONLINE_MATCH, CE_MODE_TEST_BENCH
     };
     unsigned char snapA[64], snapB[64], out[64];
-    for (int i = 0; i < 7; ++i) {
+    for (int i = 0; i < 8; ++i) {
         std::memset(snapA, 0x10 + i, sizeof(snapA));
         if (CeModeBegin(modes[i]) != CE_MODE_BEGUN) return 1;
         if (!CeCareerSnapshotAcquire(modes[i], snapA, sizeof(snapA))) return 2;
-        for (int j = 0; j < 7; ++j) {
+        for (int j = 0; j < 8; ++j) {
             if (i == j) continue;
             std::memset(snapB, 0x80 + j, sizeof(snapB));
             if (CeModeBegin(modes[j]) != CE_MODE_CONFLICT) return 3;
@@ -766,12 +767,12 @@ int main() {
 #include "ce_modes.h"
 #include <cstdio>
 int main() {
-    const CeMode modes[7] = {
+    const CeMode modes[8] = {
         CE_MODE_EDITOR, CE_MODE_BONUS_LEVEL, CE_MODE_MUSEUM_VISIT,
-        CE_MODE_CARRIER_CLASH, CE_MODE_LIVING_SANDBOX, CE_MODE_FLAGSHIP_DUEL, CE_MODE_ONLINE_MATCH
+        CE_MODE_CARRIER_CLASH, CE_MODE_LIVING_SANDBOX, CE_MODE_FLAGSHIP_DUEL, CE_MODE_ONLINE_MATCH, CE_MODE_TEST_BENCH
     };
-    for (int i = 0; i < 7; i++) {
-        for (int j = i + 1; j < 7; j++) {
+    for (int i = 0; i < 8; i++) {
+        for (int j = i + 1; j < 8; j++) {
             if (CeModesCompatible(modes[i], modes[j]) || CeModesCompatible(modes[j], modes[i])) return 1;
             if (CeModeBegin(modes[i]) != CE_MODE_BEGUN) return 2;
             if (CeModeBegin(modes[j]) != CE_MODE_CONFLICT) return 3;

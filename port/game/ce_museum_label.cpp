@@ -140,7 +140,7 @@ void ExtractExhibitClass(WCHAR *out, const char *note)
 	out[len] = 0;
 }
 
-// Draws a crisp chamfered dark translucent backing quad (0xb0000000) tucked inside the curved
+// Draws a crisp chamfered dark translucent backing quad (0xe0060b14) tucked inside the curved
 // cyan end-caps BEFORE HUD.RenderObjectiveBar so caption and plaque text never loses contrast
 // over bright concept art sheets, skylights, or plinth light strips.
 #ifdef D3DFVF_XYZRHW
@@ -149,10 +149,10 @@ void MuseumDrawCapsuleBacking(IDirect3DDevice9 *dev, float cx, float cy, float b
 	if (!dev || !(barWidth > 0.0f) || !(height > 0.0f) || open < 0.45f)
 		return;
 	const float t = open >= 1.0f ? 1.0f : (open - 0.45f) / 0.55f;
-	int ia = static_cast<int>((0.60f + 0.40f * t) * float(0xb0) + 0.5f);
+	int ia = static_cast<int>((0.65f + 0.35f * t) * float(0xe0) + 0.5f);
 	if (ia < 0) ia = 0;
-	if (ia > 0xb0) ia = 0xb0;
-	const DWORD col = static_cast<DWORD>(ia) << 24;
+	if (ia > 0xe0) ia = 0xe0;
+	const DWORD col = (static_cast<DWORD>(ia) << 24) | 0x060b14u;
 
 	const float halfW = barWidth * 0.5f;
 	const float shoulderX = halfW + height * 0.14f;

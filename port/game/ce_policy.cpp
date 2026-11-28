@@ -29,6 +29,7 @@ extern "C" bool PortCeMuseumVisitActive(void) __attribute__((weak));
 extern "C" bool PortCeCarrierClashActive(void) __attribute__((weak));
 extern "C" bool PortCeLivingSandboxActive(void) __attribute__((weak));
 extern "C" bool PortCeFlagshipDuelActive(void) __attribute__((weak));
+extern "C" bool PortCeTestBenchActive(void) __attribute__((weak));
 
 #ifndef CE_NETWORK_OFF
 extern "C" int CE_LockstepRequested(void);
@@ -73,11 +74,13 @@ bool IsCustomWorldOwnerActive()
 	       CeModeActive(CE_MODE_CARRIER_CLASH) ||
 	       CeModeActive(CE_MODE_LIVING_SANDBOX) ||
 	       CeModeActive(CE_MODE_FLAGSHIP_DUEL) ||
+	       CeModeActive(CE_MODE_TEST_BENCH) ||
 	       (PortCeEditorActive && PortCeEditorActive()) ||
 	       (PortCeMuseumVisitActive && PortCeMuseumVisitActive()) ||
 	       (PortCeCarrierClashActive && PortCeCarrierClashActive()) ||
 	       (PortCeLivingSandboxActive && PortCeLivingSandboxActive()) ||
-	       (PortCeFlagshipDuelActive && PortCeFlagshipDuelActive());
+	       (PortCeFlagshipDuelActive && PortCeFlagshipDuelActive()) ||
+	       (PortCeTestBenchActive && PortCeTestBenchActive());
 }
 
 } // namespace

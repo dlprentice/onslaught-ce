@@ -224,7 +224,7 @@ class PauseClock(unittest.TestCase):
     def test_mutants_of_the_wiring_are_caught(self):
         window, kernel, wclock = WINDOW.read_text(), KERNEL.read_text(), WINCLOCK.read_text()
         cases = (
-            ("window", "\tPortClockPauseBegin();\n\tfor (;;)", "\tfor (;;)"),
+            ("window", "\tPortClockPauseBegin();\n\tconst bool prevPause = gInGetMessagePause;", "\tconst bool prevPause = gInGetMessagePause;"),
             ("window", "\t\t\tPortClockPauseEnd();\n\t\t\treturn msg->message != WM_QUIT;", "\t\t\treturn msg->message != WM_QUIT;"),
             ("kernel", "PortClockShiftNs(m)", "0"),
             ("kernel", "(DWORD)((GameNs() - kStartNs) / 1000000ull)", "(DWORD)((MonotonicNs() - kStartNs) / 1000000ull)"),

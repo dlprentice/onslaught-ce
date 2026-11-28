@@ -63,6 +63,25 @@ bool	CePlayUnitHudOverlay(class CPlayer *player, int viewpoint);
 struct CePlayUnitHudTelemetry;
 bool	CePlayUnitHudTelemetryOf(CePlayUnitHudTelemetry *out);
 
+// Read-only / test-bench hooks (always compiled so production and --test-kit objects stay identical;
+// mutating bench calls are gated at runtime on weak PortCeTestBenchActive() which is NULL in production).
+struct CePlayUnitBenchSnapshot {
+	bool driving;
+	bool aimValid;
+	int fireState;
+	char unitName[64];
+	char weaponName[64];
+	float reticlePt[3];
+	float muzzlePt[3];
+	float barrelPt[3];
+};
+bool CePlayUnitTestBenchTake(class CUnit *unit, const char **outReason);
+bool CePlayUnitTestBenchSetLook(float yawRad, float pitchRad);
+bool CePlayUnitTestBenchAimAnchor(float outAnchor[3]);
+void CePlayUnitTestBenchSetForceFire(bool hold);
+bool CePlayUnitTestBenchSnapshot(CePlayUnitBenchSnapshot *out);
+int  CePlayUnitTestBenchUnitVerdict(class CUnit *unit, char *outClass, unsigned classCap, char *outReason, unsigned reasonCap);
+
 #endif
 
 
@@ -70,5 +89,7 @@ class CUnit;
 class FVector;
 // False leaves the native AI aim path untouched.
 bool PortCePlayUnitAimPoint(const CUnit* unit, FVector& point);
+extern "C" bool PortCePlayUnitOwnsInfantry(const CUnit *u);
+extern "C" bool PortCePlayUnitAimPoint(const CUnit *u, FVector *out);
 
 #endif

@@ -73,6 +73,27 @@ inline const CePlayUnitCameraLaw &CePlayUnitCameraVehicleLaw()
 	return law;
 }
 
+// An aircraft: centred behind and slightly above the fuselage, with its local ground floor placed far below so pitching up in flight never pulls the camera inside the hull.
+inline const CePlayUnitCameraLaw &CePlayUnitCameraAircraftLaw()
+{
+	static const CePlayUnitCameraLaw law = {2.5f, 1.55f, 0.45f, 0.f, -100.f};
+	return law;
+}
+
+// A heavy bomber: higher and wider chase framing so the steep gravity-bomb CCIP impact ring stays cleanly inside the viewport.
+inline const CePlayUnitCameraLaw &CePlayUnitCameraBomberLaw()
+{
+	static const CePlayUnitCameraLaw law = {3.1f, 1.85f, 0.85f, 0.f, -100.f};
+	return law;
+}
+
+// A capital airship / carrier: wide framing proportional to its large hull with no local ground collapse when pitching upward.
+inline const CePlayUnitCameraLaw &CePlayUnitCameraCarrierLaw()
+{
+	static const CePlayUnitCameraLaw law = {1.9f, 1.25f, 0.35f, 0.f, -100.f};
+	return law;
+}
+
 // A unit's camera, in its own units: made once from its bounds, read every frame.
 //   span, radius                 the framing size, and the radius of the bounds about the vertical through the root (whichever way the unit faces, it is inside that)
 //   wideDistance, closeDistance  the shoulder distances

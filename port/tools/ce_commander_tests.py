@@ -970,5 +970,159 @@ class CommandBoundary(unittest.TestCase):
                             "driver accepted a wrong downstream destination")
 
 
+class ReviewFindingsRegressions(unittest.TestCase):
+    """Focused regressions for Patrol RMB, focus-fire death cleanup, opening Forseti squads,
+    factory build labels/hotkeys, D3D9 depth state restore, header count badge, and minimap clipping."""
+
+    def test_opening_forseti_squads_preserve_handles_in_scan(self):
+        module = MODULE.read_text()
+        scan = CommandBoundary.definition(module, "Scan")
+        self.assertIn("CeEntityHandleFor(squad)", scan)
+        self.assertNotIn("CeEntityHandleRegister(squad)", scan,
+                         "Scan must not call RegisterFresh and stomp Living Sandbox platoon handles")
+        describe = CommandBoundary.definition(module, "Describe")
+        self.assertIn("PortCeSandboxSquadCommandable && PortCeSandboxSquadCommandable(r.squad)", describe)
+        self.assertIn("(r.squad->mUnknown84 && !sandboxCommandable) ? CE_WHY_SPAWNED", describe)
+
+    def test_patrol_and_armed_orders_execute_on_lmb_or_rmb_and_toggle_cancel(self):
+        map_text = MAP.read_text()
+        ptr = CommandBoundary.definition(map_text, "StrategicPointer")
+        mm_ptr = CommandBoundary.definition(map_text, "StrategicMinimapPointerDown")
+        arm_patrol = CommandBoundary.definition(map_text, "StrategicArmPatrol")
+        self.assertIn("if ((key == 0 || key == 2) && gPatrolArmed)", ptr)
+        self.assertIn("if ((key == 0 || key == 2) && gArmed)", ptr)
+        self.assertIn("if (key == 0 || key == 2)", mm_ptr)
+        self.assertIn("if (gPatrolArmed)", mm_ptr)
+        self.assertLess(mm_ptr.index("if (gPatrolArmed)"), mm_ptr.index("RtsIssuePointOrder(ctrl ? CE_CMD_MOVE : CE_CMD_ADVANCE"))
+        self.assertIn("if (gPatrolArmed)", arm_patrol)
+        self.assertIn("Patrol cancelled.", arm_patrol)
+
+    def test_focus_fire_target_death_clears_squad_target_and_restores_saved_ai_state(self):
+        orders_text = (ROOT / "port/game/ce_cmdorders.cpp").read_text()
+        tick_fn = CommandBoundary.definition(orders_text, "CeCmdUnitTickOrders")
+        death_block = tick_fn[tick_fn.index("if (!victim || victim->IsDying()"):tick_fn.index("const FVector vpos = victim->GetPos();")]
+        self.assertIn("unit->SetSquadTarget(NULL);", death_block)
+        self.assertIn("unit->mAI->Unknown4ffdd0(NULL, FALSE);", death_block)
+        self.assertIn("if (order.hasSavedAIState)", death_block)
+        self.assertIn("unit->SetAIState(static_cast<EAIState>(order.savedAIState));", death_block)
+        self.assertLess(death_block.index("unit->SetAIState(static_cast<EAIState>(order.savedAIState));"),
+                        death_block.index("Clear(order);"),
+                        "turret savedAIState must be restored before Clear(order) wipes it")
+        self.assertIn("order.aiState = static_cast<int>(unit->GetAIState());", death_block)
+        follow_fn = CommandBoundary.definition(MODULE.read_text(), "Follow")
+        sq_death = follow_fn[follow_fn.index("if (!victim || victim->IsDying()"):follow_fn.index("const FVector vpos = victim->GetPos();")]
+        self.assertIn("units[k]->SetSquadTarget(NULL);", sq_death)
+        self.assertIn("units[k]->mAI->Unknown4ffdd0(NULL, FALSE);", sq_death)
+
+    def test_factory_build_labels_hotkeys_rally_patrol_and_notice_anchor(self):
+        map_text = MAP.read_text()
+        build_model = CommandBoundary.definition(map_text, "BuildRtsHudModel")
+        self.assertNotIn('"Build %s"', build_model, "factory build buttons must omit redundant Build prefix")
+        self.assertIn('snprintf(b.label, sizeof(b.label), "%s", unitShort);', build_model)
+        self.assertIn('{"U", "I", "O", "K"}', build_model)
+        self.assertIn("CE_CARD_RALLY", build_model)
+        self.assertIn('"Rally"', build_model)
+        self.assertIn("CE_CARD_PATROL", build_model)
+        self.assertIn('"Patrol"', build_model)
+        self.assertIn("gHudCard.countBadge", build_model)
+        trap_fn = CommandBoundary.definition(map_text, "StrategicTrap")
+        for dik in ("DIK_U", "DIK_I", "DIK_O", "DIK_K"):
+            self.assertIn(dik, trap_fn, f"factory build hotkey {dik} must be wired in StrategicTrap")
+        hints_fn = CommandBoundary.definition(map_text, "DrawStrategicHints")
+        self.assertNotIn("gHudLayout.subtitleSafeRect", hints_fn,
+                         "global commander notices must anchor below top strip, not above dialogue-pushed bottom dock")
+
+    def test_d3d9_depth_state_restore_and_minimap_terrain_invalidation(self):
+        hud_cpp = (ROOT / "port/game/ce_cmd_hud.cpp").read_text()
+        end2d = CommandBoundary.definition(hud_cpp, "EndUntextured2D")
+        self.assertIn("LT.SRS(D3DRS_ZENABLE, TRUE);", end2d)
+        self.assertIn("LT.SRS(D3DRS_ZWRITEENABLE, TRUE);", end2d)
+        self.assertIn("LT.SRS(D3DRS_ZFUNC, D3DCMP_LESSEQUAL);", end2d)
+        map_text = MAP.read_text()
+        build_mm = CommandBoundary.definition(map_text, "BuildMinimapTerrain")
+        self.assertIn("MinimapTerrainSampleHash()", build_mm)
+        self.assertIn("gMinimapTerrainHash == sampleHash", build_mm)
+        self.assertIn("0xff0c1218u", build_mm, "invalid height samples must paint neutral dark void, not water blue")
+        self.assertNotIn("h = MAP.GetWaterLevel() + 4.f;", build_mm)
+
+    def test_minimap_frustum_clipping_and_header_count_badge_runtime(self):
+        import subprocess
+        cxx = os.environ.get("CXX", "c++")
+        driver = r'''
+#include "ce_cmd_hud.h"
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <string>
+#include <vector>
+
+static std::vector<std::string> gDrawnTexts;
+static void MockBox(float, float, float, float, std::uint32_t) {}
+static void MockOutline(float, float, float, float, float, std::uint32_t) {}
+static void MockText(float, float, std::uint32_t, const char *s, float, bool, float) {
+    if (s) gDrawnTexts.push_back(s);
+}
+static float MockTextWidth(const char *s, float scale) {
+    return s ? float(std::strlen(s)) * 7.0f * scale : 0.f;
+}
+static float MockLineHeight(float scale) { return 14.0f * scale; }
+
+int main() {
+    // 1. Liang-Barsky frustum edge clipping preserves true diagonal slope instead of bending onto border.
+    const CeCmdHudLayout hud = CeCmdHudComputeLayout(1280.f, 720.f, 1.5f, 720.f, 6, 0);
+    const CeCmdMinimapLayout ml = CeCmdMinimapComputeLayout(hud, 0.f, 0.f, 512.f, 512.f);
+    if (!hud.valid || !ml.valid) return 1;
+    float x0 = 0.f, y0 = 0.f, x1 = 0.f, y1 = 0.f;
+    if (!CeCmdMinimapWorldToScreenUnclamped(ml, -128.f, 256.f, &x0, &y0)) return 2;
+    if (!CeCmdMinimapWorldToScreenUnclamped(ml, 256.f, 256.f, &x1, &y1)) return 3;
+    if (!(x0 < ml.mapRect.x)) return 4;
+    if (!CeCmdMinimapClipSegment(ml.mapRect, x0, y0, x1, y1)) return 5;
+    if (std::fabs(x0 - ml.mapRect.x) > 0.05f || std::fabs(y0 - (ml.mapRect.y + ml.mapRect.h * 0.5f)) > 0.05f) return 6;
+    // Completely off-map segment must be rejected, never drawn along the edge.
+    float ox0 = ml.mapRect.x - 40.f, oy0 = ml.mapRect.y - 20.f;
+    float ox1 = ml.mapRect.x - 10.f, oy1 = ml.mapRect.y + 40.f;
+    if (CeCmdMinimapClipSegment(ml.mapRect, ox0, oy0, ox1, oy1)) return 7;
+    // Diagonal edge crossing two borders keeps exact 45-degree slope after clipping.
+    float dx0 = ml.mapRect.x - 20.f, dy0 = ml.mapRect.y + 10.f;
+    float dx1 = ml.mapRect.x + 40.f, dy1 = ml.mapRect.y + 70.f;
+    if (!CeCmdMinimapClipSegment(ml.mapRect, dx0, dy0, dx1, dy1)) return 8;
+    if (std::fabs((dy1 - dy0) - (dx1 - dx0)) > 0.05f) return 9;
+
+    // 2. Selected squad header preserves countBadge ("x3") intact without truncation even at 640x480.
+    const CeCmdHudLayout hud480 = CeCmdHudComputeLayout(640.f, 480.f, 1.0f, 480.f, 4, 0);
+    CeCmdCardModel card = {};
+    card.hasSelection = true;
+    card.hasArmour = true;
+    card.armourRatio = 0.92f;
+    std::snprintf(card.title, sizeof(card.title), "AV-14B Sabre Pulse Tank");
+    std::snprintf(card.countBadge, sizeof(card.countBadge), "x3");
+    std::snprintf(card.subtitle, sizeof(card.subtitle), "Order: Advancing");
+    card.buttons[0] = {CE_CARD_MOVE, "Move", "RMB", true, false, 0};
+    card.buttons[2] = {CE_CARD_PATROL, "Patrol", "P", true, true, 0};
+    const CeCmdHudDrawOps ops = {MockBox, MockOutline, MockText, MockTextWidth, MockLineHeight, nullptr};
+    CeCmdHudDrawBar(ops, hud480, nullptr, 0, card, "4 squads", 0.f, 0.f, nullptr, 0, 0);
+    bool sawCount = false, sawPatrol = false;
+    for (const auto &s : gDrawnTexts) {
+        if (s == "x3") sawCount = true;
+        if (s == "Patrol") sawPatrol = true;
+    }
+    if (!sawCount || !sawPatrol) return 10;
+    return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td) / "driver.cpp"
+            exe = Path(td) / "driver"
+            src.write_text(driver)
+            built = subprocess.run(
+                [cxx, "-std=c++17", "-O1", "-g", "-fsanitize=address,undefined",
+                 "-I", str(ROOT / "port/game"), str(src), str(ROOT / "port/game/ce_cmd_hud.cpp"),
+                 "-o", str(exe)],
+                capture_output=True, text=True, timeout=60)
+            self.assertEqual(built.returncode, 0, built.stderr)
+            ran = subprocess.run([str(exe)], capture_output=True, text=True, timeout=20)
+            self.assertEqual(ran.returncode, 0, f"exit={ran.returncode} stderr={ran.stderr}")
+
+
 if __name__ == "__main__":
     unittest.main()

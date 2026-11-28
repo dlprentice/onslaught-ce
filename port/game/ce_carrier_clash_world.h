@@ -767,11 +767,12 @@ inline unsigned BuildDefaultOrderOfBattle(UnitSpawnSpec *outUnits, unsigned capa
 	                 {kVenturerStartX, kVenturerStartY, kVenturerStartZ}, {kYawENE, 0.0f, 0.0f}};
 	outUnits[n++] = {"ce.cc.fenrir", fenrirDef, kAllegianceMuspell,
 	                 {kFenrirStartX, kFenrirStartY, kFenrirStartZ}, {kYawWNW, 0.0f, 0.0f}};
-	// Forseti naval cruisers (FSV Marshall) flanking Venturer in the deep channel
+	// Forseti naval cruisers (FSV Marshall) stationed in the deep western bays,
+	// well clear of F.S. Venturer's hull and outside Fenrir's opening weapon arc.
 	outUnits[n++] = {"ce.cc.marshall.1", kEscortCruiserUnit, kAllegianceForseti,
-	                 {176.0f, 214.0f, kWaterLevel}, {kYawENE, 0.0f, 0.0f}};
+	                 {138.0f, 168.0f, kWaterLevel}, {-0.75f, 0.0f, 0.0f}};
 	outUnits[n++] = {"ce.cc.marshall.2", kEscortCruiserUnit, kAllegianceForseti,
-	                 {214.0f, 290.0f, kWaterLevel}, {-1.45f, 0.0f, 0.0f}};
+	                 {126.0f, 350.0f, kWaterLevel}, {-1.55f, 0.0f, 0.0f}};
 	// Forseti Wildcat air patrol orbiting above Venturer
 	outUnits[n++] = {"ce.cc.wildcat.1", kWildcatJasonUnit, kAllegianceForseti,
 	                 {176.0f, 248.0f, -48.0f}, {kYawENE, 0.0f, 0.0f}};

@@ -64,6 +64,8 @@
 //   E tick game-state match result side nodes held lost my-buildings their-buildings my-guns their-guns my-units their-units pilot life x y heading-x heading-y
 #ifdef CE_VERSION
 
+#define CE_COMMANDER_NATIVE_TU 1
+
 #include "common.h"
 #include "game.h"
 #include "world.h"
@@ -86,7 +88,8 @@ extern "C" bool PortCeSandboxSquadCommandable(const void *squad) __attribute__((
 #include "ce_cmdoutcome.h"
 #include "ce_cmdrules.h"
 static_assert(CE_RULE_MOVE == CE_CMD_MOVE && CE_RULE_ADVANCE == CE_CMD_ADVANCE && CE_RULE_HOLD == CE_CMD_HOLD && CE_RULE_FALLBACK == CE_CMD_FALLBACK &&
-				  CE_RULE_RELEASE == CE_CMD_RELEASE, "ce_cmdrules.h numbers the verbs as ce_commander.h does");
+				  CE_RULE_RELEASE == CE_CMD_RELEASE && CE_RULE_ATTACK_TARGET == CE_CMD_ATTACK_TARGET && CE_RULE_PATROL == CE_CMD_PATROL &&
+				  CE_RULE_PACK_MOVE == CE_CMD_PACK_MOVE, "ce_cmdrules.h numbers the verbs as ce_commander.h does");
 #ifdef CE_COMMANDER_TEST
 #include "SeedUniformRandomNumberStream.h"
 #endif
@@ -132,7 +135,7 @@ const int kMaxSquads = 512;
 const char *const kFenced[] = {"BEA_PORT_CLOCK", "BEA_PORT_TAPE", "BEA_PORT_PROBES", "BEA_PORT_RECORD",
 							   "BEA_PORT_PILOT", "BEA_PORT_AUTOPILOT", "BEA_NET_HOST", "BEA_NET_JOIN"};
 
-enum Verb { V_NONE = 0, V_MOVE, V_AMOVE, V_ATTACK, V_HOLD, V_DEFEND, V_FALLBACK, V_STOP, V_ADVANCE };
+enum Verb { V_NONE = 0, V_MOVE, V_AMOVE, V_ATTACK, V_HOLD, V_DEFEND, V_FALLBACK, V_STOP, V_ADVANCE, V_PATROL, V_PACK_MOVE };
 
 // CNormalSquadMember (SquadNormal.cpp, no virtuals): the unit's reader, three floats, the squad. The class is private to that file; this is the one layout read,
 // and the checks say what it assumes: a 32-bit build, a reader that is one pointer, and the size the game's own constructor allocates (0x14).
@@ -163,6 +166,34 @@ struct Rec
 bool gConfigured, gEnabled, gMap;
 int gDropped;					// squads of this level the table had no room for
 Rec gRecs[kMaxSquads];
+struct RecExt
+{
+	CeEntityHandle targetHandle;
+	float targetX, targetY;
+	CeCmdPatrolState patrol;
+	CeCmdWaypointQueue waypoints;
+	bool followBe;
+	bool followIssued;
+	unsigned followLastTick;
+	float followLastBeX, followLastBeY;
+	unsigned lastTargetAssertTick;
+};
+RecExt gRecExt[kMaxSquads];
+
+struct PendingRally
+{
+	bool used;
+	CeEntityHandle unitHandle;
+	float rx, ry;
+	unsigned bornTick;
+};
+const int kMaxPendingRallies = 32;
+PendingRally gPendingRallies[kMaxPendingRallies];
+
+void ClearRecExt(int idx)
+{
+	if (idx >= 0 && idx < kMaxSquads) memset(&gRecExt[idx], 0, sizeof(gRecExt[idx]));
+}
 int gNRecs;
 unsigned gTick;
 int gLevel = -1;
@@ -171,7 +202,7 @@ int gCachedSideLevel = -1;
 
 #ifdef CE_COMMANDER_TEST
 const int kMaxLines = 4096;
-const char *const kVerbName[] = {"-", "move", "amove", "attack", "hold", "defend", "fallback", "stop", "advance"};
+const char *const kVerbName[] = {"-", "move", "amove", "attack", "hold", "defend", "fallback", "stop", "advance", "patrol", "packmove"};
 
 struct Line
 {
@@ -348,17 +379,22 @@ void Scan()
 				r = &gRecs[victim];
 			}
 			memset(r, 0, sizeof(*r));
+#ifdef CE_COMMANDER_NATIVE_TU
+			ClearRecExt(int(r - gRecs));
+#endif
 			r->squad = squad;
 			r->thing = thing;
 			r->normal = IsNormal(squad);
 			r->reassert = true;
 			r->guard = true;
 			r->born = gTick;
-			r->handle = CeEntityHandleRegister(squad);
+			// Preserve an existing handle for this live squad (e.g. registered by Living Sandbox
+			// FormOpeningPlatoons/SpawnSandboxUnit) instead of calling RegisterFresh and invalidating it.
+			r->handle = CeEntityHandleFor(squad);
 		}
 		else if (r->handle == kCeEntityHandleInvalid || CeEntityHandleLookup(squad) == kCeEntityHandleInvalid)
 		{
-			r->handle = CeEntityHandleRegister(squad);
+			r->handle = CeEntityHandleFor(squad);
 		}
 		r->alive = true;
 		r->seen = true;
@@ -416,6 +452,131 @@ bool Land(float x, float y)
 {
 	if (!isfinite(x) || !isfinite(y) || x < 0.f || y < 0.f || x >= float(MAP.mGridWidth - 1) || y >= float(MAP.mGridHeight - 1)) return false;
 	return MAP.GetHeight(SINT(x), SINT(y)) <= MAP.GetWaterLevel();
+}
+
+bool Water(float x, float y)
+{
+	if (!isfinite(x) || !isfinite(y) || x < 0.f || y < 0.f || x >= float(MAP.mGridWidth - 1) || y >= float(MAP.mGridHeight - 1)) return false;
+	return MAP.GetHeight(SINT(x), SINT(y)) > MAP.GetWaterLevel() - 0.5f;
+}
+
+bool InMapBounds(float x, float y)
+{
+	return isfinite(x) && isfinite(y) && x >= 0.f && y >= 0.f && x < float(MAP.mGridWidth - 1) && y < float(MAP.mGridHeight - 1);
+}
+
+bool IsAirUnit(CUnit *u)
+{
+	if (!u) return false;
+	if (u->GetThingType() & THING_TYPE_AIR_UNIT) return true;
+	const CUnitData *d = u->GetUnitData();
+	if (!d) return false;
+	switch (d->mBehaviour)
+	{
+	case UB_AIRCRAFT: case UB_FIGHTER: case UB_BOMBER:
+	case UB_GROUND_ATTACK_AIRCRAFT: case UB_DROPSHIP: case UB_DIVE_BOMBER:
+		return true;
+	default:
+		return false;
+	}
+}
+
+bool IsNavalUnit(CUnit *u)
+{
+	if (!u) return false;
+	if (u->GetThingType() & THING_TYPE_BUILDING) return false;
+	const CUnitData *d = u->GetUnitData();
+	if (d && (d->mBehaviour == UB_CARRIER || d->mBehaviour == UB_FENRIR)) return false;
+	if (u->GetThingType() & THING_TYPE_NAVAL) return true;
+	if (!d) return false;
+	return d->mBehaviour == UB_BOAT || d->mBehaviour == UB_SUBMARINE;
+}
+
+bool IsTurretUnit(CUnit *u)
+{
+	if (!u) return false;
+	if (u->GetThingType() & THING_TYPE_EMPLACEMENT) return true;
+	const CUnitData *d = u->GetUnitData();
+	return d && d->mBehaviour == UB_TURRET;
+}
+
+bool IsDeployArtillery(CUnit *u)
+{
+	if (!u) return false;
+	const CUnitData *d = u->GetUnitData();
+	return d && (d->mUnknown108 || (d->mName && strstr(d->mName, "Artillery")));
+}
+
+FVector AirPoint(float x, float y, float minAlt)
+{
+	FVector p(x, y, 0.f);
+	const float ground = MAP.Collide(p);
+	const float water = MAP.GetWaterLevel();
+	const float surface = ground < water ? ground : water;
+	const float cruise = minAlt > 24.f ? minAlt : 24.f;
+	p.Z = surface - cruise;
+	return p;
+}
+
+FVector NavalPoint(float x, float y)
+{
+	return FVector(x, y, MAP.GetWaterLevel());
+}
+
+FVector GoalForSquad(const CeCmdSquad &s, float x, float y, CUnit *sampleUnit = NULL)
+{
+	if (s.air)
+	{
+		float minAlt = 28.f;
+		if (sampleUnit && sampleUnit->GetUnitData() && sampleUnit->GetUnitData()->mMinAltitude > minAlt)
+			minAlt = sampleUnit->GetUnitData()->mMinAltitude;
+		return AirPoint(x, y, minAlt);
+	}
+	if (s.naval) return NavalPoint(x, y);
+	return Ground(x, y);
+}
+
+bool FindNearestValidPoint(float x, float y, bool air, bool naval, bool crossesWater, float *outX, float *outY)
+{
+	if (!outX || !outY || !isfinite(x) || !isfinite(y)) return false;
+	auto valid = [&](float px, float py) -> bool {
+		if (!InMapBounds(px, py)) return false;
+		if (air) return true;
+		if (naval) return Water(px, py);
+		if (crossesWater) return true;
+		return Land(px, py);
+	};
+	if (valid(x, y)) { *outX = x; *outY = y; return true; }
+	static const float kDirs[8][2] = {{1,0},{-1,0},{0,1},{0,-1},{0.707f,0.707f},{-0.707f,0.707f},{0.707f,-0.707f},{-0.707f,-0.707f}};
+	for (float rad = 8.f; rad <= 48.f; rad += 8.f)
+	{
+		for (int d = 0; d < 8; ++d)
+		{
+			const float cx = x + kDirs[d][0] * rad;
+			const float cy = y + kDirs[d][1] * rad;
+			if (valid(cx, cy)) { *outX = cx; *outY = cy; return true; }
+		}
+	}
+	return false;
+}
+
+void ApplyUnitFocusTarget(CUnit *u, CUnit *victim)
+{
+	if (!u || !victim || u->IsDying() || u->IsShuttingDown()) return;
+	if (u->mAI) u->mAI->Unknown4ffdd0(victim, TRUE);
+	u->SetSquadTarget(victim);
+}
+
+void PackArtilleryUnits(Rec &r)
+{
+	CUnit *units[256];
+	const int n = Units(r, units, 256);
+	for (int i = 0; i < n; ++i)
+	{
+		if (units[i]->mAI) units[i]->mAI->Unknown4ffdd0(NULL, FALSE);
+		if (units[i]->mDeployState == 4 || units[i]->mDeployState == 3)
+			units[i]->StartUndeploying();
+	}
 }
 
 int PlayerAllegiance();		// below
@@ -559,10 +720,25 @@ void Hold(Rec &r, Verb verb, const FVector &goal, CThing *target)
 		case V_MOVE: case V_FALLBACK: n->SetAIState(AI_OFF); n->GoToPoint(goal, FALSE); break;
 		case V_ADVANCE: n->SetAIState(AI_ONF); n->GoToPoint(goal, FALSE); break;
 		case V_HOLD: n->GoToPoint(goal, FALSE); n->SetAIState(AI_ONF); break;
+#ifdef CE_COMMANDER_NATIVE_TU
+		case V_PATROL: n->SetAIState(AI_ONF); n->GoToPoint(goal, FALSE); break;
+		case V_PACK_MOVE:
+			n->SetAIState(AI_OFF);
+			PackArtilleryUnits(r);
+			n->GoToPoint(goal, FALSE);
+			break;
+		case V_ATTACK:
+		{
+			// Preserve original test-tape V_ATTACK semantics (AI_ON + Unknown85); map focus-fire
+			// (CeCmdIssueAttackTarget) explicitly configures AI_ONF, member targets, and approach goal.
+			n->SetAIState(AI_ON);
+			n->Unknown85((SINT)target);
+			break;
+		}
+#endif
 #ifdef CE_COMMANDER_TEST
 		case V_STOP: n->SetAIState(AI_OFF); n->GoToPoint(goal, FALSE); break;
 		case V_AMOVE: n->SetAIState(AI_ON); n->GoToPoint(goal, FALSE); break;
-		case V_ATTACK: n->SetAIState(AI_ON); n->Unknown85((SINT)target); break;
 		case V_DEFEND: n->SetAIState(AI_ON); n->SetAIState(AI_DEFENSIVE); break;
 #endif
 		default: break;
@@ -575,21 +751,25 @@ void Hold(Rec &r, Verb verb, const FVector &goal, CThing *target)
 		case V_MOVE: case V_FALLBACK: SetMembers(r, AI_OFF, false); break;
 		case V_ADVANCE: SetMembers(r, AI_ONF, false); break;
 		case V_HOLD: SetMembers(r, AI_ONF, false); Plant(r); break;
+#ifdef CE_COMMANDER_NATIVE_TU
+		case V_PATROL: SetMembers(r, AI_ONF, false); break;
+		case V_PACK_MOVE: SetMembers(r, AI_OFF, false); PackArtilleryUnits(r); break;
+		case V_ATTACK:
+		{
+			CUnit *units[256];
+			const int cnt = Units(r, units, 256);
+			CUnit *victim = NULL;
+			if (target && (target->GetThingType() & THING_TYPE_UNIT)) victim = (CUnit *)target;
+			else if (target && (target->GetThingType() & THING_TYPE_UNKNOWN_20000000)) victim = ((CSquad *)target)->Unknown73();
+			if (victim)
+				for (int i = 0; i < cnt; ++i) units[i]->SetSquadTarget(victim);
+			break;
+		}
+#endif
 #ifdef CE_COMMANDER_TEST
 		case V_STOP: SetMembers(r, AI_OFF, true); Plant(r); break;
 		case V_AMOVE: SetMembers(r, AI_ON, false); break;
 		case V_DEFEND: SetMembers(r, AI_ONF, false); Plant(r); break;
-		case V_ATTACK:
-		{
-			CUnit *units[256];
-			const int n = Units(r, units, 256);
-			CUnit *victim = NULL;
-			if (target && (target->GetThingType() & THING_TYPE_UNIT)) victim = (CUnit *)target;
-			else if (target && (target->GetThingType() & THING_TYPE_UNKNOWN_20000000)) victim = ((CSquad *)target)->Unknown73();	// a squad: its first unit
-			if (victim)
-				for (int i = 0; i < n; ++i) units[i]->SetSquadTarget(victim);
-			break;
-		}
 #endif
 		default: break;
 		}
@@ -597,10 +777,14 @@ void Hold(Rec &r, Verb verb, const FVector &goal, CThing *target)
 }
 
 void Follow();		// below, after the map's face (it needs the arrival radius)
+void ProcessPendingRallies();
+void TickUnitOrders();
 
 void Reset()
 {
 	memset(gRecs, 0, sizeof(gRecs));
+	memset(gRecExt, 0, sizeof(gRecExt));
+	memset(gPendingRallies, 0, sizeof(gPendingRallies));
 	gNRecs = 0;
 	gTick = 0;
 	gLevel = -1;
@@ -1009,6 +1193,7 @@ void CeCommanderUpdate()
 #endif
 	++gTick;
 	Scan();
+	ProcessPendingRallies();
 #ifdef CE_COMMANDER_TEST
 	while (gNext < gNLines && gLines[gNext].tick <= gTick)
 	{
@@ -1027,6 +1212,7 @@ void CeCommanderUpdate()
 	Maintain();
 #endif
 	Follow();
+	TickUnitOrders();
 #ifdef CE_COMMANDER_TEST
 	Probe();
 	if (RngValue() != before && !gMoved)
@@ -1058,7 +1244,8 @@ int CeCommanderRelaxed(void *squad, FVector *pos)
 	if (!r || !r->ordered || !r->reassert) return 0;
 	switch (r->verb)
 	{
-	case V_MOVE: case V_AMOVE: case V_ADVANCE: case V_FALLBACK: *pos = r->goal; return 1;
+	case V_MOVE: case V_AMOVE: case V_ADVANCE: case V_FALLBACK: case V_PATROL: case V_PACK_MOVE: *pos = r->goal; return 1;
+	case V_ATTACK: if (r->fromMap) { *pos = r->goal; return 1; } return 0;
 	case V_HOLD:
 #ifdef CE_COMMANDER_TEST
 	case V_DEFEND: case V_STOP:
@@ -1092,9 +1279,15 @@ int ToCmd(Verb v)
 	case V_ADVANCE: return CE_CMD_ADVANCE;
 	case V_HOLD: return CE_CMD_HOLD;
 	case V_FALLBACK: return CE_CMD_FALLBACK;
+	case V_ATTACK: return CE_CMD_ATTACK_TARGET;
+	case V_PATROL: return CE_CMD_PATROL;
+	case V_PACK_MOVE: return CE_CMD_PACK_MOVE;
 	default: return CE_CMD_NONE;
 	}
 }
+
+// Forward declaration for Follow / ProcessPendingRallies.
+void Describe(int index, Rec &r, int allegiance, CeCmdSquad &s);
 
 // How close the members' centre has to come for a march to count as arrived: a vehicle squad stops within a few units of its goal, a relaxed squad's own
 // arrival test is 20 (its members within that of its centre stay).
@@ -1103,10 +1296,19 @@ float ArriveRadius(const Rec &r) { return r.normal ? 6.0f : 20.0f; }
 // A march that has come no nearer its goal for this many updates (ten seconds), with nobody in it able to fire, is stuck.
 const unsigned kStuckTicks = 200;
 
-// Once an update, for each squad with an order from the map: what it is doing (ce_cmdoutcome.h), and a Move or a Fall back that has arrived becomes a Hold
-// where the squad stands, so that it defends itself there. Orders from a test build's tape are left as they are.
+// Once an update, for each squad with an order from the map: what it is doing (ce_cmdoutcome.h), focus-fire target tracking,
+// continuous Follow BE updates, 2-point Patrol reversals, Shift-queued waypoint progression, artillery pack-and-move,
+// and Move / Fall back / Pack-move transitions to Hold upon arrival. Orders from a test build's tape are left as they are.
 void Follow()
 {
+	CPlayer *player0 = GAME.GetPlayer(0);
+	CBattleEngine *engine = player0 ? player0->GetBattleEngine() : NULL;
+	const bool pilotLive = engine && !engine->IsDying() && !engine->IsShuttingDown() && engine->GetLife() > 0.f;
+	const float beX = pilotLive ? engine->GetPos().X : 0.f;
+	const float beY = pilotLive ? engine->GetPos().Y : 0.f;
+	const FVector beFwd = pilotLive ? engine->GetOrientation().GetColumnY() : FVector(0.f, 1.f, 0.f);
+	const int allegiance = PlayerAllegiance();
+
 	for (int i = 0; i < gNRecs; ++i)
 	{
 		Rec &r = gRecs[i];
@@ -1122,11 +1324,157 @@ void Follow()
 			if (CanFire(units[k])) ++engaged;
 		}
 		c /= (float)n;
-		const int verb = ToCmd(r.verb);
-		r.outcome = CeTrackStep(r.track, CeCmdMarches(verb), (c - r.goal).MagnitudeXY(), ArriveRadius(r), engaged, gTick, kStuckTicks);
-		if (CeCmdHoldsOnArrival(verb, r.track.arrived))		// the rule: ce_cmdrules.h
+		RecExt &ext = gRecExt[i];
+		CeCmdSquad s = {};
+		Describe(i, r, allegiance, s);
+
+		// 1. Focus-fire enemy target lock: track target by monotonic handle until dead/invalid.
+		if (r.verb == V_ATTACK)
 		{
-			Hold(r, V_HOLD, Ground(c.X, c.Y), NULL);
+			CUnit *victim = ext.targetHandle != kCeEntityHandleInvalid ? CeEntityHandleResolveUnit(ext.targetHandle) : NULL;
+			if (!victim || victim->IsDying() || victim->IsShuttingDown() || victim->GetLife() <= 0.f)
+			{
+				ext.targetHandle = kCeEntityHandleInvalid;
+				for (int k = 0; k < n; ++k)
+				{
+					if (units[k]->mAI) units[k]->mAI->Unknown4ffdd0(NULL, FALSE);
+					units[k]->SetSquadTarget(NULL);
+				}
+				Hold(r, V_HOLD, GoalForSquad(s, c.X, c.Y, units[0]), NULL);
+				r.fromMap = true;
+				r.outcome = engaged ? CE_OUT_FIGHTING : CE_OUT_HOLDING;
+				continue;
+			}
+			const FVector vpos = victim->GetPos();
+			ext.targetX = vpos.X;
+			ext.targetY = vpos.Y;
+			r.outcome = engaged ? CE_OUT_FIGHTING : CE_OUT_MOVING;
+			if (gTick - ext.lastTargetAssertTick >= 10u)
+			{
+				ext.lastTargetAssertTick = gTick;
+				float maxRange = 0.f;
+				for (int k = 0; k < n; ++k)
+				{
+					ApplyUnitFocusTarget(units[k], victim);
+					const float rMax = units[k]->GetMaxRange(vpos);
+					if (rMax > maxRange) maxRange = rMax;
+				}
+				const float engageRange = maxRange > 12.f ? (maxRange * 0.85f) : 24.f;
+				const float dist = (c - vpos).MagnitudeXY();
+				if (dist > engageRange && !s.deploys)
+				{
+					float gx = vpos.X, gy = vpos.Y;
+					if (!s.air && !s.naval && !s.crossesWater && !Land(gx, gy))
+					{
+						// Ground squad attacking an air/naval target over water: walk toward nearest dry shoreline.
+						for (int step = 1; step <= 10; ++step)
+						{
+							const float f = float(step) / 10.f;
+							const float tx = vpos.X + (c.X - vpos.X) * f;
+							const float ty = vpos.Y + (c.Y - vpos.Y) * f;
+							if (Land(tx, ty)) { gx = tx; gy = ty; break; }
+						}
+					}
+					if (FindNearestValidPoint(gx, gy, s.air, s.naval, s.crossesWater, &gx, &gy))
+					{
+						r.goal = GoalForSquad(s, gx, gy, units[0]);
+						if (r.normal)
+						{
+							AsNormal(r)->SetAIState(AI_ONF);
+							AsNormal(r)->GoToPoint(r.goal, FALSE);
+						}
+					}
+				}
+				else if (r.normal && !s.air)
+				{
+					// Already within weapon range: stop at current position and focus-fire!
+					r.goal = GoalForSquad(s, c.X, c.Y, units[0]);
+					AsNormal(r)->GoToPoint(r.goal, FALSE);
+				}
+			}
+			continue;
+		}
+
+		// 2. Continuous Follow Battle Engine (~1.5s cadence when BE moved > 18m from last rallied anchor).
+		if (ext.followBe && pilotLive)
+		{
+			if (CeCmdShouldReissueFollow(true, gTick, ext.followLastTick, beX, beY, ext.followLastBeX, ext.followLastBeY, ext.followIssued))
+			{
+				float rx = beX, ry = beY;
+				CeCmdFollowRallyOffset(beX, beY, beFwd.X, beFwd.Y, i, 16.f, &rx, &ry);
+				if (FindNearestValidPoint(rx, ry, s.air, s.naval, s.crossesWater, &rx, &ry) ||
+				    FindNearestValidPoint(beX, beY, s.air, s.naval, s.crossesWater, &rx, &ry))
+				{
+					ext.followLastTick = gTick;
+					ext.followLastBeX = beX;
+					ext.followLastBeY = beY;
+					ext.followIssued = true;
+					r.goal = GoalForSquad(s, rx, ry, units[0]);
+					r.arrived = false;
+					CeTrackStart(r.track, (c - r.goal).MagnitudeXY(), gTick);
+					if (r.normal)
+					{
+						AsNormal(r)->SetAIState(AI_ONF);
+						AsNormal(r)->GoToPoint(r.goal, FALSE);
+					}
+					else
+					{
+						SetMembers(r, AI_ONF, false);
+					}
+				}
+			}
+		}
+
+		// 3. Explicit Artillery pack-and-move: keep packed members driving until arrival.
+		if (r.verb == V_PACK_MOVE && (gTick % 15u) == 0u)
+		{
+			PackArtilleryUnits(r);
+			if (r.normal) AsNormal(r)->GoToPoint(r.goal, FALSE);
+		}
+
+		const int verb = ToCmd(r.verb);
+		const float arriveR = s.air ? 14.0f : ArriveRadius(r);
+		r.outcome = CeTrackStep(r.track, CeCmdMarchesExtended(verb), (c - r.goal).MagnitudeXY(), arriveR, engaged, gTick, kStuckTicks);
+
+		// 4. 2-point loop Patrol: reverse cleanly between anchor A and anchor B on arrival.
+		if (r.verb == V_PATROL && ext.patrol.active)
+		{
+			float nextX = 0.f, nextY = 0.f;
+			if (CeCmdPatrolStep(ext.patrol, c.X, c.Y, arriveR, &nextX, &nextY))
+			{
+				r.goal = GoalForSquad(s, nextX, nextY, units[0]);
+				r.arrived = false;
+				CeTrackStart(r.track, (c - r.goal).MagnitudeXY(), gTick);
+				if (r.normal)
+				{
+					AsNormal(r)->SetAIState(AI_ONF);
+					AsNormal(r)->GoToPoint(r.goal, FALSE);
+				}
+				else
+				{
+					SetMembers(r, AI_ONF, false);
+				}
+			}
+			continue;
+		}
+
+		// 5. Shift-queued waypoint chain: advance to next queued waypoint upon arrival before settling into Hold.
+		if (r.track.arrived && ext.waypoints.count > 0)
+		{
+			CeCmdWaypoint nextWp = {};
+			if (CeCmdWaypointsPop(ext.waypoints, &nextWp))
+			{
+				const Verb nextVerb = nextWp.verb == CE_RULE_ADVANCE ? V_ADVANCE :
+				                      nextWp.verb == CE_RULE_PACK_MOVE ? V_PACK_MOVE : V_MOVE;
+				Hold(r, nextVerb, GoalForSquad(s, nextWp.x, nextWp.y, units[0]), NULL);
+				r.fromMap = true;
+				continue;
+			}
+		}
+
+		if (CeCmdHoldsOnArrivalExtended(verb, r.track.arrived))		// the rule: ce_cmdrules.h
+		{
+			Hold(r, V_HOLD, GoalForSquad(s, c.X, c.Y, units[0]), NULL);
 			r.fromMap = true;
 			r.outcome = engaged ? CE_OUT_FIGHTING : CE_OUT_HOLDING;
 #ifdef CE_COMMANDER_TEST
@@ -1136,15 +1484,87 @@ void Follow()
 	}
 }
 
-// A unit's type as the map sorts it: ground units it can march (vehicles, mechs, infantry, jeeps), and everything else.
+void TickUnitOrders()
+{
+	if (!CeCmdUnitTickOrders) return;
+	CPlayer *player0 = GAME.GetPlayer(0);
+	CBattleEngine *engine = player0 ? player0->GetBattleEngine() : NULL;
+	const bool pilotLive = engine && !engine->IsDying() && !engine->IsShuttingDown() && engine->GetLife() > 0.f;
+	const FVector bePos = pilotLive ? engine->GetPos() : FVector(0.f, 0.f, 0.f);
+	const FVector beFwd = pilotLive ? engine->GetOrientation().GetColumnY() : FVector(0.f, 1.f, 0.f);
+	CeCmdUnitTickOrders(gTick, pilotLive, bePos.X, bePos.Y, beFwd.X, beFwd.Y);
+}
+
+// Dispatch deferred factory rally orders once newly spawned units finish native squad attachment.
+void ProcessPendingRallies()
+{
+	const int allegiance = PlayerAllegiance();
+	for (int i = 0; i < kMaxPendingRallies; ++i)
+	{
+		PendingRally &p = gPendingRallies[i];
+		if (!p.used) continue;
+		if (gTick - p.bornTick > 60u) { p.used = false; continue; }
+		CUnit *u = CeEntityHandleResolveUnit(p.unitHandle);
+		if (!u || u->IsDying() || u->IsShuttingDown() || u->GetLife() <= 0.f) { p.used = false; continue; }
+		if (int(u->GetAllegiance()) != allegiance) { p.used = false; continue; }
+		CSquad *sq = u->GetSquad();
+		if (sq)
+		{
+			if (sq->mUnknown80 && gTick - p.bornTick < 25u) continue; // wait briefly while spawner completes wave
+			Rec *r = ByPointer(sq);
+			if (!r) continue;
+			// Do not hijack a squad that already received an explicit player map order.
+			if (r->ordered && r->fromMap) { p.used = false; continue; }
+			const int ord = int(r - gRecs);
+			CeCmdSquad desc = {};
+			Describe(ord, *r, allegiance, desc);
+			if (desc.commandable)
+			{
+				float gx = p.rx, gy = p.ry;
+				if (FindNearestValidPoint(gx, gy, desc.air, desc.naval, desc.crossesWater, &gx, &gy))
+				{
+					if (desc.deploys) CeCmdIssuePackMove(ord, gx, gy, NULL);
+					else CeCmdIssue(ord, CE_CMD_ADVANCE, gx, gy, NULL);
+				}
+			}
+			p.used = false;
+			continue;
+		}
+		if (gTick - p.bornTick >= 2u)
+		{
+			// Squadless spawned unit: dispatch per-unit advance/pack-move to factory rally point.
+			CeCommandLifetimeKey key = {};
+			CeCmdUnitAuthority auth = {};
+			if (CeCmdUnitWatch(u, &key, &auth) && auth.commandable)
+			{
+				float gx = p.rx, gy = p.ry;
+				if (FindNearestValidPoint(gx, gy, auth.airUnit, auth.navalUnit, auth.airUnit || auth.navalUnit, &gx, &gy))
+				{
+					if (auth.deploys && CeCmdUnitPackMove) CeCmdUnitPackMove(key, gx, gy);
+					else if (CeCmdUnitAdvance) CeCmdUnitAdvance(key, gx, gy);
+					else CeCmdUnitMove(key, gx, gy);
+				}
+			}
+			p.used = false;
+		}
+	}
+}
+
+// A unit's type as the map sorts it: ground units (vehicles, mechs, infantry, jeeps), aircraft, and naval boats.
 bool Marches(CUnit *u)
 {
 	const CUnitData *d = u->GetUnitData();
-	if (!d || (u->GetThingType() & THING_TYPE_AIR_UNIT)) return false;
+	if (!d) return false;
+	if (u->GetThingType() & (THING_TYPE_BUILDING | THING_TYPE_COMPONENT | THING_TYPE_EMPLACEMENT)) return false;
 	switch (d->mBehaviour)
 	{
-	case UB_MECH: case UB_GROUND_UNIT: case UB_INFANTRY: case UB_JEEP: return true;
-	default: return false;
+	case UB_MECH: case UB_GROUND_UNIT: case UB_INFANTRY: case UB_JEEP:
+	case UB_AIRCRAFT: case UB_FIGHTER: case UB_BOMBER:
+	case UB_GROUND_ATTACK_AIRCRAFT: case UB_DROPSHIP: case UB_DIVE_BOMBER:
+	case UB_BOAT: case UB_SUBMARINE:
+		return true;
+	default:
+		return false;
 	}
 }
 
@@ -1153,7 +1573,7 @@ void Describe(int index, Rec &r, int allegiance, CeCmdSquad &s)
 	CUnit *units[256];
 	const int n = Units(r, units, 256);
 	bool scripted = r.squad->GetMissionScript() != NULL, objective = false, scanner = false, unmarchable = false, deploys = false;
-	bool crossesWater = n > 0;
+	bool crossesWater = n > 0, allAir = n > 0, allNaval = n > 0;
 	float cx = 0, cy = 0, lifeSum = 0.f, maxLifeSum = 0.f;
 	for (int k = 0; k < n; ++k)
 	{
@@ -1161,8 +1581,12 @@ void Describe(int index, Rec &r, int allegiance, CeCmdSquad &s)
 		if (units[k]->IsObjective()) objective = true;
 		if (units[k]->OnScanner()) scanner = true;
 		if (!Marches(units[k])) unmarchable = true;
-		if (!(units[k]->GetThingType() & (THING_TYPE_NAVAL | THING_TYPE_AIR_UNIT))) crossesWater = false;
-		if (const CUnitData *d = units[k]->GetUnitData()) if (d->mUnknown108 || (d->mName && strstr(d->mName, "Artillery"))) deploys = true;	// artillery keeps its place while its squad's centre jumps to the goal
+		const bool air = IsAirUnit(units[k]);
+		const bool naval = IsNavalUnit(units[k]);
+		if (!air) allAir = false;
+		if (!naval) allNaval = false;
+		if (!air && !naval && !(units[k]->GetThingType() & (THING_TYPE_NAVAL | THING_TYPE_AIR_UNIT))) crossesWater = false;
+		if (IsDeployArtillery(units[k])) deploys = true;
 		cx += units[k]->GetPos().X;
 		cy += units[k]->GetPos().Y;
 		const float uLife = units[k]->GetLife();
@@ -1186,6 +1610,8 @@ void Describe(int index, Rec &r, int allegiance, CeCmdSquad &s)
 	s.commandable = s.friendly && n > 0 && s.why == CE_WHY_NONE;
 	s.deploys = deploys;
 	s.crossesWater = crossesWater;
+	s.air = allAir;
+	s.naval = allNaval;
 	s.unit[0] = 0;
 	if (n)
 		if (const CUnitData *d = units[0]->GetUnitData())
@@ -1194,12 +1620,31 @@ void Describe(int index, Rec &r, int allegiance, CeCmdSquad &s)
 	s.verb = r.ordered ? ToCmd(r.verb) : CE_CMD_NONE;
 	s.gx = r.goal.X;
 	s.gy = r.goal.Y;
-	s.arrived = r.ordered && (r.verb == V_MOVE || r.verb == V_ADVANCE || r.verb == V_FALLBACK) &&
-				(FVector(s.x, s.y, 0) - FVector(s.gx, s.gy, 0)).MagnitudeXY() < ArriveRadius(r);
+	s.arrived = r.ordered && CeCmdMarchesExtended(s.verb) &&
+				(FVector(s.x, s.y, 0) - FVector(s.gx, s.gy, 0)).MagnitudeXY() < (allAir ? 14.0f : ArriveRadius(r));
 	s.outcome = r.ordered && r.fromMap ? r.outcome : CE_OUT_NONE;
 	s.selected = false;
 	s.life = lifeSum;
 	s.maxLife = maxLifeSum;
+	if (index >= 0 && index < kMaxSquads)
+	{
+		const RecExt &ext = gRecExt[index];
+		s.targetHandle = r.ordered && r.verb == V_ATTACK ? ext.targetHandle : kCeEntityHandleInvalid;
+		s.targetX = ext.targetX;
+		s.targetY = ext.targetY;
+		s.followBe = r.ordered && ext.followBe;
+		s.waypointCount = r.ordered ? ext.waypoints.count : 0;
+		s.patrolOriginX = ext.patrol.active ? ext.patrol.ax : s.x;
+		s.patrolOriginY = ext.patrol.active ? ext.patrol.ay : s.y;
+	}
+	else
+	{
+		s.targetHandle = kCeEntityHandleInvalid;
+		s.targetX = s.targetY = 0.f;
+		s.followBe = false;
+		s.waypointCount = 0;
+		s.patrolOriginX = s.patrolOriginY = 0.f;
+	}
 }
 }
 
@@ -1312,16 +1757,34 @@ bool CeCmdIssue(int ordinal, int verb, float x, float y, const char **why)
 		*why = "Choose land for ground units.";
 		return false;
 	}
+#ifdef CE_COMMANDER_NATIVE_TU
+	if ((verb == CE_CMD_MOVE || verb == CE_CMD_ADVANCE) && s.naval && !s.air && !Water(x, y)) {
+		*why = "Choose water for naval units.";
+		return false;
+	}
+	CUnit *sampleUnits[1] = {};
+	CUnit *sampleUnit = Units(*r, sampleUnits, 1) > 0 ? sampleUnits[0] : NULL;
+	const FVector destPt = (verb == CE_CMD_MOVE || verb == CE_CMD_ADVANCE) ? GoalForSquad(s, x, y, sampleUnit) : GoalForSquad(s, s.x, s.y, sampleUnit);
+#endif
 	const char *name = "?";
 	switch (verb)
 	{
+#ifdef CE_COMMANDER_NATIVE_TU
+	case CE_CMD_MOVE: ClearRecExt(ordinal); name = "move"; Hold(*r, V_MOVE, destPt, NULL); break;
+	case CE_CMD_ADVANCE: ClearRecExt(ordinal); name = "advance"; Hold(*r, V_ADVANCE, destPt, NULL); break;
+	case CE_CMD_HOLD: ClearRecExt(ordinal); name = "hold"; Hold(*r, V_HOLD, destPt, NULL); break;
+#else
 	case CE_CMD_MOVE: name = "move"; Hold(*r, V_MOVE, Ground(x, y), NULL); break;
 	case CE_CMD_ADVANCE: name = "advance"; Hold(*r, V_ADVANCE, Ground(x, y), NULL); break;
 	case CE_CMD_HOLD: name = "hold"; Hold(*r, V_HOLD, Ground(s.x, s.y), NULL); break;
+#endif
 	case CE_CMD_RELEASE:
 		// The layer forgets its order, and the squad gets back the state (and, for a vehicle squad, the goal) it had before its first order. A goal or a
 		// waypoint its own AI or a script gave it later is not known here.
 		name = "release";
+#ifdef CE_COMMANDER_NATIVE_TU
+		ClearRecExt(ordinal);
+#endif
         ReleaseMemberOrders(*r);
 		x = s.x;
 		y = s.y;
@@ -1358,6 +1821,9 @@ bool CeCmdIssue(int ordinal, int verb, float x, float y, const char **why)
 		}
 		x = point.X;
 		y = point.Y;
+#ifdef CE_COMMANDER_NATIVE_TU
+		ClearRecExt(ordinal);
+#endif
 #ifdef CE_COMMANDER_TEST
 		CeCmdNote("map fallback %d home %.1f %.1f goal %.1f %.1f from %.1f %.1f height %.3f water %.3f", ordinal, home.X, home.Y, x, y, s.x, s.y,
 				  MAP.GetHeight(SINT(x), SINT(y)), MAP.GetWaterLevel());
@@ -1462,8 +1928,51 @@ bool UnitAuthority(CUnit* unit, Rec& record, const CeCmdSquad& squad,
     out->groundPoint = (out->kind &
         (THING_TYPE_INFANTRY | THING_TYPE_GROUND_UNIT)) != 0 &&
         (out->kind & refused) == 0;
+#ifdef CE_COMMANDER_NATIVE_TU
+    out->airUnit = IsAirUnit(unit);
+    out->navalUnit = IsNavalUnit(unit);
+    out->turretUnit = IsTurretUnit(unit);
+    out->deploys = IsDeployArtillery(unit);
+#endif
     return true;
 }
+
+#ifdef CE_COMMANDER_NATIVE_TU
+bool StandaloneUnitAuthority(CUnit* unit, int allegiance, CeCmdUnitAuthority* out) {
+    if (!unit || unit->IsShuttingDown() || unit->IsDying() || unit->GetLife() <= 0 || unit->GetSquad() != NULL)
+        return false;
+    CPlayer* player0 = GAME.GetPlayer(0);
+    if (player0 && (CUnit*)player0->GetBattleEngine() == unit) return false;
+    const unsigned kind = static_cast<unsigned>(unit->GetThingType());
+    if (kind & (THING_TYPE_BUILDING | THING_TYPE_COMPONENT)) return false;
+    const bool air = IsAirUnit(unit);
+    const bool naval = IsNavalUnit(unit);
+    const bool turret = IsTurretUnit(unit);
+    const bool marches = Marches(unit);
+    if (!marches && !turret) return false;
+    *out = CeCmdUnitAuthority{};
+    out->found = true;
+    out->squad = NULL;
+    out->ordinal = -1;
+    out->number = unit->GetThingNumber();
+    out->kind = kind;
+    out->friendly = (int)unit->GetAllegiance() == allegiance;
+    out->scripted = unit->GetMissionScript() != NULL;
+    out->airUnit = air;
+    out->navalUnit = naval;
+    out->turretUnit = turret;
+    out->deploys = IsDeployArtillery(unit);
+    out->why = !out->friendly ? CE_WHY_ENEMY :
+        out->scripted ? CE_WHY_SCRIPTED :
+        unit->IsObjective() ? CE_WHY_OBJECTIVE : CE_WHY_NONE;
+    out->commandable = out->friendly && !out->scripted && out->why == CE_WHY_NONE;
+    const unsigned refused = THING_TYPE_AIR_UNIT | THING_TYPE_NAVAL |
+        THING_TYPE_BUILDING | THING_TYPE_COMPONENT |
+        THING_TYPE_EMPLACEMENT;
+    out->groundPoint = (kind & (THING_TYPE_INFANTRY | THING_TYPE_GROUND_UNIT)) != 0 && (kind & refused) == 0;
+    return true;
+}
+#endif
 }
 
 void CeCmdSquadGone(const void* departed) {
@@ -1475,6 +1984,9 @@ void CeCmdSquadGone(const void* departed) {
         record.squad = NULL;
         record.died = gTick;
         record.handle = kCeEntityHandleInvalid;
+#ifdef CE_COMMANDER_NATIVE_TU
+        ClearRecExt(i);
+#endif
     }
 }
 
@@ -1496,6 +2008,15 @@ bool CeCmdUnitAuthorityNow(CUnit* unit, CeCmdUnitAuthority* out) {
             if (UnitAuthority(unit, gRecs[i], squad, allegiance, out)) return true;
         }
     }
+#ifdef CE_COMMANDER_NATIVE_TU
+    // Also authorize standalone squadless units (infantry, turrets, boats, aircraft, mobile units) by live WORLD walk.
+    ListIterator<CUnit> allUnits(&WORLD.GetUnitNB());
+    for (CUnit* u = allUnits.First(); u; u = allUnits.Next()) {
+        if (u != unit) continue;
+        if (StandaloneUnitAuthority(u, allegiance, out)) return true;
+        break;
+    }
+#endif
     return false;
 }
 
@@ -1545,6 +2066,37 @@ int CeCmdUnitCollectNative(CeCmdUnitNativeRecord* out, int capacity, bool* compl
             item.maxLife = unit->GetMaxLife();
         }
     }
+#ifdef CE_COMMANDER_NATIVE_TU
+    // Include squadless friendly units (standalone infantry, turrets, boats, aircraft, mobile vehicles)
+    // so they are selectable, orderable, and takeable in 3D Commander View.
+    ListIterator<CUnit> allUnits(&WORLD.GetUnitNB());
+    for (CUnit* unit = allUnits.First(); unit; unit = allUnits.Next()) {
+        if (unit->GetSquad() != NULL) continue;
+        CeCmdUnitAuthority authority = {};
+        if (!StandaloneUnitAuthority(unit, allegiance, &authority) || !authority.friendly) continue;
+        bool duplicate = false;
+        for (int k = 0; k < accepted; ++k)
+            if (out[k].unit == unit) { duplicate = true; break; }
+        if (duplicate) continue;
+        if (accepted >= capacity) { all = false; continue; }
+        CeCmdUnitNativeRecord& item = out[accepted++];
+        item = CeCmdUnitNativeRecord{};
+        item.unit = unit;
+        item.authority = authority;
+        item.squadNumber = 0;
+        item.squadKind = 0;
+        item.members = 1;
+        const FVector position = unit->GetPos();
+        item.position[0] = position.X;
+        item.position[1] = position.Y;
+        item.position[2] = position.Z;
+        const CUnitData* data = unit->GetUnitData();
+        snprintf(item.name, sizeof(item.name), "%s",
+            data && data->mName ? data->mName : "Unit");
+        item.life = unit->GetLife();
+        item.maxLife = unit->GetMaxLife();
+    }
+#endif
     *complete = all;
     return accepted;
 }
@@ -1666,12 +2218,21 @@ bool CeCmdIssueForSlot(unsigned char slot, int allegiance, unsigned squadHandle,
 		*whyText = "Choose land for ground units.";
 		return false;
 	}
+	if ((verb == CE_CMD_MOVE || verb == CE_CMD_ADVANCE) && s.naval && !s.air && !Water(x, y))
+	{
+		*whyText = "Choose water for naval units.";
+		return false;
+	}
+	CUnit *slotSamples[1] = {};
+	CUnit *slotSample = Units(*r, slotSamples, 1) > 0 ? slotSamples[0] : NULL;
+	const FVector slotPt = (verb == CE_CMD_MOVE || verb == CE_CMD_ADVANCE) ? GoalForSquad(s, x, y, slotSample) : GoalForSquad(s, s.x, s.y, slotSample);
 	switch (verb)
 	{
-	case CE_CMD_MOVE: Hold(*r, V_MOVE, Ground(x, y), NULL); break;
-	case CE_CMD_ADVANCE: Hold(*r, V_ADVANCE, Ground(x, y), NULL); break;
-	case CE_CMD_HOLD: Hold(*r, V_HOLD, Ground(s.x, s.y), NULL); break;
+	case CE_CMD_MOVE: ClearRecExt(ordinal); Hold(*r, V_MOVE, slotPt, NULL); break;
+	case CE_CMD_ADVANCE: ClearRecExt(ordinal); Hold(*r, V_ADVANCE, slotPt, NULL); break;
+	case CE_CMD_HOLD: ClearRecExt(ordinal); Hold(*r, V_HOLD, slotPt, NULL); break;
 	case CE_CMD_RELEASE:
+		ClearRecExt(ordinal);
 		ReleaseMemberOrders(*r);
 		if (r->kept)
 		{
@@ -1695,6 +2256,7 @@ bool CeCmdIssueForSlot(unsigned char slot, int allegiance, unsigned squadHandle,
 		const bool homed = HomeForSide(allegiance, s.x, s.y, &home, &point);
 		if (isfinite(x) && isfinite(y) && (x != 0.f || y != 0.f) && Land(x, y)) point = Ground(x, y);
 		else if (!homed) { *whyText = "There is nowhere to fall back to."; return false; }
+		ClearRecExt(ordinal);
 		Hold(*r, V_FALLBACK, point, NULL);
 		break;
 	}
@@ -1704,6 +2266,331 @@ bool CeCmdIssueForSlot(unsigned char slot, int allegiance, unsigned squadHandle,
 	}
 	if (verb != CE_CMD_RELEASE) r->fromMap = true;
 	return true;
+}
+
+// ---- RTS Upgrade Order-Layer Extensions -----------------------------------------------------------------------------------------------
+
+bool CeCmdNavalWater(float x, float y)
+{
+	return Water(x, y);
+}
+
+bool CeCmdUnitAirNavalPoint(float x, float y, bool air, bool naval, float out[3])
+{
+	if (!out || !InMapBounds(x, y)) return false;
+	if (air)
+	{
+		const FVector p = AirPoint(x, y, 28.f);
+		if (!isfinite(p.X) || !isfinite(p.Y) || !isfinite(p.Z)) return false;
+		out[0] = p.X; out[1] = p.Y; out[2] = p.Z;
+		return true;
+	}
+	if (naval)
+	{
+		if (!Water(x, y)) return false;
+		const FVector p = NavalPoint(x, y);
+		out[0] = p.X; out[1] = p.Y; out[2] = p.Z;
+		return true;
+	}
+	return CeCmdUnitGroundPoint(x, y, out);
+}
+
+bool CeCmdUnitFallbackPoint(float sx, float sy, bool air, bool naval, float out[3])
+{
+	if (!out || !isfinite(sx) || !isfinite(sy)) return false;
+	FVector home(0, 0, 0), rally(0, 0, 0);
+	bool found = Home(sx, sy, &home, &rally);
+	if (!found)
+	{
+		rally = Pilot();
+		if (rally.X == 0.f && rally.Y == 0.f) return false;
+	}
+	float gx = rally.X, gy = rally.Y;
+	if (!FindNearestValidPoint(gx, gy, air, naval, air || naval, &gx, &gy)) return false;
+	if (air) return CeCmdUnitAirNavalPoint(gx, gy, true, false, out);
+	if (naval) return CeCmdUnitAirNavalPoint(gx, gy, false, true, out);
+	return CeCmdUnitGroundPoint(gx, gy, out);
+}
+
+int CeCmdListHostiles(CeCmdHostile *out, int max)
+{
+	if (!out || max <= 0 || !CeCmdMapOn() || !gEnabled || NetworkSessionActive()) return 0;
+	const int side = PlayerAllegiance();
+	if (side != 0 && side != 1) return 0;
+	int count = 0;
+	ListIterator<CUnit> it(&WORLD.GetUnitNB());
+	for (CUnit *u = it.First(); u && count < max; u = it.Next())
+	{
+		if (u->IsDying() || u->IsShuttingDown() || u->GetLife() <= 0.f) continue;
+		if (u->GetThingType() & THING_TYPE_COMPONENT) continue;
+		const int alleg = (int)u->GetAllegiance();
+		if (alleg == side || alleg == (int)kNeutralAllegiance) continue;
+		const CeEntityHandle h = CeEntityHandleFor(u);
+		if (h == kCeEntityHandleInvalid) continue;
+		CeCmdHostile &dst = out[count++];
+		memset(&dst, 0, sizeof(dst));
+		dst.handle = h;
+		dst.thingNumber = u->GetThingNumber();
+		const FVector pos = u->GetPos();
+		dst.x = pos.X; dst.y = pos.Y; dst.z = pos.Z;
+		const bool bld = (u->GetThingType() & THING_TYPE_BUILDING) != 0;
+		float rad = u->GetRadius();
+		if (!isfinite(rad) || rad < 1.8f) rad = bld ? 5.5f : 2.5f;
+		if (rad > 18.f) rad = 18.f;
+		dst.radius = rad;
+		dst.life = u->GetLife();
+		dst.maxLife = u->GetMaxLife();
+		dst.building = bld;
+		dst.air = IsAirUnit(u);
+		dst.naval = IsNavalUnit(u);
+		dst.visible = bld || u->OnScanner() != 0;
+		const CUnitData *d = u->GetUnitData();
+		snprintf(dst.name, sizeof(dst.name), "%s", (d && d->mName) ? d->mName : (bld ? "Enemy Structure" : "Enemy Unit"));
+	}
+	return count;
+}
+
+bool CeCmdIssueAttackTarget(int ordinal, CeEntityHandle targetHandle, const char **why)
+{
+	ExplicitUnitReplacement replacingUnits;
+	const char *reason = NULL;
+	if (!why) why = &reason;
+	*why = NULL;
+	if (targetHandle == kCeEntityHandleInvalid || !CeCmdMapOn() || !gEnabled || NetworkSessionActive())
+	{
+		*why = "Target is no longer available.";
+		return false;
+	}
+	CUnit *victim = CeEntityHandleResolveUnit(targetHandle);
+	const int side = PlayerAllegiance();
+	if (!victim || victim->IsDying() || victim->IsShuttingDown() || victim->GetLife() <= 0.f ||
+	    (int)victim->GetAllegiance() == side || (int)victim->GetAllegiance() == (int)kNeutralAllegiance)
+	{
+		*why = "Target is no longer valid.";
+		return false;
+	}
+	Rec *r = ByOrdinal(ordinal);
+	if (!r) { *why = "That squad is lost."; return false; }
+	CeCmdSquad s = {};
+	Describe(ordinal, *r, side, s);
+	if (!s.commandable) { *why = "That squad takes no orders."; return false; }
+
+	ClearRecExt(ordinal);
+	RecExt &ext = gRecExt[ordinal];
+	ext.targetHandle = targetHandle;
+	ext.targetX = victim->GetPos().X;
+	ext.targetY = victim->GetPos().Y;
+	ext.lastTargetAssertTick = gTick;
+
+	CUnit *units[256];
+	const int n = Units(*r, units, 256);
+	float maxRange = 0.f;
+	for (int k = 0; k < n; ++k)
+	{
+		const float rMax = units[k]->GetMaxRange(victim->GetPos());
+		if (rMax > maxRange) maxRange = rMax;
+	}
+	const float engageRange = maxRange > 12.f ? (maxRange * 0.85f) : 24.f;
+	const float dist = (FVector(s.x, s.y, 0.f) - victim->GetPos()).MagnitudeXY();
+	float gx = s.x, gy = s.y;
+	if (dist > engageRange && !s.deploys)
+	{
+		gx = victim->GetPos().X;
+		gy = victim->GetPos().Y;
+		if (!s.air && !s.naval && !s.crossesWater && !Land(gx, gy))
+		{
+			for (int step = 1; step <= 10; ++step)
+			{
+				const float f = float(step) / 10.f;
+				const float tx = gx + (s.x - gx) * f;
+				const float ty = gy + (s.y - gy) * f;
+				if (Land(tx, ty)) { gx = tx; gy = ty; break; }
+			}
+		}
+		if (!FindNearestValidPoint(gx, gy, s.air, s.naval, s.crossesWater, &gx, &gy))
+		{
+			gx = s.x; gy = s.y;
+		}
+	}
+	const FVector goalPt = GoalForSquad(s, gx, gy, n > 0 ? units[0] : NULL);
+	CThing *sqTarget = victim->GetSquad() ? (CThing *)victim->GetSquad() : (CThing *)victim;
+	Hold(*r, V_ATTACK, goalPt, sqTarget);
+	r->fromMap = true;
+	if (r->normal)
+	{
+		AsNormal(*r)->SetAIState(AI_ONF);
+		AsNormal(*r)->GoToPoint(goalPt, FALSE);
+	}
+	else
+	{
+		SetMembers(*r, AI_ONF, false);
+	}
+	for (int k = 0; k < n; ++k) ApplyUnitFocusTarget(units[k], victim);
+	return true;
+}
+
+bool CeCmdIssuePatrol(int ordinal, float x, float y, const char **why)
+{
+	ExplicitUnitReplacement replacingUnits;
+	const char *reason = NULL;
+	if (!why) why = &reason;
+	*why = NULL;
+	if (!isfinite(x) || !isfinite(y)) { *why = "Point at the ground."; return false; }
+	Rec *r = CeCmdMapOn() && gEnabled && !NetworkSessionActive() ? ByOrdinal(ordinal) : NULL;
+	if (!r) { *why = "That squad is lost."; return false; }
+	CeCmdSquad s = {};
+	Describe(ordinal, *r, PlayerAllegiance(), s);
+	if (!s.commandable) { *why = "That squad takes no orders."; return false; }
+	if (s.deploys) { *why = "Artillery cannot patrol."; return false; }
+	if (s.naval && !s.air && !Water(x, y)) { *why = "Choose water for naval units."; return false; }
+	if (!s.crossesWater && !Land(x, y)) { *why = "Choose land for ground units."; return false; }
+	CeCmdPatrolState pat = {};
+	if (!CeCmdPatrolStart(pat, s.x, s.y, x, y)) { *why = "Pick a farther patrol point."; return false; }
+
+	ClearRecExt(ordinal);
+	gRecExt[ordinal].patrol = pat;
+	CUnit *sampleUnits[1] = {};
+	CUnit *sampleUnit = Units(*r, sampleUnits, 1) > 0 ? sampleUnits[0] : NULL;
+	Hold(*r, V_PATROL, GoalForSquad(s, x, y, sampleUnit), NULL);
+	r->fromMap = true;
+	return true;
+}
+
+bool CeCmdIssuePackMove(int ordinal, float x, float y, const char **why)
+{
+	ExplicitUnitReplacement replacingUnits;
+	const char *reason = NULL;
+	if (!why) why = &reason;
+	*why = NULL;
+	if (!isfinite(x) || !isfinite(y)) { *why = "Point at the ground."; return false; }
+	Rec *r = CeCmdMapOn() && gEnabled && !NetworkSessionActive() ? ByOrdinal(ordinal) : NULL;
+	if (!r) { *why = "That squad is lost."; return false; }
+	CeCmdSquad s = {};
+	Describe(ordinal, *r, PlayerAllegiance(), s);
+	if (!s.commandable) { *why = "That squad takes no orders."; return false; }
+	if (!s.crossesWater && !Land(x, y)) { *why = "Choose land for ground units."; return false; }
+
+	ClearRecExt(ordinal);
+	CUnit *sampleUnits[1] = {};
+	CUnit *sampleUnit = Units(*r, sampleUnits, 1) > 0 ? sampleUnits[0] : NULL;
+	Hold(*r, V_PACK_MOVE, GoalForSquad(s, x, y, sampleUnit), NULL);
+	r->fromMap = true;
+	return true;
+}
+
+bool CeCmdAppendWaypoint(int ordinal, int verb, float x, float y, const char **why)
+{
+	const char *reason = NULL;
+	if (!why) why = &reason;
+	*why = NULL;
+	if (!isfinite(x) || !isfinite(y)) { *why = "Point at the ground."; return false; }
+	Rec *r = CeCmdMapOn() && gEnabled && !NetworkSessionActive() ? ByOrdinal(ordinal) : NULL;
+	if (!r) { *why = "That squad is lost."; return false; }
+	CeCmdSquad s = {};
+	Describe(ordinal, *r, PlayerAllegiance(), s);
+	if (!s.commandable) { *why = "That squad takes no orders."; return false; }
+	if (s.naval && !s.air && !Water(x, y)) { *why = "Choose water for naval units."; return false; }
+	if (!s.crossesWater && !Land(x, y)) { *why = "Choose land for ground units."; return false; }
+	const int effectiveVerb = s.deploys ? CE_RULE_PACK_MOVE :
+	                          (verb == CE_CMD_MOVE ? CE_RULE_MOVE : CE_RULE_ADVANCE);
+	if (!r->ordered || !r->fromMap || !CeCmdMarchesExtended(ToCmd(r->verb)) || r->verb == V_PATROL)
+	{
+		if (s.deploys) return CeCmdIssuePackMove(ordinal, x, y, why);
+		return CeCmdIssue(ordinal, effectiveVerb == CE_RULE_MOVE ? CE_CMD_MOVE : CE_CMD_ADVANCE, x, y, why);
+	}
+	if (!CeCmdWaypointsPush(gRecExt[ordinal].waypoints, x, y, effectiveVerb))
+	{
+		*why = "Waypoint limit reached (6 max).";
+		return false;
+	}
+	gRecExt[ordinal].followBe = false;
+	return true;
+}
+
+int CeCmdSquadWaypoints(int ordinal, CeCmdWaypointPoint *out, int max)
+{
+	if (!out || max <= 0 || ordinal < 0 || ordinal >= kMaxSquads) return 0;
+	const Rec &r = gRecs[ordinal];
+	if (!r.alive || !r.ordered || !r.fromMap) return 0;
+	const CeCmdWaypointQueue &q = gRecExt[ordinal].waypoints;
+	const int n = q.count < max ? q.count : max;
+	for (int i = 0; i < n; ++i)
+	{
+		out[i].x = q.items[i].x;
+		out[i].y = q.items[i].y;
+		out[i].verb = q.items[i].verb;
+	}
+	return n;
+}
+
+bool CeCmdIssueFollowBe(int ordinal, float rx, float ry, const char **why)
+{
+	const char *reason = NULL;
+	if (!why) why = &reason;
+	*why = NULL;
+	Rec *r = CeCmdMapOn() && gEnabled && !NetworkSessionActive() ? ByOrdinal(ordinal) : NULL;
+	if (!r) { *why = "That squad is lost."; return false; }
+	CeCmdSquad s = {};
+	Describe(ordinal, *r, PlayerAllegiance(), s);
+	if (!s.commandable) { *why = "That squad takes no orders."; return false; }
+	if (s.deploys) { *why = "Artillery can pack-move or hold."; return false; }
+
+	float tx = rx, ty = ry;
+	if (!FindNearestValidPoint(tx, ty, s.air, s.naval, s.crossesWater, &tx, &ty))
+	{
+		*why = "Fly near valid terrain so units can follow.";
+		return false;
+	}
+	if (!CeCmdIssue(ordinal, CE_CMD_ADVANCE, tx, ty, why)) return false;
+	CPlayer *player0 = GAME.GetPlayer(0);
+	CBattleEngine *engine = player0 ? player0->GetBattleEngine() : NULL;
+	RecExt &ext = gRecExt[ordinal];
+	ext.followBe = true;
+	ext.followIssued = true;
+	ext.followLastTick = gTick;
+	ext.followLastBeX = engine ? engine->GetPos().X : tx;
+	ext.followLastBeY = engine ? engine->GetPos().Y : ty;
+	return true;
+}
+
+bool CeCmdHasAnyCommandableUnit()
+{
+	if (!CeCmdMapOn() || !gEnabled || NetworkSessionActive()) return false;
+	const int allegiance = PlayerAllegiance();
+	for (int i = 0; i < gNRecs; ++i)
+	{
+		if (!gRecs[i].alive || !gRecs[i].squad) continue;
+		CeCmdSquad s = {};
+		Describe(i, gRecs[i], allegiance, s);
+		if (s.commandable) return true;
+	}
+	ListIterator<CUnit> allUnits(&WORLD.GetUnitNB());
+	for (CUnit *u = allUnits.First(); u; u = allUnits.Next())
+	{
+		if (u->GetSquad() != NULL) continue;
+		CeCmdUnitAuthority auth = {};
+		if (StandaloneUnitAuthority(u, allegiance, &auth) && auth.commandable) return true;
+	}
+	return false;
+}
+
+void CeCmdRallySpawnedUnit(CUnit *unit, float rx, float ry)
+{
+	if (!unit || !isfinite(rx) || !isfinite(ry) || NetworkSessionActive()) return;
+	const CeEntityHandle h = CeEntityHandleFor(unit);
+	if (h == kCeEntityHandleInvalid) return;
+	for (int i = 0; i < kMaxPendingRallies; ++i)
+	{
+		if (!gPendingRallies[i].used)
+		{
+			gPendingRallies[i].used = true;
+			gPendingRallies[i].unitHandle = h;
+			gPendingRallies[i].rx = rx;
+			gPendingRallies[i].ry = ry;
+			gPendingRallies[i].bornTick = gTick;
+			return;
+		}
+	}
 }
 
 #endif

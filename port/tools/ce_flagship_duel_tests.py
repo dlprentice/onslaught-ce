@@ -254,11 +254,67 @@ void TestNorthSouthPatrolAndSeparationGuard() {
 	for (size_t i = 0; i < kCeFdVenturerPatrolCount; ++i) {
 		const CeFdPatrolPoint &vp = kCeFdVenturerPatrol[i];
 		const CeFdPatrolPoint &fp = kCeFdFenrirPatrol[i];
+		const CeFdPatrolPoint &vpNext = kCeFdVenturerPatrol[(i + 1u) % kCeFdVenturerPatrolCount];
+		const CeFdPatrolPoint &fpNext = kCeFdFenrirPatrol[(i + 1u) % kCeFdFenrirPatrolCount];
+		const float vLeg = std::hypot(vp.x - vpNext.x, vp.y - vpNext.y);
+		const float fLeg = std::hypot(fp.x - fpNext.x, fp.y - fpNext.y);
+		CHECK(vLeg >= 100.0f && vLeg <= 140.0f, "Venturer broadside patrol leg is 100..140 m");
+		CHECK(fLeg >= 100.0f && fLeg <= 140.0f, "Fenrir broadside patrol leg is 100..140 m");
 		CHECK(vp.y >= 360.0f && fp.y <= 160.0f, "Venturer stays North, Fenrir stays South");
 		const float legDist = std::hypot(vp.x - fp.x, vp.y - fp.y);
-		CHECK(legDist >= 210.0f, "corresponding patrol waypoints maintain >= 210 m separation");
+		CHECK(legDist >= 210.0f && legDist <= 250.0f, "corresponding patrol waypoints stay in 210..250 m broadside firing band");
 		CHECK(std::fabs(vp.z - fp.z) >= 2.0f || i == 0u,
 		      "patrol legs maintain vertical stagger after opening station");
+	}
+
+	// Patrol begins at waypoint 1 (never spawn coordinate 0) and advances both flagships
+	// in phase on < 14 m waypoint arrival so a damaged-engine Fenrir cannot drift out of range.
+	{
+		CeFlagshipDuelDirector pdir;
+		CeFlagshipDuelConfig pcfg{};
+		pcfg.mode = CeFlagshipDuelMode::kSolo1P;
+		pdir.Reset(pcfg);
+		pdir.BeginMatch(0x00010001u, 0x00010002u);
+		CeFlagshipDuelDirector::TickDecision pd{};
+		for (int i = 0; i < 6 && !pd.advancePatrol; ++i)
+			pd = pdir.Tick(0.15f, 10u);
+		CHECK(pd.advanceVenturerPatrol && pd.advanceFenrirPatrol &&
+		      pd.venturerGoal.x == kCeFdVenturerPatrol[1].x &&
+		      pd.venturerGoal.y == kCeFdVenturerPatrol[1].y &&
+		      pd.fenrirGoal.x == kCeFdFenrirPatrol[1].x &&
+		      pd.fenrirGoal.y == kCeFdFenrirPatrol[1].y,
+		      "initial duel patrol targets waypoint 1, not spawn coordinate 0");
+
+		// Venturer closes inside 14 m of WP 1 -> both flagships advance in phase to WP 2.
+		pdir.UpdateFlagshipPositions(kCeFdVenturerPatrol[1].x + 5.0f, kCeFdVenturerPatrol[1].y - 4.0f, -56.0f,
+		                             256.0f, 100.0f, -60.0f);
+		pd = pdir.Tick(0.10f, 10u);
+		CHECK(pd.advanceVenturerPatrol && pd.advanceFenrirPatrol &&
+		      pdir.VenturerPatrolIndex() == 2u && pdir.FenrirPatrolIndex() == 2u &&
+		      pd.venturerGoal.x == kCeFdVenturerPatrol[2].x && pd.fenrirGoal.x == kCeFdFenrirPatrol[2].x,
+		      "Venturer arrival advances both flagships in phase to WP 2");
+
+		// Fenrir closes inside 14 m of WP 2 -> both flagships advance in phase to WP 3.
+		pdir.UpdateFlagshipPositions(210.0f, 370.0f, -60.0f,
+		                             kCeFdFenrirPatrol[2].x - 5.0f, kCeFdFenrirPatrol[2].y + 5.0f, -54.0f);
+		pd = pdir.Tick(0.10f, 10u);
+		CHECK(pd.advanceVenturerPatrol && pd.advanceFenrirPatrol &&
+		      pdir.VenturerPatrolIndex() == 3u && pdir.FenrirPatrolIndex() == 3u &&
+		      pd.venturerGoal.x == kCeFdVenturerPatrol[3].x && pd.fenrirGoal.x == kCeFdFenrirPatrol[3].x,
+		      "Fenrir arrival advances both flagships in phase to WP 3");
+
+		// Separation guard interruption resumes current patrol waypoints once gap exceeds 185 m.
+		CHECK(pdir.UpdateFlagshipPositions(256.0f, 330.0f, -60.0f, 256.0f, 190.0f, -60.0f),
+		      "close pass triggers separation guard");
+		CeFdPatrolPoint vrTmp{}, frTmp{};
+		CHECK(pdir.ConsumeSeparationRedirect(&vrTmp, &frTmp), "consume guard redirect");
+		pdir.UpdateFlagshipPositions(256.0f, 400.0f, -60.0f, 256.0f, 120.0f, -60.0f);
+		pd = {};
+		for (int i = 0; i < 25 && !pd.advancePatrol; ++i)
+			pd = pdir.Tick(0.20f, 10u);
+		CHECK(pd.advanceVenturerPatrol && pd.advanceFenrirPatrol &&
+		      pd.venturerGoal.x == kCeFdVenturerPatrol[3].x && pd.fenrirGoal.x == kCeFdFenrirPatrol[3].x,
+		      "patrol resumes cleanly after separation guard clears");
 	}
 
 	CeFlagshipDuelDirector dir;
@@ -725,6 +781,12 @@ class CeFlagshipDuelTests(unittest.TestCase):
             ("vertical-split-on-middle-seam", "ce_flagship_duel.h",
              "const float topY = horizontalSplit ? (seamY - panelH * 0.5f) : std::floor(10.0f * s);",
              "const float topY = seamY - panelH * 0.5f;"),
+            ("patrol-starts-at-wp0", "ce_flagship_duel.h",
+             "mNextEscortWaveSec = mCfg.escortWaveIntervalSec;\n\t\tmNextPatrolUpdateSec = 0.5f;\n\t\tmVenturerPatrolIdx = 1u;",
+             "mNextEscortWaveSec = mCfg.escortWaveIntervalSec;\n\t\tmNextPatrolUpdateSec = 0.5f;\n\t\tmVenturerPatrolIdx = 0u;"),
+            ("no-arrival-advance", "ce_flagship_duel.h",
+             "if (venturerArrived || fenrirArrived) {",
+             "if (false && (venturerArrived || fenrirArrived)) {"),
         ]
 
         self.assertGreaterEqual(len(mutants), 25)
@@ -793,6 +855,22 @@ class CeFlagshipDuelTests(unittest.TestCase):
         level_end_fn = fd_cpp[fd_cpp.index("void PortCeFlagshipDuelLevelEnd"):fd_cpp.index("void PortCeFlagshipDuelUnitSpawn")]
         self.assertLess(level_end_fn.index("gDirector.Reset("), level_end_fn.index("if (quit == QT_RESTART_LEVEL"),
                         "PortCeFlagshipDuelLevelEnd must unconditionally reset gDirector before restart/2P branches")
+        level_begin_fn = fd_cpp[fd_cpp.index("void PortCeFlagshipDuelLevelBegin"):fd_cpp.index("void PortCeFlagshipDuelLevelEnd")]
+        cancel_fn = fd_cpp[fd_cpp.index("void PortCeFlagshipDuelCancel"):fd_cpp.index("const char *PortCeFlagshipDuelMessage")]
+        self.assertIn("gPhysicsRestore.Apply();", level_begin_fn)
+        self.assertIn("gPhysicsRestore.Restore();", level_end_fn)
+        self.assertLess(level_end_fn.index("gPhysicsRestore.Restore();"), level_end_fn.index("if (!gArmed"),
+                        "PortCeFlagshipDuelLevelEnd must restore shared physics unconditionally")
+        self.assertIn("gPhysicsRestore.Restore();", cancel_fn)
+        self.assertIn("venturer->SetAIState(AI_OFF);", fd_cpp)
+        self.assertIn("venturer->ClearSpawners();", fd_cpp)
+        self.assertIn("fenrir->mUnknown228 = FALSE;", fd_cpp)
+        self.assertIn("fenrir->SetAIState(AI_OFF);", fd_cpp)
+        self.assertIn("comp->ClearSpawners();", fd_cpp)
+        self.assertIn("kCeFdFenrirHullLife = 10000.0f", fd_cpp)
+        self.assertNotIn("ApplyFlagshipComponentBonusDamage", fd_cpp)
+        self.assertIn("d.advanceVenturerPatrol", tick_fn)
+        self.assertIn("d.advanceFenrirPatrol", tick_fn)
 
         # Ensure Carrier Clash files were never modified or referenced improperly.
         bonus_cpp = (GAME / "ce_bonus.cpp").read_text(encoding="utf-8")

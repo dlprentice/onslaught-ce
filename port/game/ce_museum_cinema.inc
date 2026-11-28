@@ -282,10 +282,11 @@ void CinemaShell(bool planned, float floor, float height) {
         }
     }
     // Console pedestal centered beneath the West-facing casing (x = kConsoleX + 0.13) with cap flush at z = 1.29 m.
+    // Base tier rises cleanly above the z = 0.035 m aisle carpet (top at 0.065 m) to eliminate coplanar Z-fighting.
     const float pedX = kConsoleX + 0.13f;
     g.current = kMatCinemaBase;
-    box(pedX,kConsoleY,.24f,.56f,0,.035f,kSlate,kSlate);
-    box(pedX,kConsoleY,.21f,.52f,.035f,.22f,kSlate,kSlate);
+    box(pedX,kConsoleY,.24f,.56f,.020f,.045f,kSlate,kSlate);
+    box(pedX,kConsoleY,.21f,.52f,.065f,.190f,kSlate,kSlate);
     g.current = kMatCinemaPost;
     box(pedX,kConsoleY,.14f,.42f,.255f,.855f,kSlate,kBronze);
     g.current = kMatCinemaCap;

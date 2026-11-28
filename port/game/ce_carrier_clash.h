@@ -196,12 +196,17 @@ constexpr float kCeCcEastLaneMaxX = 352.0f;
 constexpr float kCeCcWestLaneCentreX = 180.0f;
 constexpr float kCeCcEastLaneCentreX = 340.0f;
 constexpr float kCeCcLaneMinY = 232.0f;
-constexpr float kCeCcLaneMaxY = 312.0f;
+constexpr float kCeCcLaneMaxY = 346.0f;
 constexpr float kCeCcVenturerZ = -30.0f;
 constexpr float kCeCcFenrirZ = -50.0f;
 constexpr float kCeCcMinLaneSeparation = 140.0f;   // authored waypoints never come closer than this
 constexpr float kCeCcMinAltitudeStagger = 18.0f;
+constexpr float kCeCcWaypointArrivalDist = 14.0f;  // advance flagship leg before CCarrierGuide can orbit
+constexpr float kCeCcMarshallArrivalDist = 12.0f;  // advance Marshall escort leg smoothly in deep water
+constexpr float kCeCcPatrolStallSec = 90.0f;       // fallback leg advancement if a flagship stalls
 constexpr float kCeCcSeparationGuardDist = 125.0f; // live guard: re-issue lane orders inside this
+constexpr float kCeCcSeparationResumeMargin = 8.0f; // hysteresis before resuming patrol after guard
+constexpr float kCeCcGuardResumeTimeoutSec = 12.0f; // resume patrol if an immobile hull stays in hysteresis band
 constexpr float kCeCcHardSeparationDist = 112.0f;  // live guard: ease the hulls apart inside this
 constexpr float kCeCcSeparationReissueSec = 1.5f;
 constexpr float kCeCcVictoryHoldSec = 4.0f;        // Fenrir's death plays out before the level ends
@@ -213,22 +218,38 @@ constexpr int kCeCcActCount = 3;
 
 inline const float *CeCarrierClashVenturerWaypoint(int index) {
 	static const float kPts[4][3] = {
-		{180.0f, 262.0f, kCeCcVenturerZ},
-		{168.0f, 296.0f, kCeCcVenturerZ},
-		{190.0f, 310.0f, kCeCcVenturerZ},
-		{188.0f, 250.0f, kCeCcVenturerZ},
+		{184.0f, 236.0f, kCeCcVenturerZ},
+		{170.0f, 342.0f, kCeCcVenturerZ},
+		{186.0f, 238.0f, kCeCcVenturerZ},
+		{172.0f, 344.0f, kCeCcVenturerZ},
 	};
 	return kPts[index & 3];
 }
 
 inline const float *CeCarrierClashFenrirWaypoint(int index) {
 	static const float kPts[4][3] = {
-		{340.0f, 266.0f, kCeCcFenrirZ},
-		{352.0f, 300.0f, kCeCcFenrirZ},
-		{332.0f, 312.0f, kCeCcFenrirZ},
-		{334.0f, 254.0f, kCeCcFenrirZ},
+		{330.0f, 238.0f, kCeCcFenrirZ},
+		{352.0f, 344.0f, kCeCcFenrirZ},
+		{326.0f, 240.0f, kCeCcFenrirZ},
+		{350.0f, 342.0f, kCeCcFenrirZ},
 	};
 	return kPts[index & 3];
+}
+
+inline const float *CeCarrierClashMarshallWaypoint(int marshallSlot, int index) {
+	static const float kSouthLoop[4][3] = {
+		{138.0f, 168.0f, CeCarrierClashWorld::kWaterLevel},
+		{154.0f, 238.0f, CeCarrierClashWorld::kWaterLevel},
+		{156.0f, 178.0f, CeCarrierClashWorld::kWaterLevel},
+		{142.0f, 244.0f, CeCarrierClashWorld::kWaterLevel},
+	};
+	static const float kNorthLoop[4][3] = {
+		{126.0f, 350.0f, CeCarrierClashWorld::kWaterLevel},
+		{152.0f, 272.0f, CeCarrierClashWorld::kWaterLevel},
+		{148.0f, 346.0f, CeCarrierClashWorld::kWaterLevel},
+		{144.0f, 270.0f, CeCarrierClashWorld::kWaterLevel},
+	};
+	return (marshallSlot == 0 ? kSouthLoop : kNorthLoop)[index & 3];
 }
 
 // Battle act for a Fenrir hull percentage: 0 above 75%, then 1, 2, 3 at 75 / 50 / 25.
@@ -333,7 +354,12 @@ class CeCarrierClashDirector {
 	float spawnCooldownSec_;
 	float patrolTimerSec_;
 	int waveNumber_;
-	int patrolWaypointIdx_;
+	int venturerPatrolIdx_;
+	int fenrirPatrolIdx_;
+	bool initialPatrolIssued_;
+	bool patrolInterruptedByGuard_;
+	float venturerPatrolStallSec_;
+	float fenrirPatrolStallSec_;
 	int totalEscortsSpawned_;
 	bool outcomeDeclared_;
 	EscortSlot escorts_[kMaxTrackedEscorts];
@@ -451,7 +477,12 @@ public:
 		spawnCooldownSec_ = 0.0f;
 		patrolTimerSec_ = 0.0f;
 		waveNumber_ = 0;
-		patrolWaypointIdx_ = 0;
+		venturerPatrolIdx_ = 1;
+		fenrirPatrolIdx_ = 1;
+		initialPatrolIssued_ = false;
+		patrolInterruptedByGuard_ = false;
+		venturerPatrolStallSec_ = 0.0f;
+		fenrirPatrolStallSec_ = 0.0f;
 		totalEscortsSpawned_ = 0;
 		outcomeDeclared_ = false;
 		escortCount_ = 0u;
@@ -501,6 +532,8 @@ public:
 	void MarkOutcomeDeclared() { outcomeDeclared_ = true; }
 	int BattleAct() const { return battleAct_; }
 	int SeparationGuardCount() const { return separationGuardCount_; }
+	int VenturerPatrolIndex() const { return venturerPatrolIdx_; }
+	int FenrirPatrolIndex() const { return fenrirPatrolIdx_; }
 	CeCarrierClashWaveCaps EffectiveCaps() const { return CeCarrierClashCapsForAct(caps_, battleAct_); }
 
 	// The phase turns to Victory or Defeat the instant a flagship falls; the level
@@ -635,6 +668,8 @@ public:
 		elapsedSec_ += dt;
 		waveTimerSec_ += dt;
 		patrolTimerSec_ += dt;
+		venturerPatrolStallSec_ += dt;
+		fenrirPatrolStallSec_ += dt;
 		if (spawnCooldownSec_ > 0.0f) {
 			spawnCooldownSec_ -= dt;
 			if (spawnCooldownSec_ < 0.0f) spawnCooldownSec_ = 0.0f;
@@ -652,15 +687,67 @@ public:
 		const CeCarrierClashWaveCaps caps = EffectiveCaps();
 
 		// Broadside patrol loop: the Venturer keeps the West lane, Fenrir the East
-		// lane 20 m higher, never closer than 140 m on any pair of legs.
-		if (patrolTimerSec_ >= caps_.patrolStepSec && venturerAlive_ && fenrirAlive_) {
-			patrolTimerSec_ = 0.0f;
-			const int idx = patrolWaypointIdx_ & 3;
-			++patrolWaypointIdx_;
-			const float *vp = CeCarrierClashVenturerWaypoint(idx);
-			const float *fp = CeCarrierClashFenrirWaypoint(idx);
-			if (outVenturerPatrol) *outVenturerPatrol = {true, vp[0], vp[1], vp[2]};
-			if (outFenrirPatrol) *outFenrirPatrol = {true, fp[0], fp[1], fp[2]};
+		// lane 20 m higher, never closer than 140 m on any pair of legs. Patrol
+		// begins at waypoint 1 (never the spawn coordinate) and advances each ship
+		// independently as it nears its waypoint so CCarrierGuide never orbits.
+		if (venturerAlive_ && fenrirAlive_) {
+			if (!initialPatrolIssued_) {
+				initialPatrolIssued_ = true;
+				patrolTimerSec_ = 0.0f;
+				venturerPatrolStallSec_ = 0.0f;
+				fenrirPatrolStallSec_ = 0.0f;
+				const float *vp = CeCarrierClashVenturerWaypoint(venturerPatrolIdx_);
+				const float *fp = CeCarrierClashFenrirWaypoint(fenrirPatrolIdx_);
+				if (outVenturerPatrol) *outVenturerPatrol = {true, vp[0], vp[1], vp[2]};
+				if (outFenrirPatrol) *outFenrirPatrol = {true, fp[0], fp[1], fp[2]};
+			} else if (positionsKnown_) {
+				if (patrolInterruptedByGuard_ && separationCooldownSec_ <= 0.0f) {
+					const float sepDx = fenrirX_ - venturerX_;
+					const float sepDy = fenrirY_ - venturerY_;
+					const float resumeDist = kCeCcSeparationGuardDist + kCeCcSeparationResumeMargin;
+					if ((sepDx * sepDx + sepDy * sepDy >= resumeDist * resumeDist) ||
+					    (venturerPatrolStallSec_ >= kCeCcGuardResumeTimeoutSec)) {
+						patrolInterruptedByGuard_ = false;
+						venturerPatrolStallSec_ = 0.0f;
+						fenrirPatrolStallSec_ = 0.0f;
+						const float *vp = CeCarrierClashVenturerWaypoint(venturerPatrolIdx_);
+						const float *fp = CeCarrierClashFenrirWaypoint(fenrirPatrolIdx_);
+						if (outVenturerPatrol) *outVenturerPatrol = {true, vp[0], vp[1], vp[2]};
+						if (outFenrirPatrol) *outFenrirPatrol = {true, fp[0], fp[1], fp[2]};
+					}
+				}
+				if (!patrolInterruptedByGuard_) {
+					const float *curV = CeCarrierClashVenturerWaypoint(venturerPatrolIdx_);
+					const float vdx = venturerX_ - curV[0];
+					const float vdy = venturerY_ - curV[1];
+					if ((vdx * vdx + vdy * vdy < kCeCcWaypointArrivalDist * kCeCcWaypointArrivalDist) ||
+					    (venturerPatrolStallSec_ >= kCeCcPatrolStallSec)) {
+						venturerPatrolIdx_ = (venturerPatrolIdx_ + 1) & 3;
+						venturerPatrolStallSec_ = 0.0f;
+						const float *vp = CeCarrierClashVenturerWaypoint(venturerPatrolIdx_);
+						if (outVenturerPatrol) *outVenturerPatrol = {true, vp[0], vp[1], vp[2]};
+					}
+
+					const float *curF = CeCarrierClashFenrirWaypoint(fenrirPatrolIdx_);
+					const float fdx = fenrirX_ - curF[0];
+					const float fdy = fenrirY_ - curF[1];
+					if ((fdx * fdx + fdy * fdy < kCeCcWaypointArrivalDist * kCeCcWaypointArrivalDist) ||
+					    (fenrirPatrolStallSec_ >= kCeCcPatrolStallSec)) {
+						fenrirPatrolIdx_ = (fenrirPatrolIdx_ + 1) & 3;
+						fenrirPatrolStallSec_ = 0.0f;
+						const float *fp = CeCarrierClashFenrirWaypoint(fenrirPatrolIdx_);
+						if (outFenrirPatrol) *outFenrirPatrol = {true, fp[0], fp[1], fp[2]};
+					}
+				}
+			} else if (patrolTimerSec_ >= caps_.patrolStepSec) {
+				patrolTimerSec_ = 0.0f;
+				venturerPatrolIdx_ = (venturerPatrolIdx_ + 1) & 3;
+				fenrirPatrolIdx_ = (fenrirPatrolIdx_ + 1) & 3;
+				const float *vp = CeCarrierClashVenturerWaypoint(venturerPatrolIdx_);
+				const float *fp = CeCarrierClashFenrirWaypoint(fenrirPatrolIdx_);
+				if (outVenturerPatrol) *outVenturerPatrol = {true, vp[0], vp[1], vp[2]};
+				if (outFenrirPatrol) *outFenrirPatrol = {true, fp[0], fp[1], fp[2]};
+			}
 		}
 
 		// Live separation guard. A pursuit or a wide turn can still bring the hulls
@@ -685,6 +772,9 @@ public:
 				if (outFenrirPatrol) *outFenrirPatrol = {true, kCeCcEastLaneCentreX, fy, kCeCcFenrirZ};
 				separationCooldownSec_ = kCeCcSeparationReissueSec;
 				patrolTimerSec_ = 0.0f; // let the ships reach their lanes before the next leg
+				patrolInterruptedByGuard_ = true;
+				venturerPatrolStallSec_ = 0.0f;
+				fenrirPatrolStallSec_ = 0.0f;
 				++separationGuardCount_;
 			}
 		}

@@ -62,8 +62,10 @@ constexpr unsigned kDirectoryAtlasWidth  = 512u;
 constexpr unsigned kDirectoryAtlasHeight = 512u;
 constexpr unsigned kDirectoryMapHeight   = 384u;
 constexpr unsigned kAtlasMipLevels       = 4u;
+constexpr unsigned kCoastalTexWidth      = 512u;
+constexpr unsigned kCoastalTexHeight     = 256u;
 
-// Upload all embedded architectural textures and bake signage/directory atlases into managed D3D9 textures.
+// Upload all embedded architectural textures and bake signage/directory/coastal textures into managed D3D9 textures.
 // Missing or failed uploads leave their slot null so callers keep plain-colour fallback.
 void LoadAll(IDirect3DDevice9 *device);
 void ReleaseAll();
@@ -72,17 +74,20 @@ const char *Name(CeMuseumTexId id);
 
 IDirect3DTexture9 *GetPortalSignAtlas();
 IDirect3DTexture9 *GetDirectoryAtlas();
+IDirect3DTexture9 *GetCoastalTerrainTex();
 const char *PortalSignLabel(CeMuseumPortalSignId id);
 const char *DirectoryButtonLabel(CeMuseumDirButtonId id);
 CeMuseumAtlasUv PortalSignUv(CeMuseumPortalSignId id);
 CeMuseumAtlasUv DirectoryMapUv();
 CeMuseumAtlasUv DirectoryButtonUv(CeMuseumDirButtonId id);
 
-// Pure CPU rasterization & per-cell mipmap downsampling (0xAARRGGBB top-down row-major) shared by runtime and host tests.
+// Pure CPU rasterization & mipmap downsampling (0xAARRGGBB top-down row-major) shared by runtime and host tests.
 void BakePortalSignAtlasRgba(unsigned int *outArgb);
 void BakeDirectoryAtlasRgba(unsigned int *outArgb);
+void BakeCoastalTerrainRgba(unsigned int *outArgb);
 void DownsamplePortalSignAtlasLevel(const unsigned int *baseArgb, unsigned level, unsigned int *outArgb);
 void DownsampleDirectoryAtlasLevel(const unsigned int *baseArgb, unsigned level, unsigned int *outArgb);
+void DownsampleCoastalTerrainLevel(const unsigned int *baseArgb, unsigned level, unsigned int *outArgb);
 } // namespace CeMuseumTextures
 
 #endif

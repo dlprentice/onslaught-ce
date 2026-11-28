@@ -1344,12 +1344,14 @@ void DrawNote()
 // sprite; the live view draws only through the device, so its shape is drawn here in rows, as a sprite of it would be.)
 bool StrategicLive();			// the live view is open (below)
 bool UnitHasArmedTarget();		// per-unit order waiting for a target click (below)
+DWORD StrategicCursorOverride();	// red when hovering a hostile target, cyan when patrol is armed, else 0
 int gHudFollowSquad = -1;
 void DrawCursor()
 {
 	if (StrategicLive() && !gLiveShown) return;		// the live view's pointer shows once the mouse has moved (after a reopen it would sit in a corner)
 	const float p = L.s > 1.f ? L.s : 1.f, x = float(MOUSE_X), y = float(MOUSE_Y);
-	const DWORD fill = (gArmed || UnitHasArmedTarget()) ? kFocus : 0xffffffff;
+	const DWORD customCol = StrategicLive() ? StrategicCursorOverride() : 0u;
+	const DWORD fill = customCol ? customCol : ((gArmed || UnitHasArmedTarget()) ? kFocus : 0xffffffff);
 	const int rows = 14;
 	for (int r = 0; r < rows; ++r)
 	{
@@ -1479,11 +1481,12 @@ bool Order(int verb, float wx, float wy, CeCmdVoiceCue voiceOverride = CE_VOICE_
 		                          verb == CE_CMD_FALLBACK ? CE_VOICE_FALLBACK : CE_VOICE_CANCEL;
 		CeCmdVoicePlay(cue, gOrderNs);
 	}
-	static const char *const one[] = {"", "Moving.", "Advancing.", "Holding.", "Falling back.", "Released."};
-	static const char *const several[] = {"", "moving", "advancing", "holding", "falling back", "released"};
+	static const char *const one[] = {"", "Moving.", "Advancing.", "Holding.", "Falling back.", "Released.", "Focusing fire.", "Patrolling.", "Packing and moving."};
+	static const char *const several[] = {"", "moving", "advancing", "holding", "falling back", "released", "focusing fire", "patrolling", "packing and moving"};
+	const int vi = (verb >= 0 && verb < int(sizeof(one) / sizeof(one[0]))) ? verb : 0;
 	char text[112];
-	if (given == 1) snprintf(text, sizeof(text), "%s", one[verb]);
-	else snprintf(text, sizeof(text), "%d squads %s.", given, several[verb]);
+	if (given == 1) snprintf(text, sizeof(text), "%s", one[vi]);
+	else snprintf(text, sizeof(text), "%d squads %s.", given, several[vi]);
 	if (refused && !already) snprintf(text + strlen(text), sizeof(text) - strlen(text), " %s", refusal);
 	Note(text);
 	return true;
@@ -1676,6 +1679,8 @@ void DumpWorld(const char *when)
 
 
 // CE_STRATEGIC_CAMERA_BEGIN: this complete block is exercised with authored consumers.
+#define CE_CMDMAP_STRATEGIC_TU 1
+extern "C" bool PortCeLivingSandboxNodeInfo(int idx, float *x, float *y, float *control, int *owner, const char **name) __attribute__((weak));
 void Close();
 void Open(bool strategic = false);
 bool StrategicTrap(WORD key, int event);
@@ -1782,6 +1787,23 @@ void UnitPointerObserve();
 
 int gStrategicWheel = 0;
 int gStrategicClickOrder = CE_CMD_ADVANCE;
+bool gPatrolArmed = false;
+bool gRallyArmed = false;
+
+// Live hostile table for 3D target picking & focus-fire reticles.
+static constexpr int kMaxHostiles = 256;
+CeCmdHostile gHostiles[kMaxHostiles];
+int gHostileCount = 0;
+CeEntityHandle gHoverHostile = kCeEntityHandleInvalid;
+
+// Live 3D Tactical Minimap inset state (ON by default in 3D Commander View, toggled with N).
+bool gMinimapVisible = true;
+bool gMinimapDragging = false;
+CeCmdMinimapLayout gMinimapLayout = {};
+uint32_t gMinimapTerrain[kCeMinimapGrid * kCeMinimapGrid] = {};
+int gMinimapTerrainLevel = -1;
+std::uint64_t gMinimapTerrainHash = 0;
+float gMinimapBoundsX0 = 0.f, gMinimapBoundsY0 = 0.f, gMinimapBoundsX1 = 0.f, gMinimapBoundsY1 = 0.f;
 
 // The view the live picture was last drawn with: the pointer picks from it. It is the Commander's own record (no world-view capture of the game's
 // render serves this view: there is no render of the game's from this camera). Refused once it is older than a Present, from another entry into
@@ -1809,8 +1831,20 @@ void StrategicUiPrepare() {
     gStrategicUi.bottom = float(L.h);
     gStrategicUi.hasDialogue = CeHudReservationRead(gStrategicViewSession,
         gStrategicUi.present, L.w, L.h, &gStrategicUi.dialogue);
-    if (gStrategicUi.hasDialogue)
-        gStrategicUi.bottom = (std::max)(0.0f, gStrategicUi.dialogue.top - 8.0f * L.s);
+    if (gStrategicUi.hasDialogue) {
+        // Retail CMessageBox::RenderBattleLinePulse shifts its circular officer portrait quad up by -16
+        // virtual pixels of masked transparent padding above the visible portrait rim (~L.h - 112*L.s).
+        // When actual retail dialogue quads are present (inset from the left edge), trim that invisible
+        // portrait overhang and avoid double-subtracting CeCmdHudComputeLayout's dlgGap so the Commander
+        // dock hugs ~9-12 px cleanly above the visible portrait / subtitle capsule.
+        float visibleTop = gStrategicUi.dialogue.top;
+        if (gStrategicUi.dialogue.left > float(L.w) * 0.10f) {
+            const float portraitRimTop = float(L.h) - 112.0f * L.s;
+            if (visibleTop < portraitRimTop)
+                visibleTop = (std::min)(portraitRimTop, visibleTop + 20.0f * L.s);
+        }
+        gStrategicUi.bottom = (std::max)(0.0f, visibleTop - 2.0f * L.s);
+    }
     gStrategicUi.valid = true;
 }
 
@@ -2009,7 +2043,12 @@ void BuildRtsHudModel(char* summaryOut, unsigned summaryRoom) {
         pl.armourRatio = CeCmdHudArmourRatio(gUnitNative[i].life, gUnitNative[i].maxLife, 1, 1);
         CeCmdUnitOrderView ov = {};
         if (CeCmdUnitOrderRead(gUnitNative[i].key, &ov) && ov.owned) {
-            if (ov.order == CE_UNIT_ORDER_MOVE) { snprintf(pl.orderBadge, sizeof(pl.orderBadge), "MOVE"); pl.orderTone = CE_TONE_ACTIVE; }
+            if (ov.followBe) { snprintf(pl.orderBadge, sizeof(pl.orderBadge), "FOLLOW"); pl.orderTone = CE_TONE_ACTIVE; }
+            else if (ov.order == CE_UNIT_ORDER_ATTACK) { snprintf(pl.orderBadge, sizeof(pl.orderBadge), "FOCUS"); pl.orderTone = CE_TONE_ALERT; }
+            else if (ov.order == CE_UNIT_ORDER_PATROL) { snprintf(pl.orderBadge, sizeof(pl.orderBadge), "PATROL"); pl.orderTone = CE_TONE_ACTIVE; }
+            else if (ov.order == CE_UNIT_ORDER_ADVANCE) { snprintf(pl.orderBadge, sizeof(pl.orderBadge), "ATTACK"); pl.orderTone = CE_TONE_ACTIVE; }
+            else if (ov.order == CE_UNIT_ORDER_FALLBACK) { snprintf(pl.orderBadge, sizeof(pl.orderBadge), "FALLBACK"); pl.orderTone = CE_TONE_ACTIVE; }
+            else if (ov.order == CE_UNIT_ORDER_MOVE) { snprintf(pl.orderBadge, sizeof(pl.orderBadge), "MOVE"); pl.orderTone = CE_TONE_ACTIVE; }
             else if (ov.order == CE_UNIT_ORDER_HOLD) { snprintf(pl.orderBadge, sizeof(pl.orderBadge), "HOLD"); pl.orderTone = CE_TONE_HOLD; }
             else { snprintf(pl.orderBadge, sizeof(pl.orderBadge), "AI"); pl.orderTone = CE_TONE_NEUTRAL; }
         } else {
@@ -2041,7 +2080,10 @@ void BuildRtsHudModel(char* summaryOut, unsigned summaryRoom) {
         pl.worldX = s.x;
         pl.worldY = s.y;
         if (s.stage == CE_FACTORY_QUEUED) {
-            snprintf(pl.orderBadge, sizeof(pl.orderBadge), "BUILD %d%%", s.percent);
+            if (s.queueCount > 1)
+                snprintf(pl.orderBadge, sizeof(pl.orderBadge), "Q%d %d%%", s.queueCount, s.percent);
+            else
+                snprintf(pl.orderBadge, sizeof(pl.orderBadge), "BUILD %d%%", s.percent);
             pl.orderTone = CE_TONE_ACTIVE;
             pl.isBuilding = true;
             pl.buildPercent = s.percent;
@@ -2096,8 +2138,11 @@ void BuildRtsHudModel(char* summaryOut, unsigned summaryRoom) {
             pl.worldY = sq.y;
             if (sq.outcome == CE_OUT_FIGHTING) { snprintf(pl.orderBadge, sizeof(pl.orderBadge), "FIGHT"); pl.orderTone = CE_TONE_ALERT; }
             else if (sq.outcome == CE_OUT_STUCK) { snprintf(pl.orderBadge, sizeof(pl.orderBadge), "STUCK"); pl.orderTone = CE_TONE_ALERT; }
+            else if (sq.followBe || (sq.verb == CE_CMD_ADVANCE && gHudFollowSquad == sq.ordinal && !sq.arrived)) { snprintf(pl.orderBadge, sizeof(pl.orderBadge), "FOLLOW"); pl.orderTone = CE_TONE_ACTIVE; }
+            else if (sq.verb == CE_CMD_ATTACK_TARGET) { snprintf(pl.orderBadge, sizeof(pl.orderBadge), "FOCUS"); pl.orderTone = CE_TONE_ALERT; }
+            else if (sq.verb == CE_CMD_PATROL) { snprintf(pl.orderBadge, sizeof(pl.orderBadge), "PATROL"); pl.orderTone = CE_TONE_ACTIVE; }
+            else if (sq.verb == CE_CMD_PACK_MOVE) { snprintf(pl.orderBadge, sizeof(pl.orderBadge), "PACK MV"); pl.orderTone = CE_TONE_ACTIVE; }
             else if (sq.outcome == CE_OUT_ARRIVED) { snprintf(pl.orderBadge, sizeof(pl.orderBadge), "ARRIVED"); pl.orderTone = CE_TONE_HOLD; }
-            else if (sq.verb == CE_CMD_ADVANCE && gHudFollowSquad == sq.ordinal && !sq.arrived) { snprintf(pl.orderBadge, sizeof(pl.orderBadge), "FOLLOW"); pl.orderTone = CE_TONE_ACTIVE; }
             else if (sq.verb == CE_CMD_ADVANCE) { snprintf(pl.orderBadge, sizeof(pl.orderBadge), "ATTACK"); pl.orderTone = CE_TONE_ACTIVE; }
             else if (sq.verb == CE_CMD_MOVE) { snprintf(pl.orderBadge, sizeof(pl.orderBadge), "MOVE"); pl.orderTone = CE_TONE_ACTIVE; }
             else if (sq.verb == CE_CMD_HOLD) { snprintf(pl.orderBadge, sizeof(pl.orderBadge), "HOLD"); pl.orderTone = CE_TONE_HOLD; }
@@ -2105,6 +2150,40 @@ void BuildRtsHudModel(char* summaryOut, unsigned summaryRoom) {
             else if (!sq.commandable) { snprintf(pl.orderBadge, sizeof(pl.orderBadge), "SCRIPT"); pl.orderTone = CE_TONE_NEUTRAL; }
             else { snprintf(pl.orderBadge, sizeof(pl.orderBadge), "AI"); pl.orderTone = CE_TONE_NEUTRAL; }
         }
+    }
+    // 4. Standalone squadless friendly units (not already listed as selected above) so solo units appear in FORCES too.
+    int soloUnits = 0;
+    for (int i = 0; i < gUnitNativeCount && gHudPlacardCount < kCeHudMaxPlacards; ++i) {
+        const CeCmdUnitSnapshot& u = gUnitNative[i];
+        if (!u.friendly || u.ordinal >= 0 || gUnitUi.IsSelected(u.key)) continue;
+        ++soloUnits;
+        CeCmdPlacard& pl = gHudPlacards[gHudPlacardCount++];
+        pl = CeCmdPlacard{};
+        pl.kind = CE_PLACARD_UNIT;
+        pl.id = int(u.key.id);
+        pl.hasValidId = true;
+        snprintf(pl.name, sizeof(pl.name), "%s", u.name);
+        CeCmdHudShortName(u.name, false, false, pl.shortName, sizeof(pl.shortName));
+        pl.count = 1;
+        pl.armourRatio = CeCmdHudArmourRatio(u.life, u.maxLife, 1, 1);
+        CeCmdUnitOrderView ov = {};
+        if (CeCmdUnitOrderRead(u.key, &ov) && ov.owned) {
+            if (ov.followBe) { snprintf(pl.orderBadge, sizeof(pl.orderBadge), "FOLLOW"); pl.orderTone = CE_TONE_ACTIVE; }
+            else if (ov.order == CE_UNIT_ORDER_ATTACK) { snprintf(pl.orderBadge, sizeof(pl.orderBadge), "FOCUS"); pl.orderTone = CE_TONE_ALERT; }
+            else if (ov.order == CE_UNIT_ORDER_PATROL) { snprintf(pl.orderBadge, sizeof(pl.orderBadge), "PATROL"); pl.orderTone = CE_TONE_ACTIVE; }
+            else if (ov.order == CE_UNIT_ORDER_ADVANCE) { snprintf(pl.orderBadge, sizeof(pl.orderBadge), "ATTACK"); pl.orderTone = CE_TONE_ACTIVE; }
+            else if (ov.order == CE_UNIT_ORDER_MOVE) { snprintf(pl.orderBadge, sizeof(pl.orderBadge), "MOVE"); pl.orderTone = CE_TONE_ACTIVE; }
+            else if (ov.order == CE_UNIT_ORDER_HOLD) { snprintf(pl.orderBadge, sizeof(pl.orderBadge), "HOLD"); pl.orderTone = CE_TONE_HOLD; }
+            else { snprintf(pl.orderBadge, sizeof(pl.orderBadge), "AI"); pl.orderTone = CE_TONE_NEUTRAL; }
+        } else {
+            snprintf(pl.orderBadge, sizeof(pl.orderBadge), "AI");
+            pl.orderTone = CE_TONE_NEUTRAL;
+        }
+        pl.groupTag = UnitGroupTag(u.key);
+        pl.selected = false;
+        pl.commandable = u.commandable;
+        pl.worldX = u.position[0];
+        pl.worldY = u.position[1];
     }
     // Number duplicate squad labels ("Muspell Tanks 1", "Muspell Tanks 2", "Gun Walkers 1", ...)
     // so every squad card in the bottom bar is immediately distinguishable.
@@ -2135,9 +2214,16 @@ void BuildRtsHudModel(char* summaryOut, unsigned summaryRoom) {
     if (summaryOut && summaryRoom > 0) {
         if (selUnits > 0)
             snprintf(summaryOut, summaryRoom, "%d unit%s selected", selUnits, selUnits == 1 ? "" : "s");
+        else if (structCount > 0 && soloUnits > 0)
+            snprintf(summaryOut, summaryRoom, "%d squad%s  %d factor%s  %d solo",
+                     friendlySquads, friendlySquads == 1 ? "" : "s",
+                     structCount, structCount == 1 ? "y" : "ies", soloUnits);
         else if (structCount > 0)
             snprintf(summaryOut, summaryRoom, "%d squad%s  %d factor%s", friendlySquads, friendlySquads == 1 ? "" : "s",
                      structCount, structCount == 1 ? "y" : "ies");
+        else if (soloUnits > 0)
+            snprintf(summaryOut, summaryRoom, "%d squad%s  %d solo",
+                     friendlySquads, friendlySquads == 1 ? "" : "s", soloUnits);
         else
             snprintf(summaryOut, summaryRoom, "%d squad%s", friendlySquads, friendlySquads == 1 ? "" : "s");
         if (gUnitHiddenCount > 0) {
@@ -2200,40 +2286,72 @@ void BuildRtsHudModel(char* summaryOut, unsigned summaryRoom) {
             else
                 snprintf(gHudCard.subtitle, sizeof(gHudCard.subtitle), "Factory offline");
         }
-        const bool busy = selStruct.stage == CE_FACTORY_QUEUED || selStruct.stage == CE_FACTORY_LAUNCHING ||
-                          (selStruct.isExercise && selStruct.stage == CE_FACTORY_READY);
+        const bool exerciseBusy = selStruct.isExercise &&
+            (selStruct.stage == CE_FACTORY_QUEUED || selStruct.stage == CE_FACTORY_LAUNCHING || selStruct.stage == CE_FACTORY_READY);
+        const bool queueFull = selStruct.queueCount >= kCeMaxStructureQueue;
+        gHudCard.hasRally = selStruct.hasRally;
+        gHudCard.queueCount = selStruct.queueCount < kCeHudQueueSlots ? selStruct.queueCount : kCeHudQueueSlots;
+        for (int q = 0; q < gHudCard.queueCount; ++q) {
+            const int opt = selStruct.queueOptions[q];
+            const char* rawName = (opt >= 0 && opt < selStruct.optionCount) ? selStruct.options[opt].unitName : "Unit";
+            CeCmdHudShortName(rawName, false, false, gHudCard.queueLabels[q], sizeof(gHudCard.queueLabels[q]));
+        }
+        if (selStruct.hasRally && !gHudCard.showProgress && gHudCard.subtitle[0]) {
+            const size_t used = strlen(gHudCard.subtitle);
+            if (used + 16 < sizeof(gHudCard.subtitle))
+                snprintf(gHudCard.subtitle + used, sizeof(gHudCard.subtitle) - used, "  Rally set");
+        }
+        static const char* const kBuildHotkeys[4] = {"U", "I", "O", "K"};
         for (int k = 0; k < selStruct.optionCount && k < 4; ++k) {
             CeCmdCardButton& b = gHudCard.buttons[k];
             b.action = CeCmdCardAction(CE_CARD_BUILD_0 + k);
-            char unitShort[14];
+            char unitShort[20];
             CeCmdHudShortName(selStruct.options[k].unitName, false, false, unitShort, sizeof(unitShort));
-            snprintf(b.label, sizeof(b.label), "Build %s", unitShort);
-            snprintf(b.hotkey, sizeof(b.hotkey), k == 0 ? "U" : "");
-            b.enabled = !busy && selStruct.options[k].ready;
+            // Trim trailing " Tank" / " Jeep" on compact 4-column factory buttons so "Sabre Tank" renders as "Sabre" without clipping.
+            const size_t ulen = strlen(unitShort);
+            if (ulen > 8 && strcmp(unitShort + ulen - 5, " Tank") == 0) unitShort[ulen - 5] = 0;
+            else if (ulen > 8 && strcmp(unitShort + ulen - 5, " Jeep") == 0) unitShort[ulen - 5] = 0;
+            snprintf(b.label, sizeof(b.label), "%s", unitShort);
+            snprintf(b.hotkey, sizeof(b.hotkey), "%s", kBuildHotkeys[k]);
+            const bool stockOk = selStruct.options[k].remaining < 0 || selStruct.options[k].queuedCount < selStruct.options[k].remaining;
+            b.enabled = selStruct.isExercise ? (!exerciseBusy && selStruct.options[k].ready)
+                                             : (!queueFull && selStruct.options[k].enabled && stockOk);
             b.active = (selStruct.stage == CE_FACTORY_QUEUED || selStruct.stage == CE_FACTORY_LAUNCHING) && selStruct.queuedOption == k;
+            b.badgeCount = selStruct.options[k].queuedCount;
         }
         if (selStruct.isExercise && selStruct.stage == CE_FACTORY_READY) {
             const int delOrd = CeCmdDeliveredSquad();
             gHudCard.buttons[4].action = CE_CARD_SELECT_DELIVERED;
-            snprintf(gHudCard.buttons[4].label, sizeof(gHudCard.buttons[4].label), "Select Tank");
+            snprintf(gHudCard.buttons[4].label, sizeof(gHudCard.buttons[4].label), "Select");
             gHudCard.buttons[4].enabled = delOrd >= 0;
             gHudCard.buttons[5].action = CE_CARD_TAKE_DELIVERED;
-            snprintf(gHudCard.buttons[5].label, sizeof(gHudCard.buttons[5].label), "Take Ctrl");
+            snprintf(gHudCard.buttons[5].label, sizeof(gHudCard.buttons[5].label), "Pilot");
             snprintf(gHudCard.buttons[5].hotkey, sizeof(gHudCard.buttons[5].hotkey), "Ent");
             gHudCard.buttons[5].enabled = delOrd >= 0 && CePlayUnitCanTakeDelivery();
+            gHudCard.buttons[6].action = CE_CARD_RALLY;
+            snprintf(gHudCard.buttons[6].label, sizeof(gHudCard.buttons[6].label), "Rally");
+            snprintf(gHudCard.buttons[6].hotkey, sizeof(gHudCard.buttons[6].hotkey), "RMB");
+            gHudCard.buttons[6].enabled = true;
+            gHudCard.buttons[6].active = gRallyArmed || selStruct.hasRally;
         } else {
+            gHudCard.buttons[4].action = CE_CARD_RALLY;
+            snprintf(gHudCard.buttons[4].label, sizeof(gHudCard.buttons[4].label), "Rally");
+            snprintf(gHudCard.buttons[4].hotkey, sizeof(gHudCard.buttons[4].hotkey), "RMB");
+            gHudCard.buttons[4].enabled = true;
+            gHudCard.buttons[4].active = gRallyArmed || selStruct.hasRally;
             gHudCard.buttons[5].action = CE_CARD_CANCEL_BUILD;
             snprintf(gHudCard.buttons[5].label, sizeof(gHudCard.buttons[5].label), "Cancel");
             gHudCard.buttons[5].hotkey[0] = 0;
-            gHudCard.buttons[5].enabled = selStruct.stage == CE_FACTORY_QUEUED;
+            gHudCard.buttons[5].enabled = selStruct.stage == CE_FACTORY_QUEUED || selStruct.queueCount > 0;
         }
         return;
     }
 
     // Unit or Squad Command Card
     const CeCmdSquad* sq = ByOrdinal(gSelected);
-    bool canMove = false, canAttack = false, canHold = false, canFollow = false, canTake = false, canReturn = false;
-    bool armedMove = false, armedAttack = false;
+    bool canMove = false, canAttack = false, canPatrol = false, canHold = false;
+    bool canFollow = false, canTake = false, canReturn = false, canFallback = false;
+    bool armedMove = false, armedAttack = false, followActive = false;
     if (selUnits > 0) {
         gHudCard.hasSelection = true;
         gHudCard.isMulti = selUnits > 1;
@@ -2246,16 +2364,34 @@ void BuildRtsHudModel(char* summaryOut, unsigned summaryRoom) {
             if (gUnitNative[i].life > 0.f) lifeSum += gUnitNative[i].life;
             if (gUnitNative[i].maxLife > 0.f) maxSum += gUnitNative[i].maxLife;
             const CeCmdSquad* usq = ByOrdinal(gUnitNative[i].ordinal);
-            const bool deploys = (usq && usq->deploys) || strstr(gUnitNative[i].name, "Artillery") != NULL;
-            if (gUnitNative[i].commandable && gUnitNative[i].groundPoint) {
-                canHold = true;
-                if (!deploys) { canMove = true; canFollow = true; }
+            const bool deploys = gUnitNative[i].deploys || (usq && usq->deploys) || strstr(gUnitNative[i].name, "Artillery") != NULL;
+            const bool mobile = gUnitNative[i].groundPoint || gUnitNative[i].airUnit || gUnitNative[i].navalUnit;
+            if (gUnitNative[i].commandable) {
+                if (mobile) {
+                    canHold = true;
+                    canMove = true;
+                    canAttack = true;
+                    canFallback = true;
+                    if (!deploys) { canFollow = true; canPatrol = true; }
+                } else if (gUnitNative[i].turretUnit) {
+                    canHold = true;
+                    canAttack = true;
+                }
             }
-            if (gUnitNative[i].orderOwned) { ++ownedCount; canReturn = true; }
-            if (UnitWholeSquad(gUnitNative[i].ordinal)) {
-                if (usq && !usq->deploys) { canMove = true; canAttack = true; canFollow = true; }
-                if (usq) canHold = true;
-                if (usq && usq->verb != CE_CMD_NONE) canReturn = true;
+            if (gUnitNative[i].orderOwned) {
+                ++ownedCount;
+                canReturn = true;
+                CeCmdUnitOrderView ov = {};
+                if (CeCmdUnitOrderRead(gUnitNative[i].key, &ov) && ov.followBe) followActive = true;
+            }
+            if (usq && UnitWholeSquad(gUnitNative[i].ordinal)) {
+                canHold = true;
+                canMove = true;
+                canAttack = true;
+                canFallback = true;
+                if (!usq->deploys) { canFollow = true; canPatrol = true; }
+                if (usq->verb != CE_CMD_NONE) canReturn = true;
+                if (usq->followBe) followActive = true;
             }
         }
         gHudCard.hasArmour = true;
@@ -2264,8 +2400,15 @@ void BuildRtsHudModel(char* summaryOut, unsigned summaryRoom) {
             CeCmdHudShortName(firstUnit->name, false, false, gHudCard.title, sizeof(gHudCard.title));
             CeCmdUnitOrderView ov = {};
             const char* ordStr = "AI";
-            if (CeCmdUnitOrderRead(firstUnit->key, &ov) && ov.owned)
-                ordStr = ov.order == CE_UNIT_ORDER_MOVE ? "Moving" : ov.order == CE_UNIT_ORDER_HOLD ? "Holding" : "AI";
+            if (CeCmdUnitOrderRead(firstUnit->key, &ov) && ov.owned) {
+                ordStr = ov.followBe ? "Following BE" :
+                         ov.order == CE_UNIT_ORDER_ATTACK ? "Focus Fire" :
+                         ov.order == CE_UNIT_ORDER_PATROL ? "Patrolling" :
+                         ov.order == CE_UNIT_ORDER_ADVANCE ? "Attack-Move" :
+                         ov.order == CE_UNIT_ORDER_FALLBACK ? "Falling Back" :
+                         ov.order == CE_UNIT_ORDER_MOVE ? "Moving" :
+                         ov.order == CE_UNIT_ORDER_HOLD ? "Holding" : "AI";
+            }
             snprintf(gHudCard.subtitle, sizeof(gHudCard.subtitle), "Order: %s", ordStr);
             struct TakeCheck { const char* reason; } chk = {};
             canTake = CeCmdUnitVisit(firstUnit->key, [](CUnit* unit, int number, void* user) -> bool {
@@ -2273,33 +2416,49 @@ void BuildRtsHudModel(char* summaryOut, unsigned summaryRoom) {
                 return CePlayUnitCanTakeSelection(CePlayUnitSelectionWorld(), unit, number, &c->reason);
             }, &chk);
         } else {
-            snprintf(gHudCard.title, sizeof(gHudCard.title), "%d Units Selected", selUnits);
-            snprintf(gHudCard.subtitle, sizeof(gHudCard.subtitle), ownedCount ? "Order: Active" : "Order: Squad AI");
+            snprintf(gHudCard.title, sizeof(gHudCard.title), "Units Selected");
+            snprintf(gHudCard.countBadge, sizeof(gHudCard.countBadge), "x%d", selUnits);
+            snprintf(gHudCard.subtitle, sizeof(gHudCard.subtitle), followActive ? "Order: Following BE" : (ownedCount ? "Order: Active" : "Order: Squad AI"));
         }
         UnitPanel::Action armedAct = UnitPanel::Action::Move;
         if (gUnitUi.ArmedAction(&armedAct)) {
             armedMove = armedAct == UnitPanel::Action::Move;
             armedAttack = armedAct == UnitPanel::Action::Advance;
         }
+        if (gArmed && gStrategicClickOrder == CE_CMD_ADVANCE) armedAttack = true;
+        if (gArmed && gStrategicClickOrder == CE_CMD_MOVE) armedMove = true;
     } else if (sq) {
         gHudCard.hasSelection = true;
         gHudCard.isMulti = gSel.n > 1;
         gHudCard.hasArmour = true;
         gHudCard.armourRatio = CeCmdHudArmourRatio(sq->life, sq->maxLife, sq->members, sq->peak);
+        snprintf(gHudCard.title, sizeof(gHudCard.title), "%s",
+                 sq->unit[0] ? sq->unit : (sq->vehicles ? "Vehicles" : "Infantry"));
         if (gSel.n > 1)
-            snprintf(gHudCard.title, sizeof(gHudCard.title), "%.24s   %d units +%d", sq->unit[0] ? sq->unit : "Squad", sq->members, gSel.n - 1);
+            snprintf(gHudCard.countBadge, sizeof(gHudCard.countBadge), "x%d +%d", sq->members, gSel.n - 1);
         else
-            snprintf(gHudCard.title, sizeof(gHudCard.title), "%.28s   %d unit%s", sq->unit[0] ? sq->unit : (sq->vehicles ? "Vehicles" : "Infantry"), sq->members, sq->members == 1 ? "" : "s");
-        snprintf(gHudCard.subtitle, sizeof(gHudCard.subtitle), "Order: %s%s", OrderName(*sq), sq->deploys ? "   Hold only" : "");
-        canMove = !sq->deploys;
-        canAttack = !sq->deploys;
+            snprintf(gHudCard.countBadge, sizeof(gHudCard.countBadge), "x%d", sq->members);
+        const char* sqOrd = sq->followBe ? "Following BE" :
+                            sq->verb == CE_CMD_ATTACK_TARGET ? "Focus Fire" :
+                            sq->verb == CE_CMD_PATROL ? "Patrolling" :
+                            sq->verb == CE_CMD_PACK_MOVE ? "Pack-Moving" : OrderName(*sq);
+        snprintf(gHudCard.subtitle, sizeof(gHudCard.subtitle), "Order: %s%s", sqOrd, sq->deploys ? "   Pack-move / Hold" : "");
+        canMove = true;
+        canAttack = true;
+        canPatrol = !sq->deploys;
         canHold = true;
         canFollow = !sq->deploys;
+        canFallback = true;
         canTake = CanTakeSelectedSquadUnit(NULL);
         canReturn = sq->verb != CE_CMD_NONE;
-        if (!canReturn) {
+        followActive = sq->followBe;
+        if (!canReturn || !followActive || !canPatrol) {
             for (int i = 0; i < gSel.n; ++i)
-                if (const CeCmdSquad* ms = ByOrdinal(gSel.ids[i])) if (ms->verb != CE_CMD_NONE) canReturn = true;
+                if (const CeCmdSquad* ms = ByOrdinal(gSel.ids[i])) {
+                    if (ms->verb != CE_CMD_NONE) canReturn = true;
+                    if (ms->followBe) followActive = true;
+                    if (!ms->deploys) canPatrol = true;
+                }
         }
         armedMove = gArmed && gStrategicClickOrder == CE_CMD_MOVE;
         armedAttack = gArmed && gStrategicClickOrder == CE_CMD_ADVANCE;
@@ -2310,12 +2469,14 @@ void BuildRtsHudModel(char* summaryOut, unsigned summaryRoom) {
 
     static const char* const labels[] = {"Move", "Advance", "Hold", "Fall Back"};
     (void)labels;
-    gHudCard.buttons[0] = {CE_CARD_MOVE,         "Move",      "RMB", canMove,   armedMove};
-    gHudCard.buttons[1] = {CE_CARD_ATTACK,       "Attack",    "G",   canAttack, armedAttack};
-    gHudCard.buttons[2] = {CE_CARD_HOLD,         "Hold",      "H",   canHold,   false};
-    gHudCard.buttons[3] = {CE_CARD_FOLLOW_BE,    "Follow BE", "Spc", canFollow, false};
-    gHudCard.buttons[4] = {CE_CARD_TAKE_CONTROL, "Take Ctrl", "Ent", canTake,   false};
-    gHudCard.buttons[5] = {CE_CARD_RETURN_AI,    "Return AI", "Del", canReturn, false};
+    gHudCard.buttons[0] = {CE_CARD_MOVE,         "Move",      "RMB", canMove,     armedMove,    0};
+    gHudCard.buttons[1] = {CE_CARD_ATTACK,       "Attack",    "G",   canAttack,   armedAttack,  0};
+    gHudCard.buttons[2] = {CE_CARD_PATROL,       "Patrol",    "P",   canPatrol,   gPatrolArmed, 0};
+    gHudCard.buttons[3] = {CE_CARD_HOLD,         "Hold",      "H",   canHold,     false,        0};
+    gHudCard.buttons[4] = {CE_CARD_FOLLOW_BE,    "Follow",    "Spc", canFollow,   followActive, 0};
+    gHudCard.buttons[5] = {CE_CARD_TAKE_CONTROL, "Pilot",     "Ent", canTake,     false,        0};
+    gHudCard.buttons[6] = {CE_CARD_RETURN_AI,    "Return",    "Del", canReturn,   false,        0};
+    gHudCard.buttons[7] = {CE_CARD_FALLBACK,     "Fall Back", "B",   canFallback, false,        0};
 }
 
 void StrategicTitle(char* out, unsigned room) {
@@ -2380,6 +2541,14 @@ bool StrategicPanelAt(float x, float y) {
     if (y < 30.f * u && x >= L.w - (44.f * u + TextWidth(text, u))) return text[0] != 0;
     const CeCmdHudLayout lay = CeCmdHudComputeLayout(L.w, L.h, L.s, StrategicUiBottom(), gHudPlacardCount, gHudPage);
     if (CeCmdHudHitTest(lay, x, y).kind != CE_HUD_HIT_NONE) return true;
+    if (gHudCard.isStructure && gHudCard.queueCount > 0) {
+        const CeCmdHudQueueLayout ql = CeCmdHudComputeQueueLayout(lay, gHudCard.queueCount);
+        if (ql.valid && CeCmdHudRectContains(ql.stripRect, x, y)) return true;
+    }
+    if (gMinimapVisible && !gDown[DIK_F1]) {
+        const CeCmdMinimapLayout mm = CeCmdMinimapComputeLayout(lay, gBoundsX0, gBoundsY0, gBoundsX1, gBoundsY1);
+        if (CeCmdMinimapHitTest(mm, x, y)) return true;
+    }
     return false;
 }
 bool StrategicRectsOverlap(float ax0, float ay0, float ax1, float ay1,
@@ -2405,9 +2574,23 @@ bool StrategicRectClearsHud(float x0, float y0, float x1, float y1) {
         ? gHudLayout
         : CeCmdHudComputeLayout(L.w, L.h, L.s, StrategicUiBottom(), gHudPlacardCount, gHudPage);
     if (lay.valid && StrategicRectsOverlap(x0, y0, x1, y1,
-            lay.barRect.x - 16.f * u, lay.barRect.y - pad,
-            lay.barRect.x + lay.barRect.w + 16.f * u, lay.barRect.y + lay.barRect.h + pad))
+            0.f, lay.barRect.y - pad,
+            float(L.w), float(L.h)))
         return false;
+    if (lay.valid && gHudCard.isStructure && gHudCard.queueCount > 0) {
+        const CeCmdHudQueueLayout ql = CeCmdHudComputeQueueLayout(lay, gHudCard.queueCount);
+        if (ql.valid && StrategicRectsOverlap(x0, y0, x1, y1,
+                ql.stripRect.x - pad, ql.stripRect.y - pad,
+                ql.stripRect.x + ql.stripRect.w + pad, ql.stripRect.y + ql.stripRect.h + pad))
+            return false;
+    }
+    if (lay.valid && gMinimapVisible && !gDown[DIK_F1]) {
+        const CeCmdMinimapLayout mm = CeCmdMinimapComputeLayout(lay, gBoundsX0, gBoundsY0, gBoundsX1, gBoundsY1);
+        if (mm.valid && StrategicRectsOverlap(x0, y0, x1, y1,
+                mm.frameRect.x - pad, mm.frameRect.y - pad,
+                mm.frameRect.x + mm.frameRect.w + pad, mm.frameRect.y + mm.frameRect.h + pad))
+            return false;
+    }
     if (gActiveNoticeRectValid && StrategicRectsOverlap(x0, y0, x1, y1,
             gActiveNoticeRect.x0 - pad, gActiveNoticeRect.y0 - pad,
             gActiveNoticeRect.x1 + pad, gActiveNoticeRect.y1 + pad))
@@ -2747,18 +2930,24 @@ void RefreshUnitFrame() {
         facts.selectable = native.friendly;
         facts.capabilities = UnitPanel::ActionBit(UnitPanel::Action::Focus);
         const CeCmdSquad* squad = ByOrdinal(native.ordinal);
-        const bool deploys = (squad && squad->deploys) || strstr(native.name, "Artillery") != NULL;
-        if (native.commandable && native.groundPoint) {
-            facts.capabilities |= UnitPanel::ActionBit(UnitPanel::Action::Hold);
+        const bool deploys = native.deploys || (squad && squad->deploys) || strstr(native.name, "Artillery") != NULL;
+        const bool mobile = native.groundPoint || native.airUnit || native.navalUnit;
+        if (native.commandable && mobile) {
+            facts.capabilities |= UnitPanel::ActionBit(UnitPanel::Action::Hold) |
+                UnitPanel::ActionBit(UnitPanel::Action::Move);
             if (!deploys)
-                facts.capabilities |= UnitPanel::ActionBit(UnitPanel::Action::Move);
+                facts.capabilities |= UnitPanel::ActionBit(UnitPanel::Action::Advance) |
+                    UnitPanel::ActionBit(UnitPanel::Action::FallBack);
+        } else if (native.commandable && native.turretUnit) {
+            facts.capabilities |= UnitPanel::ActionBit(UnitPanel::Action::Hold);
         }
         if (native.orderOwned) facts.capabilities |= UnitPanel::ActionBit(UnitPanel::Action::ReturnToAI);
         if (squad && UnitWholeSquad(native.ordinal)) {
-            facts.capabilities |= UnitPanel::ActionBit(UnitPanel::Action::Hold);
+            facts.capabilities |= UnitPanel::ActionBit(UnitPanel::Action::Hold) |
+                UnitPanel::ActionBit(UnitPanel::Action::Move);
             if (!squad->deploys)
-                facts.capabilities |= UnitPanel::ActionBit(UnitPanel::Action::Move) |
-                    UnitPanel::ActionBit(UnitPanel::Action::Advance) | UnitPanel::ActionBit(UnitPanel::Action::FallBack);
+                facts.capabilities |= UnitPanel::ActionBit(UnitPanel::Action::Advance) |
+                    UnitPanel::ActionBit(UnitPanel::Action::FallBack);
             if (squad->verb != CE_CMD_NONE)
                 facts.capabilities |= UnitPanel::ActionBit(UnitPanel::Action::ReturnToAI);
         }
@@ -2768,8 +2957,11 @@ void RefreshUnitFrame() {
                 facts.capabilities |= UnitPanel::ActionBit(UnitPanel::Action::TakeControl);
         }
         UnitPanel::EntityKey squadKey = {};
-        if (!UnitControl::ToPanelKey(native.squadKey, &squadKey)) gUnitSnapshotComplete = false;
-        else {
+        if (native.squadKey.generation == 0 && native.ordinal < 0) {
+            facts.squad.present = false;
+        } else if (!UnitControl::ToPanelKey(native.squadKey, &squadKey)) {
+            gUnitSnapshotComplete = false;
+        } else {
             facts.squad.present = true;
             facts.squad.squad_id = squadKey.id;
             facts.squad.squad_generation = squadKey.generation;
@@ -2778,13 +2970,27 @@ void RefreshUnitFrame() {
             snprintf(facts.squad.name, sizeof(facts.squad.name), "Squad %d", native.ordinal + 1);
         }
         snprintf(facts.name, sizeof(facts.name), "%s", native.name);
+        bool projectedMark = false;
         for (unsigned m = 0; m < markCount; ++m) {
             if (!UnitControl::SameKey(marks[m].key, native.key)) continue;
             row.screen = {marks[m].x, marks[m].y, marks[m].radius + 4.f * L.s,
                 marks[m].x >= 0 && marks[m].x < L.w && marks[m].y >= 30.f * L.s &&
                 marks[m].y < StrategicUiBottom() && !StrategicDialogueAt(marks[m].x, marks[m].y) &&
                 !StrategicPanelAt(marks[m].x, marks[m].y)};
+            projectedMark = true;
             break;
+        }
+        if (!projectedMark) {
+            CeWorldViewSample uView;
+            CeViewPoint pt = {};
+            const CeViewPoint worldPt = {native.position[0], native.position[1], native.position[2]};
+            if (StrategicViewRead(&uView) &&
+                CeViewProject(uView.view, uView.projection, uView.viewport, worldPt, &pt) &&
+                pt.x >= 0 && pt.x < L.w && pt.y >= 30.f * L.s &&
+                pt.y < StrategicUiBottom() && !StrategicDialogueAt(pt.x, pt.y) &&
+                !StrategicPanelAt(pt.x, pt.y)) {
+                row.screen = {pt.x, pt.y, 14.f * L.s, true};
+            }
         }
     }
     UnitControl::Frame frame = {};
@@ -3016,23 +3222,68 @@ void DrawUnitSelection() {
     const bool haveRingView = StrategicViewRead(&ringView);
     const float rt = (std::max)(1.5f, 1.5f * L.s);
     // Unit orders on the ground: a dotted line from each unit to where it was sent and one ring at each goal, until the unit is there.
+    // Includes focus-fire red lock lines, patrol bidirectional legs, Shift-queued waypoint chains, and squadless friendly units.
     float goals[64][2]; int nGoals = 0;
-    for (unsigned i = 0; i < count && haveRingView; ++i) {
+    auto drawUnitOrderVisual = [&](const CeCommandLifetimeKey& key, float ux, float uy, float uz, float scrX, float scrY, bool haveScr) {
         CeCmdUnitOrderView order = {};
-        if (!CeCmdUnitOrderRead(marks[i].key, &order) || order.order != CE_UNIT_ORDER_MOVE || !order.owned) continue;
-        const float gx = order.destination[0], gy = order.destination[1], dx = gx - marks[i].wx, dy = gy - marks[i].wy;
-        if (dx * dx + dy * dy < 16.f) continue;      // there (within four units)
-        const float gz = GoalHeight(gx, gy, order.destination[2]);
-        const DWORD colour = gUnitUi.IsSelected(marks[i].key) ? kOrderLine : kGoalDim;
+        if (!CeCmdUnitOrderRead(key, &order) || !order.owned || order.order == CE_UNIT_ORDER_NONE || order.order == CE_UNIT_ORDER_HOLD) return;
+        const bool picked = gUnitUi.IsSelected(key);
+        const float gx = order.destination[0], gy = order.destination[1];
+        const float dx = gx - ux, dy = gy - uy;
+        if (order.order != CE_UNIT_ORDER_ATTACK && order.order != CE_UNIT_ORDER_PATROL && dx * dx + dy * dy < 16.f) return;
+        const float gz = order.order == CE_UNIT_ORDER_ATTACK ? order.destination[2] : GoalHeight(gx, gy, order.destination[2]);
+        const DWORD colour = order.order == CE_UNIT_ORDER_ATTACK ? (picked ? 0xffff4840u : 0x90ff4840u) :
+                             order.order == CE_UNIT_ORDER_PATROL ? (picked ? 0xff48f0ffu : 0x8048f0ffu) :
+                             (picked ? kOrderLine : kGoalDim);
         CeViewPoint goal = {};
         const CeViewPoint world = {gx, gy, gz};
-        if (CeViewProject(ringView.view, ringView.projection, ringView.viewport, world, &goal) && StrategicWorldArea(marks[i].x, marks[i].y) &&
-            StrategicWorldArea(goal.x, goal.y)) Dots(marks[i].x, marks[i].y, goal.x, goal.y, rt, colour);
+        if (CeViewProject(ringView.view, ringView.projection, ringView.viewport, world, &goal) && haveScr &&
+            StrategicWorldArea(scrX, scrY) && StrategicWorldArea(goal.x, goal.y))
+            Dots(scrX, scrY, goal.x, goal.y, rt, colour);
+        if (order.order == CE_UNIT_ORDER_PATROL) {
+            CeViewPoint orig = {};
+            const float oz = GoalHeight(order.patrolOrigin[0], order.patrolOrigin[1], uz);
+            if (CeViewProject(ringView.view, ringView.projection, ringView.viewport, {order.patrolOrigin[0], order.patrolOrigin[1], oz}, &orig) &&
+                StrategicWorldArea(orig.x, orig.y) && StrategicWorldArea(goal.x, goal.y)) {
+                Dots(orig.x, orig.y, goal.x, goal.y, rt, colour);
+                GroundRing(ringView, order.patrolOrigin[0], order.patrolOrigin[1], oz, 1.8f, rt, colour);
+            }
+        }
+        if (CeCmdUnitWaypoints && order.waypointCount > 0) {
+            float wps[kCeCmdMaxWaypoints][2] = {};
+            const int wn = CeCmdUnitWaypoints(key, wps, kCeCmdMaxWaypoints);
+            CeViewPoint prevPt = goal;
+            bool prevOk = StrategicWorldArea(prevPt.x, prevPt.y);
+            for (int w = 0; w < wn; ++w) {
+                const float wz = GoalHeight(wps[w][0], wps[w][1], gz);
+                CeViewPoint wpScr = {};
+                const bool wpOk = CeViewProject(ringView.view, ringView.projection, ringView.viewport, {wps[w][0], wps[w][1], wz}, &wpScr) &&
+                                  StrategicWorldArea(wpScr.x, wpScr.y);
+                if (prevOk && wpOk) Dots(prevPt.x, prevPt.y, wpScr.x, wpScr.y, rt, picked ? 0xfff2c94cu : 0x80f2c94cu);
+                if (wpOk) GroundRing(ringView, wps[w][0], wps[w][1], wz, 1.4f, rt, picked ? 0xfff2c94cu : 0x80f2c94cu);
+                prevPt = wpScr; prevOk = wpOk;
+            }
+        }
         bool known = false;
         for (int k = 0; k < nGoals && !known; ++k) known = fabsf(goals[k][0] - gx) < 1.5f && fabsf(goals[k][1] - gy) < 1.5f;
-        if (known || nGoals >= 64) continue;
+        if (known || nGoals >= 64) return;
         goals[nGoals][0] = gx; goals[nGoals][1] = gy; ++nGoals;
-        GroundRing(ringView, gx, gy, gz, 1.8f, rt, colour);
+        GroundRing(ringView, gx, gy, gz, order.order == CE_UNIT_ORDER_ATTACK ? 2.6f : 1.8f, rt, colour);
+    };
+    for (unsigned i = 0; i < count && haveRingView; ++i)
+        drawUnitOrderVisual(marks[i].key, marks[i].wx, marks[i].wy, marks[i].wz, marks[i].x, marks[i].y, true);
+    // Also render order lines & selection rings for squadless friendly units (not in CeCmdViewUnitMarks).
+    for (int i = 0; i < gUnitNativeCount && haveRingView; ++i) {
+        const CeCmdUnitSnapshot& u = gUnitNative[i];
+        if (u.ordinal >= 0) continue;
+        CeViewPoint pt = {};
+        const bool ok = CeViewProject(ringView.view, ringView.projection, ringView.viewport,
+                                      {u.position[0], u.position[1], u.position[2]}, &pt);
+        drawUnitOrderVisual(u.key, u.position[0], u.position[1], u.position[2], pt.x, pt.y, ok);
+        if (gUnitUi.IsSelected(u.key)) {
+            const float ringZ = u.airUnit ? u.position[2] : GoalHeight(u.position[0], u.position[1], u.position[2]);
+            GroundRing(ringView, u.position[0], u.position[1], ringZ, 2.8f, rt, kRingPicked);
+        }
     }
     // What is selected: a ring on the ground under each unit, sized to its kind; the members of a picked squad wear a fainter one.
     for (unsigned i = 0; i < count; ++i) {
@@ -3117,15 +3368,565 @@ void StrategicBox(const CeWorldViewSample& view, float x0, float y0, float x1, f
 std::uint64_t gButtonPressedNs[4];		// when each order button was last clicked: it shows pressed for a moment (DrawStrategicHints)
 
 void StrategicArm(int verb) {
-    if (!ByOrdinal(gSelected)) { Note("Pick a squad first."); return; }
+    if (!gUnitUi.SelectionCount() && !ByOrdinal(gSelected)) { Note("Pick a unit or squad first."); return; }
+    gPatrolArmed = false;
+    gRallyArmed = false;
     gArmed = true; gStrategicClickOrder = verb;
-    Note(verb == CE_CMD_ADVANCE ? "Advance: click the ground." : "Move: click the ground.");
+    Note(verb == CE_CMD_ADVANCE ? "Attack: click an enemy or ground point." : "Move: click a destination.");
+}
+
+void StrategicArmPatrol() {
+    if (gPatrolArmed) {
+        gPatrolArmed = false;
+        Note("Patrol cancelled.");
+        return;
+    }
+    if (!gUnitUi.SelectionCount() && !ByOrdinal(gSelected)) { Note("Pick a unit or squad first."); return; }
+    gArmed = false;
+    gRallyArmed = false;
+    gUnitUi.CancelArmedTarget();
+    gPatrolArmed = true;
+    Note("Patrol: click a destination point.");
+}
+
+void RefreshHostiles() {
+    gHostileCount = CeCmdListHostiles ? CeCmdListHostiles(gHostiles, kMaxHostiles) : 0;
+}
+
+bool StrategicPickHostile(const CeWorldViewSample& view, float px, float py, CeCmdHostile* out) {
+    int best = -1;
+    float bestDist = 1e30f;
+    for (int i = 0; i < gHostileCount; ++i) {
+        const CeCmdHostile& h = gHostiles[i];
+        if (!h.visible) continue;
+        CeViewPoint pt = {};
+        if (!CeViewProject(view.view, view.projection, view.viewport, {h.x, h.y, h.z}, &pt)) continue;
+        if (!StrategicWorldArea(pt.x, pt.y)) continue;
+        const float reach = (std::max)(h.building ? 20.f * L.s : 14.f * L.s, h.radius * 2.2f * L.s);
+        const float dx = pt.x - px, dy = pt.y - py, d = dx * dx + dy * dy;
+        if (d <= reach * reach && d < bestDist) { bestDist = d; best = i; }
+    }
+    if (best < 0) return false;
+    if (out) *out = gHostiles[best];
+    return true;
+}
+
+DWORD StrategicCursorOverride() {
+    if (gHoverHostile != kCeEntityHandleInvalid && (gUnitUi.SelectionCount() > 0 || ByOrdinal(gSelected) != NULL))
+        return 0xffff4840u;
+    if (gPatrolArmed || gRallyArmed) return 0xff48f0ffu;
+    return 0u;
+}
+
+bool RtsIssueFocusFire(const CeCmdHostile& target) {
+    int given = 0;
+    const char* refusal = NULL;
+    if (gUnitUi.SelectionCount() > 0) {
+        int issuedSquads[kCeSelMax]; int nIssued = 0;
+        for (int i = 0; i < gUnitNativeCount; ++i) {
+            const CeCmdUnitSnapshot& u = gUnitNative[i];
+            if (!gUnitUi.IsSelected(u.key)) continue;
+            if (u.ordinal >= 0 && UnitWholeSquad(u.ordinal)) {
+                bool done = false;
+                for (int k = 0; k < nIssued; ++k) if (issuedSquads[k] == u.ordinal) { done = true; break; }
+                if (done) continue;
+                if (nIssued < kCeSelMax) issuedSquads[nIssued++] = u.ordinal;
+                const char* why = NULL;
+                if (CeCmdIssueAttackTarget && CeCmdIssueAttackTarget(u.ordinal, target.handle, &why)) ++given;
+                else if (!refusal && why) refusal = why;
+            } else {
+                if (CeCmdUnitAttackTarget && CeCmdUnitAttackTarget(u.key, target.handle)) ++given;
+            }
+        }
+    } else if (ByOrdinal(gSelected)) {
+        for (int i = 0; i < gSel.n; ++i) {
+            const char* why = NULL;
+            if (CeCmdIssueAttackTarget && CeCmdIssueAttackTarget(gSel.ids[i], target.handle, &why)) ++given;
+            else if (!refusal && why) refusal = why;
+        }
+    } else {
+        Note("Pick a unit or squad first.");
+        return false;
+    }
+    gArmed = false; gPatrolArmed = false; gUnitUi.CancelArmedTarget();
+    if (!given) { Note(refusal ? refusal : "Cannot focus fire on that target."); return false; }
+    gOrderNs = Ns();
+    gHudFollowSquad = -1;
+    CeCmdVoicePlay(CE_VOICE_ATTACK, gOrderNs);
+    char shortName[20];
+    CeCmdHudShortName(target.name, false, target.building, shortName, sizeof(shortName));
+    char msg[96];
+    snprintf(msg, sizeof(msg), "Focusing fire on %s.", shortName[0] ? shortName : "target");
+    Note(msg);
+    return true;
+}
+
+bool RtsIssuePointOrder(int verb, float wx, float wy, bool shiftQueue) {
+    int given = 0;
+    const char* refusal = NULL;
+    if (gUnitUi.SelectionCount() > 0) {
+        int issuedSquads[kCeSelMax]; int nIssued = 0;
+        for (int i = 0; i < gUnitNativeCount; ++i) {
+            const CeCmdUnitSnapshot& u = gUnitNative[i];
+            if (!gUnitUi.IsSelected(u.key)) continue;
+            const CeCmdSquad* sq = ByOrdinal(u.ordinal);
+            const bool deploys = u.deploys || (sq && sq->deploys) || strstr(u.name, "Artillery") != NULL;
+            if (u.ordinal >= 0 && UnitWholeSquad(u.ordinal)) {
+                bool done = false;
+                for (int k = 0; k < nIssued; ++k) if (issuedSquads[k] == u.ordinal) { done = true; break; }
+                if (done) continue;
+                if (nIssued < kCeSelMax) issuedSquads[nIssued++] = u.ordinal;
+                const char* why = NULL;
+                bool ok = false;
+                if (shiftQueue && CeCmdAppendWaypoint)
+                    ok = CeCmdAppendWaypoint(u.ordinal, verb, wx, wy, &why);
+                else if (deploys && CeCmdIssuePackMove)
+                    ok = CeCmdIssuePackMove(u.ordinal, wx, wy, &why);
+                else
+                    ok = CeCmdIssue(u.ordinal, verb, wx, wy, &why);
+                if (ok) ++given;
+                else if (!refusal && why) refusal = why;
+            } else {
+                bool ok = false;
+                if (shiftQueue && CeCmdUnitAppendWaypoint)
+                    ok = CeCmdUnitAppendWaypoint(u.key, verb == CE_CMD_ADVANCE, wx, wy);
+                else if (deploys && CeCmdUnitPackMove)
+                    ok = CeCmdUnitPackMove(u.key, wx, wy);
+                else if (verb == CE_CMD_ADVANCE && CeCmdUnitAdvance)
+                    ok = CeCmdUnitAdvance(u.key, wx, wy);
+                else
+                    ok = CeCmdUnitMove(u.key, wx, wy);
+                if (ok) ++given;
+            }
+        }
+        gArmed = false; gPatrolArmed = false; gUnitUi.CancelArmedTarget();
+        if (!given) { Note(refusal ? refusal : "Cannot move to that point."); return false; }
+        gOrderNs = Ns();
+        gHudFollowSquad = -1;
+        CeCmdVoicePlay(verb == CE_CMD_ADVANCE ? CE_VOICE_ATTACK : CE_VOICE_MOVE, gOrderNs);
+        if (shiftQueue) Note("Waypoint queued.");
+        else Note(verb == CE_CMD_ADVANCE ? "Attack-moving." : "Moving.");
+        return true;
+    }
+    if (!ByOrdinal(gSelected)) {
+        gArmed = false; gPatrolArmed = false; gUnitUi.CancelArmedTarget();
+        Note("Pick a squad first.");
+        return false;
+    }
+    if (shiftQueue && CeCmdAppendWaypoint) {
+        for (int i = 0; i < gSel.n; ++i) {
+            const char* why = NULL;
+            if (CeCmdAppendWaypoint(gSel.ids[i], verb, wx, wy, &why)) ++given;
+            else if (!refusal && why) refusal = why;
+        }
+        gArmed = false; gPatrolArmed = false;
+        if (!given) { Note(refusal ? refusal : "Waypoint limit reached."); return false; }
+        gOrderNs = Ns();
+        CeCmdVoicePlay(CE_VOICE_MOVE, gOrderNs);
+        Note("Waypoint queued.");
+        return true;
+    }
+    // Route Artillery squads to pack-and-move on both explicit Move and ground Attack-Move clicks.
+    bool anyArtillery = false;
+    for (int i = 0; i < gSel.n; ++i)
+        if (const CeCmdSquad* s = ByOrdinal(gSel.ids[i])) if (s->deploys) anyArtillery = true;
+    if (anyArtillery && (verb == CE_CMD_MOVE || verb == CE_CMD_ADVANCE) && CeCmdIssuePackMove) {
+        for (int i = 0; i < gSel.n; ++i) {
+            const CeCmdSquad* s = ByOrdinal(gSel.ids[i]);
+            if (!s) continue;
+            const char* why = NULL;
+            const bool ok = s->deploys ? CeCmdIssuePackMove(s->ordinal, wx, wy, &why) : CeCmdIssue(s->ordinal, verb, wx, wy, &why);
+            if (ok) ++given;
+            else if (!refusal && why) refusal = why;
+        }
+        gArmed = false; gPatrolArmed = false;
+        if (!given) { Note(refusal ? refusal : "Refused."); return false; }
+        gOrderNs = Ns();
+        CeCmdVoicePlay(CE_VOICE_MOVE, gOrderNs);
+        Note(given == 1 ? "Packing and moving." : "Squads moving.");
+        return true;
+    }
+    gArmed = false; gPatrolArmed = false;
+    return Order(verb, wx, wy);
+}
+
+bool RtsIssuePatrol(float wx, float wy) {
+    int given = 0;
+    const char* refusal = NULL;
+    if (gUnitUi.SelectionCount() > 0) {
+        int issuedSquads[kCeSelMax]; int nIssued = 0;
+        for (int i = 0; i < gUnitNativeCount; ++i) {
+            const CeCmdUnitSnapshot& u = gUnitNative[i];
+            if (!gUnitUi.IsSelected(u.key)) continue;
+            if (u.ordinal >= 0 && UnitWholeSquad(u.ordinal)) {
+                bool done = false;
+                for (int k = 0; k < nIssued; ++k) if (issuedSquads[k] == u.ordinal) { done = true; break; }
+                if (done) continue;
+                if (nIssued < kCeSelMax) issuedSquads[nIssued++] = u.ordinal;
+                const char* why = NULL;
+                if (CeCmdIssuePatrol && CeCmdIssuePatrol(u.ordinal, wx, wy, &why)) ++given;
+                else if (!refusal && why) refusal = why;
+            } else {
+                if (CeCmdUnitPatrol && CeCmdUnitPatrol(u.key, wx, wy)) ++given;
+            }
+        }
+    } else if (ByOrdinal(gSelected)) {
+        for (int i = 0; i < gSel.n; ++i) {
+            const char* why = NULL;
+            if (CeCmdIssuePatrol && CeCmdIssuePatrol(gSel.ids[i], wx, wy, &why)) ++given;
+            else if (!refusal && why) refusal = why;
+        }
+    } else {
+        gPatrolArmed = false; gArmed = false; gUnitUi.CancelArmedTarget();
+        Note("Pick a unit or squad first.");
+        return false;
+    }
+    gPatrolArmed = false; gArmed = false; gUnitUi.CancelArmedTarget();
+    if (!given) { Note(refusal ? refusal : "Cannot patrol to that point."); return false; }
+    gOrderNs = Ns();
+    gHudFollowSquad = -1;
+    CeCmdVoicePlay(CE_VOICE_MOVE, gOrderNs);
+    Note("Patrol route set.");
+    return true;
+}
+
+bool RtsIssueUnitFallback() {
+    if (!gUnitUi.SelectionCount()) return false;
+    int given = 0;
+    int issuedSquads[kCeSelMax]; int nIssued = 0;
+    for (int i = 0; i < gUnitNativeCount; ++i) {
+        const CeCmdUnitSnapshot& u = gUnitNative[i];
+        if (!gUnitUi.IsSelected(u.key)) continue;
+        if (u.ordinal >= 0 && UnitWholeSquad(u.ordinal)) {
+            bool done = false;
+            for (int k = 0; k < nIssued; ++k) if (issuedSquads[k] == u.ordinal) { done = true; break; }
+            if (done) continue;
+            if (nIssued < kCeSelMax) issuedSquads[nIssued++] = u.ordinal;
+            if (CeCmdIssue(u.ordinal, CE_CMD_FALLBACK, 0.f, 0.f, NULL)) ++given;
+        } else {
+            if (CeCmdUnitFallback && CeCmdUnitFallback(u.key)) ++given;
+        }
+    }
+    if (!given) { Note("Fall back unavailable for this selection."); return false; }
+    gOrderNs = Ns();
+    gHudFollowSquad = -1;
+    CeCmdVoicePlay(CE_VOICE_FALLBACK, gOrderNs);
+    Note(given == 1 ? "1 unit falling back." : "Units falling back.");
+    return true;
+}
+
+std::uint64_t MinimapTerrainSampleHash() {
+    std::uint64_t h = 14695981039346656037ull;
+    auto mix = [&](std::uint64_t v) {
+        h ^= v;
+        h *= 1099511628211ull;
+    };
+    mix(static_cast<std::uint64_t>(MAP.mGridWidth));
+    mix(static_cast<std::uint64_t>(MAP.mGridHeight));
+    const float water = MAP.GetWaterLevel();
+    mix(static_cast<std::uint64_t>(std::isfinite(water) ? int(water * 16.f) : 0));
+    const float spanX = gBoundsX1 - gBoundsX0, spanY = gBoundsY1 - gBoundsY0;
+    if (spanX > 0.f && spanY > 0.f && MAP.mGridWidth > 1 && MAP.mGridHeight > 1) {
+        const float maxX = float(MAP.mGridWidth - 1) - 1e-3f;
+        const float maxY = float(MAP.mGridHeight - 1) - 1e-3f;
+        for (int j = 0; j < 9; ++j) {
+            float wy = gBoundsY0 + (float(j) + 0.5f) * (spanY / 9.f);
+            if (wy < 0.f) wy = 0.f;
+            if (wy > maxY) wy = maxY;
+            for (int i = 0; i < 9; ++i) {
+                float wx = gBoundsX0 + (float(i) + 0.5f) * (spanX / 9.f);
+                if (wx < 0.f) wx = 0.f;
+                if (wx > maxX) wx = maxX;
+                const float sh = MAP.Collide(FVector(wx, wy, 0.f));
+                mix(static_cast<std::uint64_t>(std::isfinite(sh) ? int(sh * 16.f) : -999999));
+            }
+        }
+    }
+    return h;
+}
+
+void BuildMinimapTerrain() {
+    const int level = GAME.GetCurrentLevel();
+    const std::uint64_t sampleHash = MinimapTerrainSampleHash();
+    if (gMinimapTerrainLevel == level &&
+        gMinimapTerrainHash == sampleHash &&
+        fabsf(gMinimapBoundsX0 - gBoundsX0) < 0.5f && fabsf(gMinimapBoundsY0 - gBoundsY0) < 0.5f &&
+        fabsf(gMinimapBoundsX1 - gBoundsX1) < 0.5f && fabsf(gMinimapBoundsY1 - gBoundsY1) < 0.5f)
+        return;
+    const float spanX = gBoundsX1 - gBoundsX0, spanY = gBoundsY1 - gBoundsY0;
+    if (!(spanX > 0.f) || !(spanY > 0.f)) return;
+    static float mh[kCeMinimapGrid * kCeMinimapGrid];
+    static bool mValid[kCeMinimapGrid * kCeMinimapGrid];
+    float lo = 1e30f, hi = -1e30f;
+    const float cellX = spanX / float(kCeMinimapGrid);
+    const float cellY = spanY / float(kCeMinimapGrid);
+    const float maxMapX = MAP.mGridWidth > 1 ? (float(MAP.mGridWidth - 1) - 1e-3f) : 0.f;
+    const float maxMapY = MAP.mGridHeight > 1 ? (float(MAP.mGridHeight - 1) - 1e-3f) : 0.f;
+    for (int j = 0; j < kCeMinimapGrid; ++j) {
+        const float rawY = gBoundsY0 + (float(j) + 0.5f) * cellY;
+        const float wy = (rawY >= gBoundsY0 && rawY <= gBoundsY1 && rawY >= maxMapY && maxMapY > 0.f) ? maxMapY : rawY;
+        for (int i = 0; i < kCeMinimapGrid; ++i) {
+            const float rawX = gBoundsX0 + (float(i) + 0.5f) * cellX;
+            const float wx = (rawX >= gBoundsX0 && rawX <= gBoundsX1 && rawX >= maxMapX && maxMapX > 0.f) ? maxMapX : rawX;
+            float h = 0.f;
+            const bool ok = StrategicHeight(wx, wy, &h);
+            mValid[j * kCeMinimapGrid + i] = ok;
+            mh[j * kCeMinimapGrid + i] = ok ? h : 0.f;
+            if (ok) {
+                if (h < lo) lo = h;
+                if (h > hi) hi = h;
+            }
+        }
+    }
+    if (lo > hi) { lo = 0.f; hi = 1.f; }
+    const float water = MAP.GetWaterLevel();
+    const float toLand = water > lo ? (water - lo) : 1.f;
+    const float toSea = hi > water ? (hi - water) : 1.f;
+    auto mmMix = [](uint32_t a, uint32_t b, float f) -> uint32_t {
+        if (f < 0.f) f = 0.f;
+        if (f > 1.f) f = 1.f;
+        uint32_t out = 0xff000000u;
+        for (int sh = 0; sh <= 16; sh += 8) {
+            const float ca = float((a >> sh) & 255u), cb = float((b >> sh) & 255u);
+            int ch = int(ca + (cb - ca) * f + 0.5f);
+            if (ch < 0) ch = 0;
+            if (ch > 255) ch = 255;
+            out |= uint32_t(ch) << sh;
+        }
+        return out;
+    };
+    auto mmShade = [](uint32_t c, float f) -> uint32_t {
+        uint32_t out = 0xff000000u;
+        for (int sh = 0; sh <= 16; sh += 8) {
+            int ch = int(float((c >> sh) & 255u) * f);
+            if (ch < 0) ch = 0;
+            if (ch > 255) ch = 255;
+            out |= uint32_t(ch) << sh;
+        }
+        return out;
+    };
+    const float cellAvg = (cellX + cellY) * 0.5f;
+    for (int j = 0; j < kCeMinimapGrid; ++j) {
+        for (int i = 0; i < kCeMinimapGrid; ++i) {
+            const int idx = j * kCeMinimapGrid + i;
+            if (!mValid[idx]) {
+                gMinimapTerrain[idx] = 0xff0c1218u;
+                continue;
+            }
+            const float h = mh[idx];
+            const int wi = (i > 0 && mValid[j * kCeMinimapGrid + i - 1]) ? (i - 1) : i;
+            const int ei = (i + 1 < kCeMinimapGrid && mValid[j * kCeMinimapGrid + i + 1]) ? (i + 1) : i;
+            const int nj = (j > 0 && mValid[(j - 1) * kCeMinimapGrid + i]) ? (j - 1) : j;
+            const int sj = (j + 1 < kCeMinimapGrid && mValid[(j + 1) * kCeMinimapGrid + i]) ? (j + 1) : j;
+            const float west = mh[j * kCeMinimapGrid + wi];
+            const float east = mh[j * kCeMinimapGrid + ei];
+            const float north = mh[nj * kCeMinimapGrid + i];
+            const float south = mh[sj * kCeMinimapGrid + i];
+            const float slope = ((east - west) + (south - north)) * 0.5f * (6.f / (cellAvg > 0.5f ? cellAvg : 0.5f));
+            float light = 1.f + slope / (toLand * 0.22f);
+            if (light < 0.72f) light = 0.72f;
+            if (light > 1.28f) light = 1.28f;
+            uint32_t c;
+            if (h > water)
+                c = mmMix(0xff1e4b6eu, 0xff0a1c30u, (h - water) / toSea);
+            else {
+                const float up = (water - h) / toLand;
+                c = up < 0.5f ? mmMix(0xff284e28u, 0xff627236u, up * 2.f) : mmMix(0xff627236u, 0xffb8b29eu, (up - 0.5f) * 2.f);
+                c = mmShade(c, light);
+            }
+            gMinimapTerrain[idx] = c;
+        }
+    }
+    gMinimapTerrainLevel = level;
+    gMinimapTerrainHash = sampleHash;
+    gMinimapBoundsX0 = gBoundsX0; gMinimapBoundsY0 = gBoundsY0;
+    gMinimapBoundsX1 = gBoundsX1; gMinimapBoundsY1 = gBoundsY1;
+}
+
+void ComputeMinimapFrustum(const CeWorldViewSample& view, bool haveView, CeCmdMinimapData& data) {
+    data.hasFrustum = false;
+    data.camFocusX = gViewX + gViewSpan * 0.5f;
+    data.camFocusY = gViewY + gViewSpan * 0.5f;
+    if (haveView) {
+        const float corners[4][2] = {{0.f, 0.f}, {L.w, 0.f}, {L.w, L.h}, {0.f, L.h}};
+        bool allOk = true;
+        for (int k = 0; k < 4; ++k) {
+            CeViewPoint nearPt = {}, farPt = {};
+            if (!CeViewRay(view.view, view.projection, view.viewport, corners[k][0], corners[k][1], &nearPt, &farPt)) {
+                allOk = false; break;
+            }
+            const float dz = farPt.z - nearPt.z;
+            if (fabsf(dz) < 1e-4f) { allOk = false; break; }
+            float t = (gStrategicFocusZ - nearPt.z) / dz;
+            if (t < 0.f) t = 1.f;
+            if (t > 1.f) t = 1.f;
+            float wx = nearPt.x + (farPt.x - nearPt.x) * t;
+            float wy = nearPt.y + (farPt.y - nearPt.y) * t;
+            // Clamp huge horizon rays smoothly to visible span radius around camera focus.
+            const float maxRad = gViewSpan * 1.8f;
+            const float dx = wx - data.camFocusX, dy = wy - data.camFocusY;
+            const float dist = sqrtf(dx * dx + dy * dy);
+            if (dist > maxRad && dist > 1e-3f) {
+                wx = data.camFocusX + (dx / dist) * maxRad;
+                wy = data.camFocusY + (dy / dist) * maxRad;
+            }
+            data.frustumX[k] = wx;
+            data.frustumY[k] = wy;
+        }
+        if (allOk) { data.hasFrustum = true; return; }
+    }
+    const float half = gViewSpan * 0.5f;
+    data.frustumX[0] = data.camFocusX - half; data.frustumY[0] = data.camFocusY - half;
+    data.frustumX[1] = data.camFocusX + half; data.frustumY[1] = data.camFocusY - half;
+    data.frustumX[2] = data.camFocusX + half; data.frustumY[2] = data.camFocusY + half;
+    data.frustumX[3] = data.camFocusX - half; data.frustumY[3] = data.camFocusY + half;
+    data.hasFrustum = true;
+}
+
+void DrawStrategicMinimap(const CeWorldViewSample& view, bool haveView, int hudAllegiance) {
+    if (!gMinimapVisible || gDown[DIK_F1]) { gMinimapLayout = CeCmdMinimapLayout{}; return; }
+    gMinimapLayout = CeCmdMinimapComputeLayout(gHudLayout, gBoundsX0, gBoundsY0, gBoundsX1, gBoundsY1);
+    if (!gMinimapLayout.valid) return;
+    BuildMinimapTerrain();
+    CeCmdMinimapBlip blips[kCeMinimapMaxBlips];
+    int nBlips = 0;
+    // Highest-priority markers first so they are never evicted by the blip cap:
+    // 1. Pilot Battle Engine crosshair
+    if (CBattleEngine* be = GAME.GetPlayer(0) ? GAME.GetPlayer(0)->GetBattleEngine() : NULL) {
+        if (be->GetLife() > 0.f && nBlips < kCeMinimapMaxBlips)
+            blips[nBlips++] = {be->GetPos().X, be->GetPos().Y, CE_MM_PILOT};
+    }
+    // 2. Friendly production structures & rally points
+    CeCmdStructureView structs[kCeMaxStructures];
+    const int nStructs = CeCmdStructureList(structs, kCeMaxStructures);
+    for (int i = 0; i < nStructs && nBlips < kCeMinimapMaxBlips; ++i) {
+        blips[nBlips++] = {structs[i].x, structs[i].y, CE_MM_FRIEND_STRUCT};
+        if (structs[i].hasRally && nBlips < kCeMinimapMaxBlips)
+            blips[nBlips++] = {structs[i].rallyX, structs[i].rallyY, CE_MM_RALLY};
+    }
+    // 3. Selected friendly squads & squadless units
+    for (int i = 0; i < gCount && nBlips < kCeMinimapMaxBlips; ++i) {
+        const CeCmdSquad& sq = gSquads[i];
+        if (sq.members <= 0 || !sq.friendly || !sq.selected) continue;
+        blips[nBlips++] = {sq.x, sq.y, CE_MM_FRIEND_SELECTED};
+    }
+    for (int i = 0; i < gUnitNativeCount && nBlips < kCeMinimapMaxBlips; ++i) {
+        if (!gUnitNative[i].friendly || gUnitNative[i].ordinal >= 0 || !gUnitUi.IsSelected(gUnitNative[i].key)) continue;
+        blips[nBlips++] = {gUnitNative[i].position[0], gUnitNative[i].position[1], CE_MM_FRIEND_SELECTED};
+    }
+    // 4. Unselected friendly squads & squadless units
+    for (int i = 0; i < gCount && nBlips < kCeMinimapMaxBlips; ++i) {
+        const CeCmdSquad& sq = gSquads[i];
+        if (sq.members <= 0 || !sq.friendly || sq.selected) continue;
+        blips[nBlips++] = {sq.x, sq.y, CE_MM_FRIEND_UNIT};
+    }
+    for (int i = 0; i < gUnitNativeCount && nBlips < kCeMinimapMaxBlips; ++i) {
+        if (!gUnitNative[i].friendly || gUnitNative[i].ordinal >= 0 || gUnitUi.IsSelected(gUnitNative[i].key)) continue;
+        blips[nBlips++] = {gUnitNative[i].position[0], gUnitNative[i].position[1], CE_MM_FRIEND_UNIT};
+    }
+    // 5. Hostile buildings & visible hostile units (use gHostiles when available to avoid double-counting with gSquads)
+    if (gHostileCount > 0) {
+        for (int i = 0; i < gHostileCount && nBlips < kCeMinimapMaxBlips; ++i) {
+            if (!gHostiles[i].visible || !gHostiles[i].building) continue;
+            blips[nBlips++] = {gHostiles[i].x, gHostiles[i].y, CE_MM_ENEMY_STRUCT};
+        }
+        for (int i = 0; i < gHostileCount && nBlips < kCeMinimapMaxBlips; ++i) {
+            if (!gHostiles[i].visible || gHostiles[i].building) continue;
+            blips[nBlips++] = {gHostiles[i].x, gHostiles[i].y, CE_MM_ENEMY_UNIT};
+        }
+    } else {
+        for (int i = 0; i < gCount && nBlips < kCeMinimapMaxBlips; ++i) {
+            const CeCmdSquad& sq = gSquads[i];
+            if (sq.members <= 0 || sq.friendly || !sq.visible) continue;
+            blips[nBlips++] = {sq.x, sq.y, CE_MM_ENEMY_UNIT};
+        }
+    }
+    // Optional Living Sandbox capture nodes (weak hook, links cleanly with or without sandbox!)
+    CeCmdMinimapNode nodes[kCeMinimapMaxNodes];
+    int nNodes = 0;
+    if (PortCeLivingSandboxNodeInfo) {
+        for (int idx = 0; idx < kCeMinimapMaxNodes; ++idx) {
+            float nx = 0.f, ny = 0.f, ctrl = 0.f;
+            int owner = -1;
+            const char* nname = NULL;
+            if (!PortCeLivingSandboxNodeInfo(idx, &nx, &ny, &ctrl, &owner, &nname)) break;
+            CeCmdMinimapNode& nd = nodes[nNodes++];
+            nd = CeCmdMinimapNode{};
+            nd.wx = nx; nd.wy = ny; nd.control = ctrl; nd.owner = owner;
+            CeCmdHudSanitizeText(nname ? nname : "Node", nd.name, sizeof(nd.name));
+        }
+    }
+    CeCmdMinimapData mmData = {};
+    mmData.terrainPixels = gMinimapTerrain;
+    mmData.terrainGrid = kCeMinimapGrid;
+    mmData.blips = blips;
+    mmData.blipCount = nBlips;
+    mmData.nodes = nodes;
+    mmData.nodeCount = nNodes;
+    ComputeMinimapFrustum(view, haveView, mmData);
+    const CeCmdHudDrawOps ops = {RtsHudBox, RtsHudOutline, RtsHudText, RtsHudTextWidth, RtsHudLineHeight, RtsHudCurvedPanel};
+    CeCmdHudDrawMinimap(ops, gMinimapLayout, mmData, L.s, hudAllegiance);
+}
+
+bool StrategicMinimapPointerDown(WORD key, float px, float py, bool shift, bool ctrl) {
+    if (!gMinimapVisible || gDown[DIK_F1]) return false;
+    const CeCmdHudLayout lay = gHudLayout.valid ? gHudLayout
+        : CeCmdHudComputeLayout(L.w, L.h, L.s, StrategicUiBottom(), gHudPlacardCount, gHudPage);
+    const CeCmdMinimapLayout mm = CeCmdMinimapComputeLayout(lay, gBoundsX0, gBoundsY0, gBoundsX1, gBoundsY1);
+    if (!CeCmdMinimapHitTest(mm, px, py)) return false;
+    float wx = 0.f, wy = 0.f;
+    if (!CeCmdMinimapScreenToWorld(mm, px, py, &wx, &wy)) return true;
+    if (key == 0 || key == 2) {
+        if (gRallyArmed) {
+            gRallyArmed = false;
+            CeCmdStructureView selStruct = {};
+            if (CeCmdStructureSelected(&selStruct) && CeCmdStructureSetRally(selStruct.thingNumber, wx, wy)) {
+                CeCmdVoicePlay(CE_VOICE_MOVE, Ns());
+                Note("Factory rally point set.");
+            } else {
+                Note("Select a factory first.");
+            }
+            return true;
+        }
+        if (gPatrolArmed) {
+            RtsIssuePatrol(wx, wy);
+            return true;
+        }
+        if (gArmed) {
+            RtsIssuePointOrder(gStrategicClickOrder, wx, wy, shift);
+            return true;
+        }
+    }
+    if (key == 0) {
+        gMinimapDragging = true;
+        gFocusTrip.squad = -1;
+        gFocusTrip.squadHandle = kCeEntityHandleInvalid;
+        SetView(wx, wy, gViewSpan);
+        return true;
+    }
+    if (key == 2) {
+        CeCmdStructureView selStruct = {};
+        if (CeCmdStructureSelected(&selStruct)) {
+            if (CeCmdStructureSetRally(selStruct.thingNumber, wx, wy)) {
+                CeCmdVoicePlay(CE_VOICE_MOVE, Ns());
+                Note("Factory rally point set.");
+            }
+            return true;
+        }
+        RtsIssuePointOrder(ctrl ? CE_CMD_MOVE : CE_CMD_ADVANCE, wx, wy, shift);
+        return true;
+    }
+    return true;
 }
 
 void RtsHudResetState() {
     gHudLayout = CeCmdHudLayout{};
     gHudClick.Reset();
     gHudFollowSquad = -1;
+    gPatrolArmed = false;
+    gRallyArmed = false;
+    gMinimapDragging = false;
+    gHoverHostile = kCeEntityHandleInvalid;
     gStructFocusHandle = kCeEntityHandleInvalid;
     gActiveNoticeRectValid = false;
     gActiveHelpRectValid = false;
@@ -3144,34 +3945,55 @@ bool RtsHudFindBattleEngineRally(float* outX, float* outY) {
             if (CeCmdMarchLand(cx, cy)) { *outX = cx; *outY = cy; return true; }
         }
     }
-    return false;
+    // Even if pilot is over open water, return BE coords so air/naval forces can still escort!
+    *outX = ex; *outY = ey;
+    return true;
 }
 
 void RtsHudOrderFollowBe() {
     float rx = 0.f, ry = 0.f;
-    if (!RtsHudFindBattleEngineRally(&rx, &ry)) { Note("Fly near land so ground units can follow."); return; }
+    if (!RtsHudFindBattleEngineRally(&rx, &ry)) { Note("Battle Engine is unavailable."); return; }
+    int given = 0;
+    const char* refusal = NULL;
     if (gUnitUi.SelectionCount()) {
-        if (gUnitUi.ArmAction(UnitPanel::Action::Move) == UnitControl::ArmStatus::Armed) {
-            float rz = 0.f;
-            if (!StrategicHeight(rx, ry, &rz)) rz = 0.f;
-            UnitControl::Request req = {};
-            if (gUnitUi.SubmitTarget(gUnitUi.TargetToken(), {rx, ry, rz}, &req) == UnitControl::TargetStatus::Submitted) {
-                if (DispatchUnitRequest(req)) {
-                    gOrderNs = Ns();
-                    CeCmdVoicePlay(CE_VOICE_FOLLOW, gOrderNs);
-                }
-                return;
+        int issuedSquads[kCeSelMax]; int nIssued = 0;
+        for (int i = 0; i < gUnitNativeCount; ++i) {
+            const CeCmdUnitSnapshot& u = gUnitNative[i];
+            if (!gUnitUi.IsSelected(u.key)) continue;
+            if (u.ordinal >= 0 && UnitWholeSquad(u.ordinal)) {
+                bool done = false;
+                for (int k = 0; k < nIssued; ++k) if (issuedSquads[k] == u.ordinal) { done = true; break; }
+                if (done) continue;
+                if (nIssued < kCeSelMax) issuedSquads[nIssued++] = u.ordinal;
+                const char* why = NULL;
+                if (CeCmdIssueFollowBe && CeCmdIssueFollowBe(u.ordinal, rx, ry, &why)) ++given;
+                else if (!refusal && why) refusal = why;
+            } else {
+                if (CeCmdUnitFollowBe && CeCmdUnitFollowBe(u.key, rx, ry)) ++given;
             }
-            gUnitUi.CancelArmedTarget();
         }
-        Note("Follow is unavailable for this selection.");
+        if (given > 0) {
+            gOrderNs = Ns();
+            CeCmdVoicePlay(CE_VOICE_FOLLOW, gOrderNs);
+            Note("Following Battle Engine.");
+            return;
+        }
+        Note(refusal ? refusal : "Follow is unavailable for this selection.");
         return;
     }
-    if (!ByOrdinal(gSelected)) { Note("Pick a squad first."); return; }
-    const int prevFollow = gHudFollowSquad;
+    if (!ByOrdinal(gSelected)) { Note("Pick a unit or squad first."); return; }
+    for (int i = 0; i < gSel.n; ++i) {
+        const char* why = NULL;
+        if (CeCmdIssueFollowBe ? CeCmdIssueFollowBe(gSel.ids[i], rx, ry, &why)
+                               : CeCmdIssue(gSel.ids[i], CE_CMD_ADVANCE, rx, ry, &why))
+            ++given;
+        else if (!refusal && why) refusal = why;
+    }
+    if (!given) { Note(refusal ? refusal : "Fly near land so ground units can follow."); return; }
     gHudFollowSquad = gSelected;
-    if (!Order(CE_CMD_ADVANCE, rx, ry, CE_VOICE_FOLLOW))
-        gHudFollowSquad = prevFollow;
+    gOrderNs = Ns();
+    CeCmdVoicePlay(CE_VOICE_FOLLOW, gOrderNs);
+    Note(given == 1 ? "Following Battle Engine." : "Squads following Battle Engine.");
 }
 
 void RtsHudTakeControl() {
@@ -3227,14 +4049,19 @@ void RtsHudExecuteCardAction(int btnIdx) {
     if (btn.action >= CE_CARD_BUILD_0 && btn.action <= CE_CARD_BUILD_3) {
         const int opt = int(btn.action - CE_CARD_BUILD_0);
         if (CeCmdStructureSelected(&selStruct) && CeCmdStructureQueue(selStruct.thingNumber, opt)) {
+            CeCmdStructureView updated = {};
+            CeCmdStructureSelected(&updated);
             char unitShort[20];
             CeCmdHudShortName(selStruct.options[opt].unitName, false, false, unitShort, sizeof(unitShort));
             char msg[64];
-            snprintf(msg, sizeof(msg), "Building %s.", unitShort);
+            if (updated.queueCount > 1)
+                snprintf(msg, sizeof(msg), "Queued %s (%d/%d).", unitShort, updated.queueCount, kCeMaxStructureQueue);
+            else
+                snprintf(msg, sizeof(msg), "Building %s.", unitShort);
             Note(msg);
             CeCmdVoicePlay(CE_VOICE_BUILD_QUEUE, Ns());
         } else {
-            Note("Factory cannot start that build now.");
+            Note("Factory queue full or unavailable.");
         }
         return;
     }
@@ -3264,18 +4091,35 @@ void RtsHudExecuteCardAction(int btnIdx) {
         else { CeCmdStructureClearSelection(); SelectOnly(ordinal); Close(); CePlayUnitTakeDelivery(); }
         return;
     }
+    if (btn.action == CE_CARD_RALLY) {
+        if (gRallyArmed) {
+            gRallyArmed = false;
+            Note("Rally cancelled.");
+        } else {
+            gArmed = false;
+            gPatrolArmed = false;
+            gUnitUi.CancelArmedTarget();
+            gRallyArmed = true;
+            Note("Rally: click ground or minimap.");
+        }
+        return;
+    }
     if (btn.action == CE_CARD_MOVE) {
-        if (gUnitUi.SelectionCount()) UnitAction(UnitPanel::Action::Move);
-        else StrategicArm(CE_CMD_MOVE);
+        StrategicArm(CE_CMD_MOVE);
         return;
     }
     if (btn.action == CE_CARD_ATTACK) {
-        if (gUnitUi.SelectionCount()) UnitAction(UnitPanel::Action::Advance);
-        else StrategicArm(CE_CMD_ADVANCE);
+        StrategicArm(CE_CMD_ADVANCE);
+        return;
+    }
+    if (btn.action == CE_CARD_PATROL) {
+        StrategicArmPatrol();
         return;
     }
     if (btn.action == CE_CARD_HOLD) {
         gArmed = false;
+        gPatrolArmed = false;
+        gRallyArmed = false;
         gHudFollowSquad = -1;
         if (gUnitUi.SelectionCount()) {
             if (UnitAction(UnitPanel::Action::Hold))
@@ -3285,17 +4129,33 @@ void RtsHudExecuteCardAction(int btnIdx) {
     }
     if (btn.action == CE_CARD_FOLLOW_BE) {
         gArmed = false;
+        gPatrolArmed = false;
+        gRallyArmed = false;
         RtsHudOrderFollowBe();
         return;
     }
     if (btn.action == CE_CARD_TAKE_CONTROL) {
         gArmed = false;
+        gPatrolArmed = false;
+        gRallyArmed = false;
         RtsHudTakeControl();
         return;
     }
     if (btn.action == CE_CARD_RETURN_AI) {
         gArmed = false;
+        gPatrolArmed = false;
+        gRallyArmed = false;
         RtsHudReturnAi();
+        return;
+    }
+    if (btn.action == CE_CARD_FALLBACK) {
+        gArmed = false;
+        gPatrolArmed = false;
+        gRallyArmed = false;
+        gHudFollowSquad = -1;
+        if (gUnitUi.SelectionCount()) {
+            RtsIssueUnitFallback();
+        } else Order(CE_CMD_FALLBACK, 0.f, 0.f);
         return;
     }
 }
@@ -3309,6 +4169,19 @@ void RtsHudFocusStructure(int thingNumber) {
 
 bool RtsHudPointerDown(float px, float py, bool shift) {
     BuildRtsHudModel(NULL, 0);
+    if (gHudCard.isStructure && gHudCard.queueCount > 0) {
+        const CeCmdHudQueueLayout ql = CeCmdHudComputeQueueLayout(gHudLayout, gHudCard.queueCount);
+        const int qSlot = CeCmdHudQueueHitTest(ql, px, py, gHudCard.queueCount);
+        if (qSlot >= 0) {
+            CeCmdStructureView selStruct = {};
+            if (CeCmdStructureSelected(&selStruct) && CeCmdStructureCancelAt(selStruct.thingNumber, qSlot)) {
+                Note(qSlot == 0 ? "Active build cancelled." : "Queued build removed.");
+                CeCmdVoicePlay(CE_VOICE_CANCEL, Ns());
+            }
+            return true;
+        }
+        if (ql.valid && CeCmdHudRectContains(ql.stripRect, px, py)) return true;
+    }
     const CeCmdHudHit hit = CeCmdHudHitTest(gHudLayout, px, py);
     if (hit.kind == CE_HUD_HIT_NONE) return false;
     if (hit.kind == CE_HUD_HIT_PREV_PAGE) {
@@ -3328,6 +4201,8 @@ bool RtsHudPointerDown(float px, float py, bool shift) {
         const std::uint64_t now = Ns();
         const bool dbl = gHudClick.RegisterClick(pl.kind, pl.id, now);
         gArmed = false;
+        gPatrolArmed = false;
+        gRallyArmed = false;
         if (pl.kind == CE_PLACARD_STRUCTURE) {
             gUnitUi.ClearSelection(); gUnitUi.Cancel();
             SelectOnly(-1);
@@ -3359,6 +4234,15 @@ bool RtsHudPointerDown(float px, float py, bool shift) {
                 if (uint32_t(gUnitNative[i].key.id) == uint32_t(pl.id)) { foundIdx = i; break; }
             }
             if (foundIdx >= 0) {
+                if (!gUnitUi.IsSelected(gUnitNative[foundIdx].key)) {
+                    // Clicking an unselected standalone unit placard focuses it and selects it cleanly.
+                    SelectOnly(-1); CeFactoryLeaveSelection();
+                    const UnitControl::ScreenCircle& sc = gUnitRows[foundIdx].screen;
+                    if (sc.projected) {
+                        gUnitUi.PointerDown(sc.x, sc.y);
+                        gUnitUi.PointerUp(sc.x, sc.y, {shift, false});
+                    }
+                }
                 if (dbl) {
                     gUnitFocusCount = 1;
                     gUnitFocusKeys[0] = gUnitNative[foundIdx].key;
@@ -3482,6 +4366,9 @@ void StrategicPointer(WORD key, int event) {
         return;
     }
     if (leftUp) {
+#ifdef CE_CMDMAP_STRATEGIC_TU
+        if (gMinimapDragging) { gMinimapDragging = false; return; }
+#endif
         if (!StrategicWorldArea(px, py) && !UnitPanelAt(px, py)) {
             const float invalid = (std::numeric_limits<float>::quiet_NaN)();
             gUnitUi.PointerUp(invalid, invalid, {shift, ctrl});
@@ -3513,6 +4400,9 @@ void StrategicPointer(WORD key, int event) {
         DrainUnitRequest();
         return;
     }
+#ifdef CE_CMDMAP_STRATEGIC_TU
+    if ((key == 0 || key == 2) && StrategicMinimapPointerDown(key, px, py, shift, ctrl)) return;
+#endif
     if (key == 0 && RtsHudPointerDown(px, py, shift)) return;
     if (key == 0 && UnitPanelAt(px, py)) { gUnitUi.PointerDown(px, py); return; }
     const int button = key == 0 && !gUnitUi.SelectionCount() ? StrategicButtonAt(px, py) : -1;
@@ -3524,8 +4414,97 @@ void StrategicPointer(WORD key, int event) {
     }
     if (!StrategicWorldArea(px, py)) return;
     if (key == 1) { gStrategicDragging = true; gStrategicDragX = px; gStrategicDragY = py; return; }
+#ifdef CE_CMDMAP_STRATEGIC_TU
+    if ((key == 0 || key == 2) && gRallyArmed) {
+        gRallyArmed = false;
+        CeCmdStructureView selStruct = {};
+        if (!CeCmdStructureSelected(&selStruct)) { Note("Select a factory first."); return; }
+        CeWorldViewSample view; CeViewPoint target;
+        if (!StrategicViewRead(&view) || !StrategicGround(view, px, py, &target)) { NoteHere("Point at the ground.", px, py); return; }
+        if (CeCmdStructureSetRally(selStruct.thingNumber, target.x, target.y)) {
+            CeCmdVoicePlay(CE_VOICE_MOVE, Ns());
+            Note("Factory rally point set.");
+        }
+        return;
+    }
+    if ((key == 0 || key == 2) && gPatrolArmed) {
+        CeWorldViewSample view; CeViewPoint target;
+        if (!StrategicViewRead(&view) || !StrategicGround(view, px, py, &target)) { NoteHere("Point at the ground.", px, py); return; }
+        RtsIssuePatrol(target.x, target.y);
+        return;
+    }
+    if ((key == 0 || key == 2) && gArmed) {
+        CeWorldViewSample view;
+        if (StrategicViewRead(&view)) {
+            if (gStrategicClickOrder == CE_CMD_ADVANCE) {
+                RefreshHostiles();
+                CeCmdHostile hostile = {};
+                if (StrategicPickHostile(view, px, py, &hostile)) {
+                    RtsIssueFocusFire(hostile);
+                    return;
+                }
+            }
+            CeViewPoint target;
+            if (!StrategicGround(view, px, py, &target)) { NoteHere("Point at the ground.", px, py); return; }
+            RtsIssuePointOrder(gStrategicClickOrder, target.x, target.y, shift);
+            return;
+        }
+        NoteHere("Point at the ground.", px, py);
+        return;
+    }
+#endif
     if (key == 0 && !gArmed) { gUnitUi.PointerDown(px, py); return; }
+#ifdef CE_CMDMAP_STRATEGIC_TU
+    if (key == 2) {
+        CeCmdStructureView selStruct = {};
+        if (CeCmdStructureSelected(&selStruct)) {
+            CeWorldViewSample view; CeViewPoint target;
+            if (!StrategicViewRead(&view) || !StrategicGround(view, px, py, &target)) { NoteHere("Point at the ground.", px, py); return; }
+            if (CeCmdStructureSetRally(selStruct.thingNumber, target.x, target.y)) {
+                CeCmdVoicePlay(CE_VOICE_MOVE, Ns());
+                Note("Factory rally point set.");
+            }
+            return;
+        }
+        if (gUnitUi.SelectionCount() || ByOrdinal(gSelected)) {
+            CeWorldViewSample view;
+            if (StrategicViewRead(&view)) {
+                if (!shift) {
+                    RefreshHostiles();
+                    CeCmdHostile hostile = {};
+                    if (StrategicPickHostile(view, px, py, &hostile)) {
+                        RtsIssueFocusFire(hostile);
+                        return;
+                    }
+                }
+                if (shift) {
+                    CeViewPoint target;
+                    if (!StrategicGround(view, px, py, &target)) { NoteHere("Point at the ground.", px, py); return; }
+                    RtsIssuePointOrder(ctrl ? CE_CMD_MOVE : CE_CMD_ADVANCE, target.x, target.y, true);
+                    return;
+                }
+            }
+        }
+    }
+#endif
     if (key == 2 && gUnitUi.SelectionCount()) {
+#ifdef CE_CMDMAP_STRATEGIC_TU
+        // Route artillery pack-move, air/naval, and combat attack-move cleanly; plain ground single-unit Move uses UnitTargetAt.
+        bool needsExtended = false;
+        for (int i = 0; i < gUnitNativeCount; ++i) {
+            if (!gUnitUi.IsSelected(gUnitNative[i].key)) continue;
+            if (gUnitNative[i].deploys || gUnitNative[i].airUnit || gUnitNative[i].navalUnit || !ctrl) {
+                needsExtended = true;
+                break;
+            }
+        }
+        if (needsExtended) {
+            CeWorldViewSample view; CeViewPoint target;
+            if (!StrategicViewRead(&view) || !StrategicGround(view, px, py, &target)) { NoteHere("Point at the ground.", px, py); return; }
+            RtsIssuePointOrder(ctrl ? CE_CMD_MOVE : CE_CMD_ADVANCE, target.x, target.y, false);
+            return;
+        }
+#endif
         if (gUnitUi.ArmAction(UnitPanel::Action::Move) == UnitControl::ArmStatus::Armed) {
             if (UnitTargetAt(px, py, gUnitUi.TargetToken()))
                 CeCmdVoicePlay(CE_VOICE_MOVE, Ns());
@@ -3547,7 +4526,11 @@ void StrategicPointer(WORD key, int event) {
     CeWorldViewSample view; CeViewPoint target;
     if (!StrategicViewRead(&view) || !StrategicGround(view, px, py, &target)) { NoteHere("Point at the ground.", px, py); return; }
     const int verb = key == 0 && gArmed ? gStrategicClickOrder : (ctrl ? CE_CMD_MOVE : CE_CMD_ADVANCE);
+#ifdef CE_CMDMAP_STRATEGIC_TU
+    RtsIssuePointOrder(verb, target.x, target.y, false);
+#else
     gArmed = false; Order(verb, target.x, target.y);
+#endif
 }
 
 
@@ -3730,6 +4713,20 @@ CeCommanderCameraInput StrategicInput() {
             gStrategicDragX = float(MOUSE_X); gStrategicDragY = float(MOUSE_Y);
         }
     }
+    if (gMinimapDragging && gMinimapVisible && gMinimapLayout.valid) {
+        if (PortMouseHeldNow(0) == 0) {
+            gMinimapDragging = false;
+        } else {
+            float wx = 0.f, wy = 0.f;
+            const float cx = (std::max)(gMinimapLayout.mapRect.x, (std::min)(gMinimapLayout.mapRect.x + gMinimapLayout.mapRect.w - 0.5f, float(MOUSE_X)));
+            const float cy = (std::max)(gMinimapLayout.mapRect.y, (std::min)(gMinimapLayout.mapRect.y + gMinimapLayout.mapRect.h - 0.5f, float(MOUSE_Y)));
+            if (CeCmdMinimapScreenToWorld(gMinimapLayout, cx, cy, &wx, &wy)) {
+                gFocusTrip.squad = -1;
+                gFocusTrip.squadHandle = kCeEntityHandleInvalid;
+                SetView(wx, wy, gViewSpan);
+            }
+        }
+    }
     return input;
 }
 
@@ -3824,10 +4821,10 @@ void StrategicSquadAction(WORD key) {
     }
     if (key == DIK_TAB) { gUnitUi.ClearSelection(); gUnitUi.Cancel(); CeFactoryLeaveSelection(); }
     else if (gUnitUi.SelectionCount()) {
-        gArmed = false;
+        gArmed = false; gPatrolArmed = false;
         if (key == DIK_C) UnitAction(UnitPanel::Action::Focus);
         else if (key == DIK_H || key == DIK_X) UnitAction(UnitPanel::Action::Hold);
-        else if (key == DIK_B) UnitAction(UnitPanel::Action::FallBack);
+        else if (key == DIK_B) RtsIssueUnitFallback();
         else if (key == DIK_DELETE) UnitAction(UnitPanel::Action::ReturnToAI);
         return;
     }
@@ -3906,13 +4903,15 @@ bool StrategicTrap(WORD key, int event) {
         if (event == KEY_EVENT_UP) { gDown[key] = false; return true; }
         if (event == KEY_EVENT_DOWN) {
             const bool repeat = gDown[key]; gDown[key] = true;
-            if (!repeat && key == DIK_ESCAPE && (gArmed || gUnitUi.HasArmedTarget())) {
+            if (!repeat && key == DIK_ESCAPE && (gArmed || gPatrolArmed || gRallyArmed || gUnitUi.HasArmedTarget())) {
                 // an order that waits for its click is called off first, as on the paused map; the next Esc goes back to the cockpit
                 UnitPanel::Action unitAction = UnitPanel::Action::Move;
                 const bool unitArmed = gUnitUi.ArmedAction(&unitAction);
+                const bool wasPatrol = gPatrolArmed;
+                const bool wasRally = gRallyArmed;
                 const bool isAdvance = unitArmed ? (unitAction == UnitPanel::Action::Advance) : (gStrategicClickOrder == CE_CMD_ADVANCE);
-                gArmed = false; gUnitUi.CancelArmedTarget();
-                Note(isAdvance ? "Advance cancelled." : "Move cancelled.");
+                gArmed = false; gPatrolArmed = false; gRallyArmed = false; gUnitUi.CancelArmedTarget();
+                Note(wasPatrol ? "Patrol cancelled." : wasRally ? "Rally cancelled." : isAdvance ? "Advance cancelled." : "Move cancelled.");
             } else if (!repeat && (key == DIK_ESCAPE || key == gCloseKey)) {
                 if (key == DIK_ESCAPE) gEscClosed = true;
                 gPlayerClosed = true;
@@ -3921,6 +4920,15 @@ bool StrategicTrap(WORD key, int event) {
                 const bool wide = gViewSpan > (kLiveOpenSpan + kLiveWideSpan) * 0.5f;
                 if (!wide) gZoomBack = gViewSpan;
                 gZoomTrip.from = gViewSpan; gZoomTrip.to = wide ? gZoomBack : kLiveWideSpan; gZoomTrip.start = Ns(); gZoomTrip.on = true;
+            } else if (!repeat && key == DIK_N) {
+                gMinimapVisible = !gMinimapVisible;
+                if (!gMinimapVisible) gMinimapDragging = false;
+                Note(gMinimapVisible ? "Minimap shown." : "Minimap hidden.");
+            } else if (!repeat && key == DIK_P) {
+                if (StrategicCanAct() && StrategicUiReady()) {
+                    Refresh(); RefreshUnitFrame();
+                    StrategicArmPatrol();
+                }
             } else if (!repeat && key == DIK_V && TacticalMapAllowed()) {
                 SwitchView(false);
             } else if (!repeat && (key == DIK_TAB || key == DIK_C || key == DIK_H || key == DIK_X || key == DIK_A || key == DIK_B || key == DIK_DELETE ||
@@ -3933,8 +4941,7 @@ bool StrategicTrap(WORD key, int event) {
     if (key == DIK_A && (gDown[DIK_LSHIFT] || gDown[DIK_RSHIFT])) {
         if (StrategicCanAct() && StrategicUiReady()) {
             Refresh(); RefreshUnitFrame();
-            if (gUnitUi.SelectionCount()) UnitAction(UnitPanel::Action::Advance);
-            else StrategicArm(CE_CMD_ADVANCE);
+            StrategicArm(CE_CMD_ADVANCE);
         }
         return true;
     }
@@ -3946,21 +4953,22 @@ bool StrategicTrap(WORD key, int event) {
                 StrategicSquadAction(key);
             } else if (!repeat && (key == DIK_G || key == DIK_SPACE || key == DIK_RETURN ||
                                    ((gDown[DIK_LSHIFT] || gDown[DIK_RSHIFT]) && (key == DIK_F || key == DIK_E)) ||
-                                   (key == DIK_U && !(gDown[DIK_LSHIFT] || gDown[DIK_RSHIFT])))) {
+                                   ((key == DIK_U || key == DIK_I || key == DIK_O || key == DIK_K) &&
+                                    !(gDown[DIK_LSHIFT] || gDown[DIK_RSHIFT])))) {
                 if (StrategicCanAct() && StrategicUiReady()) {
                     Refresh(); RefreshUnitFrame();
                     if (key == DIK_G) {
-                        if (gUnitUi.SelectionCount()) UnitAction(UnitPanel::Action::Advance);
-                        else StrategicArm(CE_CMD_ADVANCE);
+                        StrategicArm(CE_CMD_ADVANCE);
                     } else if (key == DIK_SPACE || key == DIK_F) {
-                        gArmed = false; RtsHudOrderFollowBe();
+                        gArmed = false; gPatrolArmed = false; gRallyArmed = false; RtsHudOrderFollowBe();
                     } else if (key == DIK_RETURN || key == DIK_E) {
-                        gArmed = false; RtsHudTakeControl();
-                    } else if (key == DIK_U) {
+                        gArmed = false; gPatrolArmed = false; gRallyArmed = false; RtsHudTakeControl();
+                    } else if (key == DIK_U || key == DIK_I || key == DIK_O || key == DIK_K) {
+                        const int slot = (key == DIK_U) ? 0 : (key == DIK_I) ? 1 : (key == DIK_O) ? 2 : 3;
                         CeCmdStructureView selStruct = {};
-                        if (CeCmdStructureSelected(&selStruct) && selStruct.optionCount > 0) {
+                        if (CeCmdStructureSelected(&selStruct) && slot < selStruct.optionCount) {
                             BuildRtsHudModel(NULL, 0);
-                            RtsHudExecuteCardAction(0);
+                            RtsHudExecuteCardAction(slot);
                         }
                     }
                 }
@@ -4147,7 +5155,7 @@ void TraceStrategicFocus(const CeWorldViewSample &view) {
 #endif
 
 void DrawStrategicHints() {
-    Refresh(); RefreshUnitFrame();
+    Refresh(); RefreshUnitFrame(); RefreshHostiles();
     CeWorldViewSample view;
     const bool haveView = StrategicViewRead(&view);
 #ifdef CE_COMMANDER_TEST
@@ -4170,17 +5178,10 @@ void DrawStrategicHints() {
             noticeX = floorf((std::min)((std::max)(16.f * u, gNoteAtX + 18.f * u), L.w - noticeW - 16.f * u));
             noticeY = floorf((std::min)((std::max)(36.f * u, gNoteAtY - LineHeight() - 18.f * u), cardY - LineHeight() - 16.f * u));
         } else {
-#ifdef CE_CMD_HUD_HAS_SUBTITLE_SAFE_RECT
-            if (gHudLayout.valid && gHudLayout.subtitleSafeRect.w > 16.f && gHudLayout.subtitleSafeRect.h > 8.f) {
-                noticeX = floorf(gHudLayout.subtitleSafeRect.x + (gHudLayout.subtitleSafeRect.w - noticeW) * 0.5f);
-                noticeY = floorf(gHudLayout.subtitleSafeRect.y + (gHudLayout.subtitleSafeRect.h - LineHeight()) * 0.5f);
-            } else
-#endif
-            {
-                // Dock global commander notices cleanly below the top capsules so center combat stays unobstructed.
-                noticeX = floorf((L.w - noticeW) * 0.5f);
-                noticeY = floorf(42.f * u);
-            }
+            // Anchor global order confirmation notices cleanly near top-center below the Commander strip
+            // so radio subtitles pushing the bottom dock upward never push notices over mid-screen units.
+            noticeX = floorf((L.w - noticeW) * 0.5f);
+            noticeY = floorf(38.f * u);
         }
         gActiveNoticeRect = {noticeX - 16.f * u, noticeY - 6.f * u,
                              noticeX + noticeW + 16.f * u, noticeY + LineHeight() + 6.f * u};
@@ -4204,12 +5205,23 @@ void DrawStrategicHints() {
     const float grow = (std::min)(1.f, sinceOrder / 0.2f), settle = (std::min)(1.f, sinceOrder / 0.3f);
     if (haveView) for (int i = 0; i < gCount; ++i) {
         const CeCmdSquad& squad = gSquads[i];
-        if (!squad.friendly || !CeCmdMarches(squad.verb) || squad.arrived) continue;     // every march on the map until it arrives; the unpicked ones fainter
-        const DWORD lineColour = squad.selected ? kOrderLine : kGoalDim;
+        if (!squad.friendly) continue;
+        // Focus-fire red target lock line
+        if (squad.verb == CE_CMD_ATTACK_TARGET && squad.targetHandle != kCeEntityHandleInvalid) {
+            const DWORD atkCol = squad.selected ? 0xffff4840u : 0x80ff4840u;
+            CeViewPoint pixel, target;
+            if (StrategicPixel(view, squad.x, squad.y, &pixel) && StrategicWorldArea(pixel.x, pixel.y) &&
+                StrategicPixel(view, squad.targetX, squad.targetY, &target) && StrategicWorldArea(target.x, target.y)) {
+                Dots(pixel.x, pixel.y, target.x, target.y, t, atkCol);
+                GroundRing(view, squad.targetX, squad.targetY, GoalHeight(squad.targetX, squad.targetY, gStrategicFocusZ), 3.4f, (std::max)(1.5f, t), atkCol);
+            }
+            continue;
+        }
+        if (!CeCmdMarchesExtended(squad.verb) || (squad.arrived && squad.verb != CE_CMD_PATROL && squad.waypointCount == 0)) continue;
+        const DWORD lineColour = squad.verb == CE_CMD_PATROL ? (squad.selected ? 0xff48f0ffu : 0x7048f0ffu) :
+                                 (squad.selected ? kOrderLine : kGoalDim);
         CeViewPoint pixel, target;
         if (!StrategicPixel(view, squad.x, squad.y, &pixel) || !StrategicWorldArea(pixel.x, pixel.y)) {
-            // The squad is off the picture but its goal may not be: the goal's ring, and its line from the goal toward the squad as far as the picture
-            // goes (walked in world steps, so it leaves the window the way the squad lies).
             if (!StrategicPixel(view, squad.gx, squad.gy, &target) || !StrategicWorldArea(target.x, target.y)) continue;
             CeViewPoint last = target;
             for (int k = 1; k <= 40; ++k) {
@@ -4231,6 +5243,66 @@ void DrawStrategicHints() {
         (void)g;
         GroundRing(view, squad.gx, squad.gy, GoalHeight(squad.gx, squad.gy, gStrategicFocusZ), 3.f + 2.f * (1.f - settle), (std::max)(1.5f, t), lineColour);
         Box(target.x - u, target.y - u, 2.f * u, 2.f * u, lineColour);
+        if (squad.verb == CE_CMD_PATROL) {
+            CeViewPoint orig = {};
+            if (StrategicPixel(view, squad.patrolOriginX, squad.patrolOriginY, &orig) && StrategicWorldArea(orig.x, orig.y)) {
+                Dots(orig.x, orig.y, target.x, target.y, t, lineColour);
+                GroundRing(view, squad.patrolOriginX, squad.patrolOriginY, GoalHeight(squad.patrolOriginX, squad.patrolOriginY, gStrategicFocusZ), 2.6f, (std::max)(1.5f, t), lineColour);
+            }
+        }
+        if (squad.waypointCount > 0 && CeCmdSquadWaypoints) {
+            CeCmdWaypointPoint wps[kCeCmdMaxWaypoints] = {};
+            const int wn = CeCmdSquadWaypoints(squad.ordinal, wps, kCeCmdMaxWaypoints);
+            CeViewPoint prev = target;
+            bool prevOk = StrategicWorldArea(prev.x, prev.y);
+            const DWORD wpCol = squad.selected ? 0xfff2c94cu : 0x78f2c94cu;
+            for (int w = 0; w < wn; ++w) {
+                CeViewPoint wpScr = {};
+                const bool wpOk = StrategicPixel(view, wps[w].x, wps[w].y, &wpScr) && StrategicWorldArea(wpScr.x, wpScr.y);
+                if (prevOk && wpOk) Dots(prev.x, prev.y, wpScr.x, wpScr.y, t, wpCol);
+                if (wpOk) {
+                    GroundRing(view, wps[w].x, wps[w].y, GoalHeight(wps[w].x, wps[w].y, gStrategicFocusZ), 2.2f, (std::max)(1.5f, t), wpCol);
+                    Box(wpScr.x - 1.5f * u, wpScr.y - 1.5f * u, 3.f * u, 3.f * u, wpCol);
+                }
+                prev = wpScr; prevOk = wpOk;
+            }
+        }
+    }
+    // Crisp red target reticle + enemy name when hovering a hostile unit or building with forces selected.
+    gHoverHostile = kCeEntityHandleInvalid;
+    if (haveView && !gDown[DIK_F1] && (gUnitUi.SelectionCount() > 0 || ByOrdinal(gSelected) != NULL) &&
+        StrategicWorldArea(float(MOUSE_X), float(MOUSE_Y))) {
+        CeCmdHostile hov = {};
+        if (StrategicPickHostile(view, float(MOUSE_X), float(MOUSE_Y), &hov)) {
+            gHoverHostile = hov.handle;
+            CeViewPoint hp = {};
+            if (CeViewProject(view.view, view.projection, view.viewport, {hov.x, hov.y, hov.z}, &hp) &&
+                StrategicRectClearsHud(hp.x - 24.f * u, hp.y - 28.f * u, hp.x + 24.f * u, hp.y + 24.f * u)) {
+                const DWORD retCol = 0xffff4840u;
+                const float r = (hov.building ? 16.f : 12.f) * u;
+                const float arm = 5.f * u;
+                const float st = (std::max)(1.5f, 1.5f * u);
+                // 4 corner target brackets
+                Box(hp.x - r, hp.y - r, arm, st, retCol); Box(hp.x - r, hp.y - r, st, arm, retCol);
+                Box(hp.x + r - arm, hp.y - r, arm, st, retCol); Box(hp.x + r - st, hp.y - r, st, arm, retCol);
+                Box(hp.x - r, hp.y + r - st, arm, st, retCol); Box(hp.x - r, hp.y + r - arm, st, arm, retCol);
+                Box(hp.x + r - arm, hp.y + r - st, arm, st, retCol); Box(hp.x + r - st, hp.y + r - arm, st, arm, retCol);
+                GroundRing(view, hov.x, hov.y, hov.air ? hov.z : GoalHeight(hov.x, hov.y, hov.z),
+                           hov.building ? 5.5f : 3.0f, st, retCol);
+                char ename[24];
+                CeCmdHudShortName(hov.name, false, hov.building, ename, sizeof(ename));
+                const float tagScale = u * 0.72f;
+                const float tagW = TextWidth(ename, tagScale);
+                const float tagH = LineHeight() * 0.72f;
+                const float tx = floorf(hp.x - tagW * 0.5f);
+                const float ty = floorf(hp.y - r - tagH - 6.f * u);
+                if (StrategicRectClearsHud(tx - 4.f * u, ty - 2.f * u, tx + tagW + 4.f * u, ty + tagH + 4.f * u)) {
+                    Box(tx - 4.f * u, ty - 2.f * u, tagW + 8.f * u, tagH + 4.f * u, 0xd41a0808u);
+                    Outline(tx - 4.f * u, ty - 2.f * u, tagW + 8.f * u, tagH + 4.f * u, t, retCol);
+                    Text(tx, ty, 0xffffe6e0u, ename, 0.f, false, tagScale);
+                }
+            }
+        }
     }
     // The marks first (the picked and the hovered last, on top), then the counts: a count is printed right of its mark only where it touches no other mark
     // and stands at least a space clear of every count already printed (the picked and the hovered print theirs first), so that two never read as one
@@ -4373,8 +5445,25 @@ void DrawStrategicHints() {
                 const float pctW = barW * (float(s.percent) / 100.f);
                 if (pctW > 0.5f) Box(pos.x - barW * 0.5f, pos.y + r + 2.f * u, pctW, barH, hudPal.cyanAccent);
             }
+            // Factory Rally Point: crisp cyan/gold dotted line + ground flag pennant
+            if (s.hasRally) {
+                CeViewPoint rp = {};
+                if (StrategicPixel(view, s.rallyX, s.rallyY, &rp) && StrategicWorldArea(rp.x, rp.y)) {
+                    const DWORD rCol = s.selected ? 0xff48f0ffu : 0x7048f0ffu;
+                    const DWORD flagCol = s.selected ? 0xfff2c94cu : 0x80f2c94cu;
+                    Dots(pos.x, pos.y, rp.x, rp.y, (std::max)(1.5f, t), rCol);
+                    GroundRing(view, s.rallyX, s.rallyY, GoalHeight(s.rallyX, s.rallyY, gStrategicFocusZ), 2.5f, (std::max)(1.5f, t), rCol);
+                    const float poleH = 12.f * u;
+                    Box(rp.x - t * 0.5f, rp.y - poleH, t, poleH, rCol);
+                    Box(rp.x + t * 0.5f, rp.y - poleH, 7.f * u, 4.f * u, flagCol);
+                    Box(rp.x + t * 0.5f + 7.f * u, rp.y - poleH + 1.f * u, 2.f * u, 2.f * u, flagCol);
+                }
+            }
         }
     }
+
+    // Live 3D Tactical Minimap Inset (bottom-left corner above FORCES bar, toggleable via N)
+    DrawStrategicMinimap(view, haveView, hudAllegiance);
 
     // Unified Faction-Symmetric Bottom RTS Command Bar (Unit/Squad/Structure Placards + Right-Docked Command Card)
     {
@@ -4388,18 +5477,18 @@ void DrawStrategicHints() {
         static const char* const leftKeys[][2] = {
             {"Click, Shift Click", "Select unit, squad or placard"},
             {"Double Click Card", "Center camera on unit or factory"},
-            {"Drag Box", "Select units in box"},
-            {"Ctrl A", "Select all available units"},
+            {"Drag Box / Ctrl A", "Select box or all forces"},
             {"Ctrl 1 to 0 / 1 to 0", "Save or recall control group"},
-            {"Right Click", "Move or Attack selected forces"},
-            {"G / Shift A", "Attack-move to ground point"},
-            {"H", "Hold current position"},
-            {"Space / Shift F", "Follow Battle Engine"}};
+            {"Right Click / Ctrl RMB", "Attack-move, Focus-fire, Rally / Move"},
+            {"Shift Right Click", "Queue up to 6 waypoints"},
+            {"G / Shift A", "Attack-move or Focus-fire enemy"},
+            {"P / H / B", "Patrol / Hold / Fall back"},
+            {"Space / Shift F", "Continuous Follow Battle Engine"}};
         static const char* const rightKeys[][2] = {
             {"Enter / Shift E", "Take control of selected unit"},
             {"Delete", "Back to their own orders"},
-            {"B", "Fall back to safe point"},
-            {"U (Factory)", "Build primary unit"},
+            {"U (Factory)", "Queue unit (up to 5 deep)"},
+            {"N", "Toggle tactical minimap"},
             {"Tab / C / Z", "Cycle squad / Focus / Wide zoom"},
             {"WASD, Arrows, MMB", "Pan battlefield camera"},
             {"Q, E / PgUp, PgDn", "Orbit / Tilt camera"},
@@ -4666,7 +5755,7 @@ void Open(bool strategic)
     PrepareNativeEntry();
 	if (GAME.IsPaused() || CePlayUnitOwnsPilot()) return;
 	Refresh();
-	if (!CommandableCount())
+	if (!CommandableCount() && !(CeCmdHasAnyCommandableUnit && CeCmdHasAnyCommandableUnit()))
 	{
 		int why[8] = {0, 0, 0, 0, 0, 0, 0, 0}, friendly = 0;
 		for (int i = 0; i < gCount; ++i)
@@ -5267,6 +6356,13 @@ void PortCeCmdLevelEnd()
     memset(gUnitGroupSaved, 0, sizeof(gUnitGroupSaved));
     gUnitHiddenCount = 0;
     gHudFollowSquad = -1;
+    gPatrolArmed = false;
+    gRallyArmed = false;
+    gMinimapDragging = false;
+    gMinimapTerrainLevel = -1;
+    gMinimapTerrainHash = 0;
+    gHoverHostile = kCeEntityHandleInvalid;
+    gHostileCount = 0;
     gStructFocusHandle = kCeEntityHandleInvalid;
     gObservedPilotHandle = kCeEntityHandleInvalid;
     gActiveNoticeRectValid = false;

@@ -20,6 +20,8 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 MODEL_H = ROOT / "port/game/ce_online_ui_model.h"
 UI_H = ROOT / "port/game/ce_online_ui.h"
+CATALOG_H = ROOT / "port/game/ce_level_catalog.h"
+HOST_H = ROOT / "port/game/ce_online_ui_host.h"
 BRIDGE_CPP = ROOT / "port/game/ce_online_ui_bridge.cpp"
 UI_CPP = ROOT / "port/game/ce_online_ui.cpp"
 
@@ -391,7 +393,7 @@ static void TestGeometryBounds() {
         for (int i = 0; i < CeOnlineLayout::kHomeRowCount; ++i) r.push_back(CeOnlineLayout::HomeRow(i));
         CheckNonOverlappingSet(r, "Home layout in 640x480 safe band without overlaps");
     }
-    // Browser page (main controls + 6 rows)
+    // Browser page (main controls + mode filter chips + 6 rows + preview strip)
     {
         std::vector<CeOnlineRect> r;
         r.push_back(CeOnlineLayout::HeaderBar());
@@ -400,8 +402,11 @@ static void TestGeometryBounds() {
         r.push_back(CeOnlineLayout::BrowserRefreshBtn());
         r.push_back(CeOnlineLayout::BrowserCreateBtn());
         r.push_back(CeOnlineLayout::BrowserJoinCodeBtn());
+        r.push_back(CeOnlineLayout::BrowserModeLabel());
+        for (int c = 0; c < CE_ONLINE_FILTER_COUNT; ++c) r.push_back(CeOnlineLayout::BrowserModeChip(c));
         r.push_back(CeOnlineLayout::BrowserTableHeader());
         for (int i = 0; i < CE_ONLINE_UI_BROWSER_PAGE_SIZE; ++i) r.push_back(CeOnlineLayout::BrowserRow(i));
+        r.push_back(CeOnlineLayout::BrowserPreviewStrip());
         r.push_back(CeOnlineLayout::BrowserPrevBtn());
         r.push_back(CeOnlineLayout::BrowserPageBadge());
         r.push_back(CeOnlineLayout::BrowserNextBtn());
@@ -410,22 +415,43 @@ static void TestGeometryBounds() {
         r.push_back(CeOnlineLayout::BrowserLanBtn());
         r.push_back(CeOnlineLayout::BrowserBackBtn());
         CheckNonOverlappingSet(r, "Browser layout in 640x480 safe band without overlaps");
+        CHECK(CeOnlineLayout::BrowserPreviewThumb().InSafeBand(), "browser preview thumb in safe band");
         CHECK(CeOnlineLayout::BrowserPwdModal().InSafeBand(), "password modal in safe band");
         CHECK(CeOnlineLayout::BrowserPwdSubmit().InSafeBand(), "password submit in safe band");
         CHECK(CeOnlineLayout::BrowserPwdCancel().InSafeBand(), "password cancel in safe band");
         CHECK(!CeOnlineRect::Overlaps(CeOnlineLayout::BrowserPwdSubmit(), CeOnlineLayout::BrowserPwdCancel()), "pwd buttons disjoint");
     }
-    // Create page
+    // Create page (2-column Mode-First + 200x128 preview + Campaign Co-op note)
     {
         std::vector<CeOnlineRect> r;
         r.push_back(CeOnlineLayout::HeaderBar());
         r.push_back(CeOnlineLayout::FooterBar());
         for (int i = 0; i < CeOnlineLayout::kCreateFieldCount; ++i) r.push_back(CeOnlineLayout::CreateFieldRow(i));
+        r.push_back(CeOnlineLayout::CreateMapPickBtn());
         r.push_back(CeOnlineLayout::CreatePrivacyBox());
+        r.push_back(CeOnlineLayout::CreatePreviewPanel());
+        r.push_back(CeOnlineLayout::CreateCampaignNoteBox());
         r.push_back(CeOnlineLayout::CreateSubmitBtn());
         r.push_back(CeOnlineLayout::CreateLanBtn());
         r.push_back(CeOnlineLayout::CreateBackBtn());
-        CheckNonOverlappingSet(r, "Create layout in 640x480 safe band without overlaps");
+        CheckNonOverlappingSet(r, "Create 2-column layout in 640x480 safe band without overlaps");
+        const CeOnlineRect thumb = CeOnlineLayout::CreatePreviewThumb();
+        CHECK(thumb.InSafeBand() && (thumb.x1 - thumb.x0) == 200.f && (thumb.y1 - thumb.y0) == 128.f,
+              "Create preview thumbnail is exact 200x128 inside safe band");
+    }
+    // Visual Map Picker modal
+    {
+        CHECK(CeOnlineLayout::MapPickerModal().InSafeBand(), "MapPicker modal in safe band");
+        std::vector<CeOnlineRect> r;
+        for (int t = 0; t < CE_ONLINE_CAT_COUNT; ++t) r.push_back(CeOnlineLayout::MapPickerTab(t));
+        for (int i = 0; i < 6; ++i) r.push_back(CeOnlineLayout::MapPickerRow(i));
+        r.push_back(CeOnlineLayout::MapPickerPreviewPanel());
+        r.push_back(CeOnlineLayout::MapPickerConfirmBtn());
+        r.push_back(CeOnlineLayout::MapPickerCancelBtn());
+        CheckNonOverlappingSet(r, "MapPicker modal layout in 640x480 safe band without overlaps");
+        const CeOnlineRect thumb = CeOnlineLayout::MapPickerThumb();
+        CHECK(thumb.InSafeBand() && (thumb.x1 - thumb.x0) == 200.f && (thumb.y1 - thumb.y0) == 128.f,
+              "MapPicker thumbnail is exact 200x128 inside safe band");
     }
     // Join Code page
     {
@@ -440,11 +466,12 @@ static void TestGeometryBounds() {
         r.push_back(CeOnlineLayout::JoinBackBtn());
         CheckNonOverlappingSet(r, "JoinCode layout in 640x480 safe band without overlaps");
     }
-    // Room page
+    // Room page (including compact 80x56 header terrain thumbnail)
     {
         std::vector<CeOnlineRect> r;
         r.push_back(CeOnlineLayout::HeaderBar());
         r.push_back(CeOnlineLayout::RoomFooterBar());
+        r.push_back(CeOnlineLayout::RoomMapThumb());
         r.push_back(CeOnlineLayout::RoomInfoBar());
         r.push_back(CeOnlineLayout::RoomCopyCodeBtn());
         r.push_back(CeOnlineLayout::RoomMapBar());
@@ -466,6 +493,9 @@ static void TestGeometryBounds() {
         r.push_back(CeOnlineLayout::RoomChatCompose());
         r.push_back(CeOnlineLayout::RoomChatSendBtn());
         CheckNonOverlappingSet(r, "Room layout in 640x480 safe band without overlaps");
+        const CeOnlineRect rThumb = CeOnlineLayout::RoomMapThumb();
+        CHECK((rThumb.x1 - rThumb.x0) == 80.f && (rThumb.y1 - rThumb.y0) == 56.f,
+              "Room header map thumbnail is exact 80x56");
         CHECK(CeOnlineLayout::RoomRosterHeader().x0 == 84.f && CeOnlineLayout::RoomRosterHeader().x1 == 556.f,
               "Room roster header spans full 84..556 width");
         CHECK(CeOnlineLayout::RoomMapBtn().x1 == CeOnlineLayout::RoomReadyBtn().x1 &&
@@ -750,25 +780,34 @@ static void TestCreateLobbyAndJoinCode() {
     ui.HomeActivate(CeOnlineUiModel::HOME_CREATE);
     CHECK(ui.Page() == CE_ONLINE_PAGE_CREATE, "entered Create Lobby");
 
-    // Verify all 16 verified retail online maps (strict single-mode mapping; 100 and 858 excluded!)
+    // Verify all 16 verified retail online maps across the 4 Mode-First categories (100 and 858 excluded!)
     std::set<int> seenLevels;
     std::set<std::string> seenNames;
     std::set<std::string> seenModes;
-    for (int i = 0; i < CE_ONLINE_MAP_COUNT; ++i) {
-        seenLevels.insert(ui.CreateMapLevel());
-        seenNames.insert(ui.CreateMapName());
-        seenModes.insert(ui.CreateModeWire());
-        CHECK(CeOnlineMapSupportsMode(ui.CreateMapLevel(),
-                                      static_cast<CeOnlineMode>(ui.CreateModeIndex())),
-              "CreateCycleMap always keeps map+mode valid");
-        ui.CreateCycleMap(1);
+    for (int cat = 0; cat < CE_ONLINE_CAT_COUNT; ++cat) {
+        ui.CreateSetModeCategory(cat);
+        const int catCount = CeLevelOnlineCountForFamily(CeOnlineCategoryFamily(cat));
+        CHECK(catCount >= 1, "each mode category has at least 1 online map");
+        const int firstLv = ui.CreateMapLevel();
+        for (int i = 0; i < catCount; ++i) {
+            seenLevels.insert(ui.CreateMapLevel());
+            seenNames.insert(ui.CreateMapName());
+            seenModes.insert(ui.CreateModeWire());
+            CHECK(CeOnlineCategoryForLevel(ui.CreateMapLevel()) == cat,
+                  "CreateCycleMap stays strictly inside the selected Mode category");
+            CHECK(CeOnlineMapSupportsMode(ui.CreateMapLevel(),
+                                          static_cast<CeOnlineMode>(ui.CreateModeIndex())),
+                  "CreateCycleMap always keeps map+mode valid");
+            ui.CreateCycleMap(1);
+        }
+        CHECK(ui.CreateMapLevel() == firstLv, "CreateCycleMap wraps cleanly within its Mode category");
     }
-    CHECK(seenLevels.size() == 16 && seenNames.size() == 16, "all 16 retail online maps present with unique names");
+    CHECK(seenLevels.size() == 16 && seenNames.size() == 16, "all 16 retail online maps present with unique clean names");
     CHECK(seenLevels.count(100) == 0 && !CeOnlineMapIsKnown(100), "broken SP map 100 (Tutorial) excluded");
     CHECK(seenLevels.count(858) == 0 && !CeOnlineMapIsKnown(858), "duplicate map 858 excluded");
-    CHECK(seenModes.size() == 3, "all 3 active online modes covered across map catalog");
+    CHECK(seenModes.size() == 3, "all 3 active online wire modes covered across 4 UI categories");
 
-    // Verify strict Map <-> Mode compatibility contract (exact match with fix15-online-core)
+    // Verify strict Map <-> Mode compatibility contract (exact match with worker.mjs)
     const int kCoopSkirmishMaps[] = { 850, 853, 859, 864, 865, 866 };
     for (size_t i = 0; i < sizeof(kCoopSkirmishMaps) / sizeof(kCoopSkirmishMaps[0]); ++i) {
         const int lvl = kCoopSkirmishMaps[i];
@@ -791,36 +830,46 @@ static void TestCreateLobbyAndJoinCode() {
         CHECK(!CeOnlineMapSupportsMode(858, static_cast<CeOnlineMode>(m)), "858 refuses all online modes");
     }
 
-    // Skirmish 850 stays locked on coop_skirmish
+    // Mode-First Create: cycling Mode switches category + filters Map immediately (NEVER a no-op!)
+    ui.CreateSetModeCategory(CE_ONLINE_CAT_COOP_MISSIONS);
     CHECK(ui.CreateMapLevel() == 850 && std::string(ui.CreateModeWire()) == "coop_skirmish", "default map 850 is coop_skirmish");
-    ui.CreateCycleMode(1);
-    CHECK(std::string(ui.CreateModeWire()) == "coop_skirmish", "Skirmish map refuses invalid modes");
+    ui.CreateCycleMaxSeats(-1); // 4 -> 3 on Co-op Missions
+    CHECK(ui.CreateMaxSeats() == 3, "Co-op Missions allows 3 seats");
 
-    // 3-seat Co-op auto-clamps to 4 balanced seats when switching onto a Versus map, and toggles 2v2 <-> 1v1!
-    ui.CreateCycleMaxSeats(-1); // 4 -> 3 on Co-op Skirmish
-    CHECK(ui.CreateMaxSeats() == 3, "Co-op Skirmish allows 3 seats");
-    while (ui.CreateMapLevel() != 851) ui.CreateCycleMap(1);
-    CHECK(std::string(ui.CreateModeWire()) == "versus_2v2", "Versus map auto-syncs to versus_2v2");
-    CHECK(ui.CreateMaxSeats() == 4 && std::string(ui.CreateModeLabel()) == "2v2 Versus",
-          "switching from 3-seat Co-op to Versus clamps to 4 seats (2v2 Versus)");
+    // Step 1: Co-op Missions -> Army Skirmish (851, wire versus_2v2, clamps 3 -> 4!)
     ui.CreateCycleMode(1);
-    CHECK(ui.CreateMaxSeats() == 2 && std::string(ui.CreateModeLabel()) == "1v1 Versus",
-          "CreateCycleMode on Versus toggles 2v2 Versus -> 1v1 Versus (2 seats)");
+    CHECK(ui.CreateModeCategory() == CE_ONLINE_CAT_ARMY_SKIRMISH &&
+          ui.CreateMapLevel() == 851 &&
+          std::string(ui.CreateModeWire()) == "versus_2v2",
+          "CreateCycleMode moves Co-op Missions -> Army Skirmish (851, wire versus_2v2)");
+    CHECK(ui.CreateMaxSeats() == 4 && ui.CreatePlayersLabel() == "2v2 (4P)",
+          "switching from 3-seat Co-op to Army Skirmish clamps to 4 seats (2v2)");
     ui.CreateCycleMaxSeats(1);
-    CHECK(ui.CreateMaxSeats() == 4 && std::string(ui.CreateModeLabel()) == "2v2 Versus",
-          "CreateCycleMaxSeats on Versus cycles 2 -> 4 (never odd 3)");
+    CHECK(ui.CreateMaxSeats() == 2 && ui.CreatePlayersLabel() == "1v1 (2P)",
+          "CreateCycleMaxSeats on Army Skirmish cycles 4 -> 2 (never odd 3)");
     ui.CreateCycleMaxSeats(1);
-    CHECK(ui.CreateMaxSeats() == 2 && std::string(ui.CreateModeLabel()) == "1v1 Versus",
-          "CreateCycleMaxSeats on Versus cycles 4 -> 2 (never odd 3)");
-    // Building Defence (856) only allows coop_defence mode
-    while (ui.CreateMapLevel() != 856) ui.CreateCycleMap(1);
-    CHECK(std::string(ui.CreateModeWire()) == "coop_defence" &&
+    CHECK(ui.CreateMaxSeats() == 4 && ui.CreatePlayersLabel() == "2v2 (4P)",
+          "CreateCycleMaxSeats on Army Skirmish cycles 2 -> 4 (never odd 3)");
+
+    // Step 2: Army Skirmish -> Arena Duel (852, still wire versus_2v2!)
+    ui.CreateCycleMode(1);
+    CHECK(ui.CreateModeCategory() == CE_ONLINE_CAT_ARENA_DUEL &&
+          ui.CreateMapLevel() == 852 &&
+          std::string(ui.CreateModeWire()) == "versus_2v2",
+          "CreateCycleMode moves Army Skirmish -> Arena Duel (852, wire versus_2v2)");
+
+    // Step 3: Arena Duel -> Co-op Defence (856, wire coop_defence!)
+    ui.CreateCycleMode(1);
+    CHECK(ui.CreateModeCategory() == CE_ONLINE_CAT_COOP_DEFENCE &&
+          ui.CreateMapLevel() == 856 &&
+          std::string(ui.CreateModeWire()) == "coop_defence" &&
           std::string(ui.CreateModeLabel()) == "Co-op Defence",
-          "Building Defence auto-syncs to coop_defence");
+          "CreateCycleMode moves Arena Duel -> Co-op Defence (856, wire coop_defence)");
+
+    // Step 4: Wrap back to Co-op Missions (850) and 4 seats for subsequent checks
     ui.CreateCycleMode(1);
-    CHECK(std::string(ui.CreateModeWire()) == "coop_defence", "Building Defence refuses incompatible modes");
-    // Return to map 850 and 4 seats for subsequent checks
-    while (ui.CreateMapLevel() != 850) ui.CreateCycleMap(1);
+    CHECK(ui.CreateModeCategory() == CE_ONLINE_CAT_COOP_MISSIONS && ui.CreateMapLevel() == 850,
+          "CreateCycleMode wraps Co-op Defence -> Co-op Missions (850)");
     while (ui.CreateMaxSeats() != 4) ui.CreateCycleMaxSeats(1);
 
     // Verify max players cap (2..4 default, and 64-ready parameterized)
@@ -837,15 +886,20 @@ static void TestCreateLobbyAndJoinCode() {
     ui.SetMaxSeatsCap(4);
     CHECK(ui.CreateMaxSeats() == 4, "restoring 0.1.14 cap clamps back to 4");
 
-    // Privacy notice + Relay Only toggle
+    // Privacy notice + Campaign Co-op note + Relay Only toggle
     CHECK(!ui.CreateRelayOnly(), "Relay Only defaults Off");
-    CHECK(std::string(ui.CreateRelayOnlyLabel()) == "Off (Direct P2P + TURN)", "Off label matches");
+    CHECK(std::string(ui.CreateRelayOnlyLabel()) == "Direct P2P + TURN", "Off label matches");
     ui.CreateToggleRelayOnly();
     CHECK(ui.CreateRelayOnly(), "Relay Only toggled On");
-    CHECK(std::string(ui.CreateRelayOnlyLabel()) == "On (Relay Only)", "On label matches");
+    CHECK(std::string(ui.CreateRelayOnlyLabel()) == "Relay Only (Hide IP)", "On label matches");
     CHECK(std::string(CeOnlineUiModel::CreatePrivacyNotice()) ==
           "Direct P2P shows your IP to players who join. Relay Only hides your IP via TURN.",
           "exact privacy notice present");
+    CHECK(std::string(CeOnlineUiModel::CreateCampaignCoopNote()) ==
+          "Campaign Co-op: Mission 1.00 via Direct LAN (Full Campaign Co-op planned)",
+          "exact Campaign Co-op note present");
+    CHECK(CeOnlineStringIsFontSafe(CeOnlineUiModel::CreateCampaignCoopNote()),
+          "Campaign Co-op note is BEA font-safe");
 
     // Visibility & AI Fill toggles
     ui.CreateToggleVisibility();
@@ -1229,8 +1283,11 @@ static void TestLaunchClosePreservationAndGamepadNav() {
         CHECK(!ui.RoomNavActivate(), "disabled Kick refuses activation");
         ui.SetRoomHostFocus(CeOnlineUiModel::ROOM_HS_MAP);
         const int oldMap = be.room.map;
-        CHECK(ui.RoomNavActivate(), "gamepad changes Map from Host strip");
-        CHECK(be.room.map != oldMap, "gamepad changes Map from Host strip");
+        CHECK(ui.RoomNavActivate(), "gamepad activates Change Map from Host strip");
+        CHECK(ui.MapPickerOpen(), "Change Map opens Visual Map Picker modal");
+        ui.MapPickerMoveIndex(1);
+        CHECK(ui.MapPickerConfirm(), "confirming picker applies new map");
+        CHECK(!ui.MapPickerOpen() && be.room.map != oldMap, "Visual Map Picker updates room map and closes");
         ui.RoomNavMove(1);
         CHECK(ui.RoomZoneFocus() == CeOnlineUiModel::ROOM_ZONE_CHAT, "Down from Host strip moves to Chat");
         CHECK(ui.RoomNavActivate(), "gamepad opens Chat compose");
@@ -1444,15 +1501,15 @@ static void TestV0115OnlineUxCraftAndPrivacy() {
         be.deferHostUpdates = true;
         CHECK(ui.RoomHostCycleMap(1), "rapid Next Map click 1");
         CHECK(ui.EffectiveRoomMap() == 853, "click 1 advances optimistically to 853");
-        CHECK(ui.StatusNotice() == "Map: Skirmish 2 - Canyon Pass (Co-op Skirmish)", "click 1 full map notice");
+        CHECK(ui.StatusNotice() == "Map: Canyon Pass (CO-OP)", "click 1 clean map notice");
 
         CHECK(ui.RoomHostCycleMap(1), "rapid Next Map click 2");
         CHECK(ui.EffectiveRoomMap() == 859, "click 2 advances optimistically to 859 (not collapsed onto 853)");
-        CHECK(ui.StatusNotice() == "Map: Skirmish 3 - Twin Islands (Co-op Skirmish)", "click 2 full map notice");
+        CHECK(ui.StatusNotice() == "Map: Twin Islands (CO-OP)", "click 2 clean map notice");
 
         CHECK(ui.RoomHostCycleMap(1), "rapid Next Map click 3");
         CHECK(ui.EffectiveRoomMap() == 864, "click 3 advances optimistically to 864");
-        CHECK(ui.StatusNotice() == "Map: Skirmish 4 - Ridge Assault (Co-op Skirmish)", "click 3 full map notice");
+        CHECK(ui.StatusNotice() == "Map: Highlands (Hard) (CO-OP)", "click 3 clean hard-tier map notice");
         CHECK(be.lastHostPatchMap == 864, "third PATCH targeted 864");
 
         // Stale intermediate poll (server still at 853) MUST NOT snap optimistic UI backwards!
@@ -1692,6 +1749,170 @@ static void TestV0115OnlineUxCraftAndPrivacy() {
     }
 }
 
+static void TestUnifiedCatalogModeFilterAndMapPicker() {
+    // 1. Unified Level Catalog completeness & BEA font safety across MP, Campaign, Race, Bonus
+    {
+        CHECK(CeLevelOnlineCount() == 16, "exactly 16 verified online maps in catalog");
+        CHECK(CeLevelOnlineCountForFamily(CE_LEVEL_FAMILY_COOP_SKIRMISH) == 6, "6 Co-op Mission maps");
+        CHECK(CeLevelOnlineCountForFamily(CE_LEVEL_FAMILY_ARMY_SKIRMISH) == 6, "6 Army Skirmish maps");
+        CHECK(CeLevelOnlineCountForFamily(CE_LEVEL_FAMILY_ARENA_DUEL) == 3, "3 Arena Duel maps");
+        CHECK(CeLevelOnlineCountForFamily(CE_LEVEL_FAMILY_COOP_DEFENCE) == 1, "1 Co-op Defence map");
+
+        const int kRequiredLevels[] = { 100, 110, 200, 201, 700, 742, 788, 800, 850, 851, 852, 856, 857, 864, 865, 866, 888, 901, 905 };
+        for (size_t i = 0; i < sizeof(kRequiredLevels) / sizeof(kRequiredLevels[0]); ++i) {
+            CHECK(CeLevelFind(kRequiredLevels[i]) != NULL, "required level present in unified catalog");
+        }
+        CHECK(CeLevelFind(850)->tier == CE_LEVEL_TIER_STANDARD && CeLevelFind(864)->tier == CE_LEVEL_TIER_HARD,
+              "850 is STANDARD and 864 is HARD");
+        CHECK(CeLevelFind(853)->tier == CE_LEVEL_TIER_STANDARD && CeLevelFind(865)->tier == CE_LEVEL_TIER_HARD,
+              "853 is STANDARD and 865 is HARD");
+        CHECK(CeLevelFind(859)->tier == CE_LEVEL_TIER_STANDARD && CeLevelFind(866)->tier == CE_LEVEL_TIER_HARD,
+              "859 is STANDARD and 866 is HARD");
+        CHECK(std::string(CeLevelFind(856)->beSummary) == "No Sniper", "856 reports No Sniper");
+        CHECK(CeLevelFind(856)->minPlayers == 2 && CeLevelFind(856)->maxPlayers == 4,
+              "856 catalog player range matches worker.mjs 2-4P");
+        CHECK(std::string(CeLevelFind(852)->wireMode) == "versus_2v2" &&
+              std::string(CeLevelFind(851)->wireMode) == "versus_2v2",
+              "Army Skirmish and Arena Duel both send versus_2v2 on the wire");
+
+        for (int i = 0; i < kCeLevelCatalogCount; ++i) {
+            const CeLevelEntry &e = kCeLevelCatalog[i];
+            CHECK(CeOnlineStringIsFontSafe(e.name), "catalog name is BEA font-safe");
+            CHECK(CeOnlineStringIsFontSafe(e.badge), "catalog badge is BEA font-safe");
+            CHECK(CeOnlineStringIsFontSafe(e.shortBadge), "catalog shortBadge is BEA font-safe");
+            CHECK(CeOnlineStringIsFontSafe(e.livesSummary), "catalog livesSummary is BEA font-safe");
+            CHECK(CeOnlineStringIsFontSafe(e.beSummary), "catalog beSummary is BEA font-safe");
+            CHECK(CeOnlineStringIsFontSafe(e.blurb), "catalog blurb is BEA font-safe");
+            std::string l1, l2;
+            CeOnlineWrapTwoLines(e.blurb, 34u, &l1, &l2);
+            CHECK(!l1.empty() && l1.size() <= 34u && l2.size() <= 34u, "blurb wraps cleanly into <= 34-char lines");
+        }
+    }
+
+    // 2. Browser Mode Filter Chips (All | Co-op | Skirmish | Arena | Defence) + highlighted room preview strip
+    {
+        CHECK(CE_ONLINE_FILTER_COUNT == 5, "Browser has 5 mode filter chips (All | Co-op | Skirmish | Arena | Defence)");
+        for (int f = 0; f < CE_ONLINE_FILTER_COUNT; ++f) {
+            CHECK(CeOnlineStringIsFontSafe(CeOnlineBrowserFilterLabel(f)), "browser mode filter label is BEA font-safe");
+        }
+        CHECK(std::string(CeOnlineBrowserFilterLabel(CE_ONLINE_FILTER_DEFENCE)) == "Defence",
+              "Defence mode filter chip label matches Map Picker tab");
+
+        FakeOnlineBackend be;
+        auto addRoom = [&](const char *id, const char *name, int map, const char *mode) {
+            CeOnlineUiRoomSummary r;
+            r.roomId = id; r.name = name; r.map = map; r.mode = mode;
+            r.humanSeats = 1; r.maxSeats = 4; r.compatible = true; r.state = "lobby";
+            be.lobbies.push_back(r);
+        };
+        addRoom("r_coop", "Coop Room", 850, "coop_skirmish");
+        addRoom("r_def",  "Def Room",  856, "coop_defence");
+        addRoom("r_skir", "Skir Room", 851, "versus_2v2");
+        addRoom("r_aren", "Aren Room", 857, "versus_2v2");
+
+        CeOnlineUiModel ui;
+        ui.SetBackend(&be);
+        ui.Open(false);
+        ui.HomeActivate(CeOnlineUiModel::HOME_BROWSE);
+        CHECK(ui.FilteredRooms().size() == 4, "All filter shows all 4 rooms");
+
+        ui.BrowserSetModeFilter(CE_ONLINE_FILTER_COOP);
+        CHECK(ui.FilteredRooms().size() == 1 && ui.FilteredRooms()[0].map == 850,
+              "Co-op filter shows only Co-op Missions (850)");
+
+        ui.BrowserSetModeFilter(CE_ONLINE_FILTER_SKIRMISH);
+        CHECK(ui.FilteredRooms().size() == 1 && ui.FilteredRooms()[0].map == 851,
+              "Skirmish filter shows only Army Skirmish (851) and excludes Arena Duel (857)");
+
+        ui.BrowserSetModeFilter(CE_ONLINE_FILTER_ARENA);
+        CHECK(ui.FilteredRooms().size() == 1 && ui.FilteredRooms()[0].map == 857,
+              "Arena filter shows only Arena Duel (857)");
+        CeOnlineUiRoomSummary sel;
+        CHECK(ui.BrowserSelectedRoom(&sel) && sel.map == 857, "BrowserSelectedRoom exposes highlighted room for preview strip");
+
+        ui.BrowserSetModeFilter(CE_ONLINE_FILTER_DEFENCE);
+        CHECK(ui.FilteredRooms().size() == 1 && ui.FilteredRooms()[0].map == 856,
+              "Defence filter shows only Co-op Defence (856)");
+
+        // Gamepad/keyboard zone navigation reaches BROWSER_ZONE_MODES and switches chip back to All
+        ui.BrowserNavMove(-1);
+        CHECK(ui.BrowserZoneFocus() == CeOnlineUiModel::BROWSER_ZONE_MODES, "Up from top list row reaches mode chips");
+        ui.SetBrowserModeChipFocus(CE_ONLINE_FILTER_ALL);
+        CHECK(ui.BrowserNavActivate() && ui.BrowserModeFilter() == CE_ONLINE_FILTER_ALL && ui.FilteredRooms().size() == 4,
+              "activating All mode chip restores all 4 rooms");
+    }
+
+    // 3. Visual Map Picker Modal in Create Lobby & Online Room (Title, (Hard) dedup, Cancel vs Confirm + Esc)
+    {
+        // Verify duplicate " (Hard)" suffix is stripped when Map Picker renders the red HARD badge
+        CHECK(CeOnlineMapPickerRowName(CeLevelFind(850)) == "Highlands", "standard map name unchanged");
+        CHECK(CeOnlineMapPickerRowName(CeLevelFind(864)) == "Highlands", "864 strips duplicate (Hard) suffix");
+        CHECK(CeOnlineMapPickerRowName(CeLevelFind(865)) == "Canyon Pass", "865 strips duplicate (Hard) suffix");
+        CHECK(CeOnlineMapPickerRowName(CeLevelFind(866)) == "Twin Islands", "866 strips duplicate (Hard) suffix");
+        CeLevelEntry synthHard = *CeLevelFind(864);
+        synthHard.name = "2.12 - Muspell Assault (Hard)";
+        synthHard.tier = CE_LEVEL_TIER_HARD;
+        CHECK(CeOnlineMapPickerRowName(&synthHard) == "2.12 - Muspell Assault",
+              "hard-tier map picker label strips trailing (Hard) cleanly");
+
+        // Verify Flagship Duel catalog copy uses "over open seas"
+        CHECK(std::string(CeLevelFind(788)->blurb).find("over open seas") != std::string::npos,
+              "788 Flagship Duel (1P) copy describes open seas");
+        CHECK(std::string(CeLevelFind(888)->blurb).find("over open seas") != std::string::npos,
+              "888 Flagship Duel (2P) copy describes open seas");
+
+        FakeOnlineBackend be;
+        CeOnlineUiModel ui;
+        ui.SetBackend(&be);
+        ui.Open(false);
+        ui.HomeActivate(CeOnlineUiModel::HOME_CREATE);
+        CHECK(ui.CreateMapLevel() == 850, "Create starts on 850");
+        CHECK(std::string(ui.CurrentTitle()) == "Create Lobby", "Create Lobby title before opening picker");
+        ui.OpenCreateMapPicker();
+        CHECK(ui.MapPickerOpen() && !ui.WantsTextInput(), "Create Map Picker opens and suspends text input");
+        CHECK(std::string(ui.CurrentTitle()) == "Select Map", "Map Picker title switches to Select Map");
+        ui.MapPickerSetCategory(CE_ONLINE_CAT_ARENA_DUEL);
+        ui.MapPickerSelectIndex(2); // 857 Citadel Strike
+        CHECK(ui.MapPickerSelectedLevel() == 857, "picker previews 857 Citadel Strike");
+        ui.NavigateBack(); // Esc cancels without mutating Create map!
+        CHECK(!ui.MapPickerOpen() && ui.Page() == CE_ONLINE_PAGE_CREATE && ui.CreateMapLevel() == 850,
+              "Esc closes Create Map Picker without changing map or leaving Create");
+        CHECK(std::string(ui.CurrentTitle()) == "Create Lobby", "closing picker restores Create Lobby title");
+
+        ui.OpenCreateMapPicker();
+        ui.MapPickerSetCategory(CE_ONLINE_CAT_ARENA_DUEL);
+        ui.MapPickerSelectIndex(2);
+        CHECK(ui.MapPickerConfirm(), "Confirm selects 857");
+        CHECK(!ui.MapPickerOpen() && ui.CreateMapLevel() == 857 &&
+              ui.CreateModeCategory() == CE_ONLINE_CAT_ARENA_DUEL &&
+              std::string(ui.CreateModeWire()) == "versus_2v2",
+              "Create Map Picker confirm syncs category, map 857, and wire mode versus_2v2");
+
+        // Now create room and pick Building Defence (856) from Room Visual Map Picker
+        ui.SetCreateRoomName("Picker Room");
+        CHECK(ui.CreateSubmit(), "create room on 857");
+        ui.SyncFromBackend(100);
+        CHECK(ui.Page() == CE_ONLINE_PAGE_ROOM && ui.EffectiveRoomMap() == 857, "room started on 857");
+        CHECK(std::string(ui.CurrentTitle()) == "Online Lobby", "Room title before opening picker");
+        CHECK(ui.OpenRoomMapPicker() && ui.MapPickerOpen(), "host opens Room Map Picker");
+        CHECK(std::string(ui.CurrentTitle()) == "Select Map", "Room Map Picker title switches to Select Map");
+        ui.MapPickerSetCategory(CE_ONLINE_CAT_COOP_DEFENCE);
+        CHECK(ui.MapPickerSelectedLevel() == 856, "Defence tab focuses 856");
+        CHECK(ui.MapPickerConfirm(), "host confirms 856 via Room Map Picker");
+        ui.SyncFromBackend(120);
+        CHECK(!ui.MapPickerOpen() && be.room.map == 856 && be.room.mode == "coop_defence",
+              "Room Map Picker PATCH updates room to 856 coop_defence");
+        CHECK(std::string(ui.CurrentTitle()) == "Online Lobby", "confirming Room picker restores Online Lobby title");
+
+        // Regression guard (Fable 5.2 Medium #1): Room disconnect while Map Picker is open MUST clear MapPickerOpen()!
+        CHECK(ui.OpenRoomMapPicker() && ui.MapPickerOpen(), "re-open Room Map Picker");
+        be.room.active = false;
+        ui.SyncFromBackend(140);
+        CHECK(ui.Page() == CE_ONLINE_PAGE_BROWSER && !ui.MapPickerOpen(),
+              "disconnecting from room while Map Picker is open clears picker on Browser");
+    }
+}
+
 int main() {
     TestFontSafety();
     TestGeometryBounds();
@@ -1703,6 +1924,7 @@ int main() {
     TestLaunchClosePreservationAndGamepadNav();
     TestBackNavigationAndStartMatchSnapback();
     TestV0115OnlineUxCraftAndPrivacy();
+    TestUnifiedCatalogModeFilterAndMapPicker();
     std::printf("ce_online_ui_model checks=%d failures=%d\n", gChecks, gFails);
     return gFails == 0 ? 0 : 1;
 }
@@ -1745,6 +1967,15 @@ MUTANTS = [
     ("profile-leaks-raw-url",
      'return "Official Online Service";',
      "return serverUrl;"),
+    ("browser-mode-filter-ignored",
+     "if (!CeOnlineRoomMatchesModeFilter(mRooms[i].map, mRooms[i].mode, mBrowserModeFilter)) continue;",
+     "if (false && !CeOnlineRoomMatchesModeFilter(mRooms[i].map, mRooms[i].mode, mBrowserModeFilter)) continue;"),
+    ("create-mode-cycle-noop",
+     "CreateSetModeCategory(mCreateCategory + step);",
+     "(void)step;"),
+    ("picker-confirm-ignored",
+     "if (target == CE_ONLINE_PICKER_ROOM) {\n            return RoomHostSelectMap(level);\n        }",
+     "if (target == CE_ONLINE_PICKER_ROOM) {\n            return true;\n        }"),
 ]
 
 
@@ -1752,6 +1983,8 @@ def check_ui_source_guards(report):
     model_txt = MODEL_H.read_text(encoding="utf-8")
     bridge_txt = BRIDGE_CPP.read_text(encoding="utf-8")
     ui_txt = UI_CPP.read_text(encoding="utf-8")
+    host_txt = HOST_H.read_text(encoding="utf-8")
+    catalog_txt = CATALOG_H.read_text(encoding="utf-8")
 
     # 1. Zero fake BE config names across all 3 files
     for fake in ('"Vulcan"', '"Pulse"', '"Blazer"'):
@@ -1769,29 +2002,45 @@ def check_ui_source_guards(report):
                         "CeOnlineTruncateFontSafe(prof.serverUrl" not in bridge_txt)
     report(profile_redacted, "source guard: RenderProfile uses CeOnlineFormatServerDisplay (no raw URL)")
 
-    # 4. ce_online_ui.cpp has pixel-width FitWideTextToWidth, DIK_SPACE handling, and transition guard
+    # 4. ce_online_ui.cpp has pixel-width FitWideTextToWidth, DIK_SPACE handling, OpDrawMapPreview, and transition guard
     ui_guards = ("FitWideTextToWidth(" in ui_txt and
                  "DIK_SPACE" in ui_txt and
+                 "OpDrawMapPreview" in ui_txt and
+                 "PortCeMapPreviewDraw" in ui_txt and
                  "GetTransitionTo() == FEP_MULTIPLAYER" in ui_txt and
                  "GetTransitionFrom() == FEP_MULTIPLAYER" in ui_txt and
                  '"Play Online (2-4 Players)  O key / Y pad"' in ui_txt)
-    report(ui_guards, "source guard: ce_online_ui.cpp has pixel-width ellipsizer, DIK_SPACE, MP entry label, and MP transition guards")
+    report(ui_guards, "source guard: ce_online_ui.cpp has pixel-width ellipsizer, DIK_SPACE, OpDrawMapPreview, and MP transition guards")
 
-    # 5. Domain 3 visual QA guards: zone-aware selection borders, real Start Match enabled state, Next Mode label
+    # 5. Domain 3 visual QA guards: zone-aware selection borders, real Start Match enabled state, Next Mode label, Change Map & Picker
     d3_guards = ("rsZone ? kBorderSel : kBorderHover" in bridge_txt and
                  "listZone ? kBorderSel : kBorderHover" in bridge_txt and
                  "(void)rsZone" not in bridge_txt and
                  "(void)listZone" not in bridge_txt and
+                 '"Change Map"' in bridge_txt and
                  '"Next Mode"' in bridge_txt and
-                 "canStart, mx, my, canClick, canStart ? kReady : 0, canStart" in bridge_txt)
-    report(d3_guards, "source guard: bridge uses zone-aware selection borders, real canStart enabled state, and Next Mode label")
+                 "RenderMapPickerModal(" in bridge_txt and
+                 "DrawMapPreview(" in bridge_txt and
+                 "CreateCampaignCoopNote()" in bridge_txt and
+                 "gModel.CurrentTitle()" in bridge_txt and
+                 "CeOnlineMapPickerRowName(" in bridge_txt and
+                 "CE_ONLINE_FILTER_DEFENCE" in bridge_txt and
+                 "showedOfflineBanner" in bridge_txt and
+                 "canStart, mx, my, bgClick, canStart ? kReady : 0, canStart" in bridge_txt)
+    report(d3_guards, "source guard: bridge uses zone-aware selection borders, Select Map title, (Hard) dedup, Defence filter, offline dedup, and real canStart")
+
+    # 6. Pure-C POD ABI guard on ce_online_ui_host.h and zero-STL guard on ce_level_catalog.h
+    abi_clean = ("draw_map_preview" in host_txt and "std::" not in host_txt and "<string>" not in host_txt and
+                 "std::" not in catalog_txt and "<string>" not in catalog_txt and "<vector>" not in catalog_txt)
+    report(abi_clean, "source guard: ce_online_ui_host.h and ce_level_catalog.h remain pure-C/zero-STL")
 
 
 def compile_and_run(work_dir: Path, header_text: str, std_flag: str, sanitize: bool,
-                    ui_header_text: str) -> tuple:
+                    ui_header_text: str, catalog_header_text: str) -> tuple:
     work_dir.mkdir(parents=True, exist_ok=True)
     (work_dir / "ce_online_ui_model.h").write_text(header_text, encoding="utf-8")
     (work_dir / "ce_online_ui.h").write_text(ui_header_text, encoding="utf-8")
+    (work_dir / "ce_level_catalog.h").write_text(catalog_header_text, encoding="utf-8")
     drv = work_dir / "driver.cpp"
     drv.write_text(DRIVER_CPP, encoding="utf-8")
     exe = work_dir / "driver"
@@ -1813,6 +2062,7 @@ def compile_and_run(work_dir: Path, header_text: str, std_flag: str, sanitize: b
 def main() -> int:
     header = MODEL_H.read_text(encoding="utf-8")
     ui_header = UI_H.read_text(encoding="utf-8")
+    catalog_header = CATALOG_H.read_text(encoding="utf-8")
     ok = True
 
     def report(passed: bool, label: str, detail: str = ""):
@@ -1826,11 +2076,11 @@ def main() -> int:
     with tempfile.TemporaryDirectory(prefix="ce-online-ui-tests-") as tmp:
         root = Path(tmp)
         # 1. C++14 + ASan/UBSan
-        p14, out14 = compile_and_run(root / "cpp14", header, "-std=c++14", True, ui_header)
+        p14, out14 = compile_and_run(root / "cpp14", header, "-std=c++14", True, ui_header, catalog_header)
         report(p14, f"C++14 ASan/UBSan full model/geometry/font suite ({out14})", out14)
 
         # 2. C++17 + ASan/UBSan
-        p17, out17 = compile_and_run(root / "cpp17", header, "-std=c++17", True, ui_header)
+        p17, out17 = compile_and_run(root / "cpp17", header, "-std=c++17", True, ui_header, catalog_header)
         report(p17, f"C++17 ASan/UBSan full model/geometry/font suite ({out17})", out17)
 
         # 3. Causal mutants (each must fail)
@@ -1840,7 +2090,7 @@ def main() -> int:
                 report(False, f"mutant {name}: anchor count={count} (expected 1)")
                 continue
             mpass, mout = compile_and_run(root / ("mut-" + name), header.replace(old, new, 1),
-                                         "-std=c++14", False, ui_header.replace(old, new, 1))
+                                         "-std=c++14", False, ui_header.replace(old, new, 1), catalog_header)
             report(not mpass, f"mutant {name} is caught", mout if mpass else "")
 
         # 4. Bridge/UI source-level regression guards

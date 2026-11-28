@@ -503,7 +503,7 @@ static void Table()
 	Check(!rows[CE_PLAYUNIT_CLASS_JEEP].enabled, "table: the jeep row is off");
 	int on = 0;
 	for (int i = 0; i < CE_PLAYUNIT_CLASS_COUNT; ++i) on += rows[i].enabled ? 1 : 0;
-	Check(on == 6, "tank, infantry, artillery, turret, aircraft and naval rows are enabled");
+	Check(on == 7, "tank, infantry, artillery, turret, aircraft, naval and mech rows are enabled");
 	CePlayUnitFacts foot = Tank(); foot.vehicle = false; foot.groundUnit = false; foot.normalSquad = false;
 	foot.ordinaryFoot = true; foot.family = CE_PLAYUNIT_FAMILY_INFANTRY;
 	Check(CePlayUnitClassFor(foot) == CE_PLAYUNIT_CLASS_INFANTRY, "ordinary independent soldier is eligible");
@@ -614,7 +614,7 @@ static void FreeFire()
 	const int R = CE_PLAYUNIT_RANGE_OK;
 	Check(CePlayUnitFireStateOf(false, true, R, true, true, false, false) == CE_PLAYUNIT_FIRE_NONE, "state: no weapon says nothing");
 	Check(CePlayUnitFireStateOf(true, false, R, true, true, false, false) == CE_PLAYUNIT_FIRE_OUT_OF_RANGE, "state: no ground under the view is out of range");
-	Check(CePlayUnitFireStateOf(true, true, CE_PLAYUNIT_RANGE_TOO_FAR, true, true, false, false) == CE_PLAYUNIT_FIRE_READY, "state: a far point is fired at the weapon's reach");
+	Check(CePlayUnitFireStateOf(true, true, CE_PLAYUNIT_RANGE_TOO_FAR, true, true, false, false) == CE_PLAYUNIT_FIRE_OUT_OF_RANGE, "state: a far point is out of range");
 	Check(CePlayUnitFireStateOf(true, true, CE_PLAYUNIT_RANGE_TOO_NEAR, true, true, false, false) == CE_PLAYUNIT_FIRE_OUT_OF_RANGE, "state: a near point is out of range");
 	Check(CePlayUnitFireStateOf(true, true, CE_PLAYUNIT_RANGE_NONE, true, true, false, false) == CE_PLAYUNIT_FIRE_OUT_OF_RANGE, "state: no range is out of range");
 	Check(CePlayUnitFireStateOf(true, true, R, false, true, false, false) == CE_PLAYUNIT_FIRE_BLOCKED, "state: a blocked line says so");

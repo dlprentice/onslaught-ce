@@ -33,6 +33,7 @@ extern "C" int CE_SettingGetBool(const char *key, int def);
 extern "C" uint64_t CE_NetNowMs(void) __attribute__((weak));
 extern "C" void PortCeNetOpenDirectFromOnline(void) __attribute__((weak));
 extern "C" void PortCeOnlineHostSetOutcomeNotice(const char *text, int is_error) __attribute__((weak));
+extern "C" void PortCeMapPreviewDraw(int level, float x0, float y0, float x1, float y1) __attribute__((weak));
 
 namespace {
 
@@ -199,7 +200,9 @@ void FitWideTextToWidth(WCHAR *wbuf, int cap, float maxW, float *outScale, float
 
 void OpDrawPanel(float x0, float y0, float x1, float y1, uint32_t fill, uint32_t border) {
     FRONTEND.DrawPanel(x0, y0, x1, y1, 0.55f, static_cast<DWORD>(fill));
-    FRONTEND.DrawBox(x0, y0, x1, y1, static_cast<DWORD>(border), 1.5f, 0.50f);
+    if ((border >> 24) != 0u) {
+        FRONTEND.DrawBox(x0, y0, x1, y1, static_cast<DWORD>(border), 2.f, 0.50f);
+    }
     ApplyTextStates();
 }
 
@@ -230,7 +233,8 @@ void OpDrawTextCenter(float x0, float y0, float x1, float y1, uint32_t col, cons
     WCHAR wbuf[200];
     WidenSafe(wbuf, 200, text);
     const float boxW = x1 - x0;
-    const float maxW = (boxW > 8.f) ? (boxW - 8.f) : boxW;
+    const float pad = (boxW >= 120.f) ? 16.f : (boxW >= 56.f ? 12.f : (boxW > 24.f ? 8.f : 4.f));
+    const float maxW = (boxW > pad) ? (boxW - pad) : boxW;
     float scale = 1.f;
     float drawW = 0.f;
     FitWideTextToWidth(wbuf, 200, maxW, &scale, &drawW, false);
@@ -332,6 +336,13 @@ void OpExitAction(int kind) {
     }
 }
 
+void OpDrawMapPreview(int level, float x0, float y0, float x1, float y1) {
+    if (PortCeMapPreviewDraw) {
+        PortCeMapPreviewDraw(level, x0, y0, x1, y1);
+        ApplyTextStates();
+    }
+}
+
 void EnsureHostOps() {
     if (sOpsInited) return;
     sOpsInited = true;
@@ -345,7 +356,8 @@ void EnsureHostOps() {
         OpCopyClip,
         OpPasteClip,
         OpGetBeConfig,
-        OpExitAction
+        OpExitAction,
+        OpDrawMapPreview
     };
     PortCeOnlineHostInitOps(&kOps);
 }
@@ -621,7 +633,7 @@ void PortCeOnlineUiMultiplayerRender(float transition) {
     const DWORD txtCol = BlendAlpha2(hover ? kWarn : kWhite, alpha);
 
     FRONTEND.DrawPanel(x0, y0, x1, y1, 0.30f, bgCol);
-    FRONTEND.DrawBox(x0, y0, x1, y1, brdCol, 1.5f, 0.29f);
+    FRONTEND.DrawBox(x0, y0, x1, y1, brdCol, 2.f, 0.29f);
     ApplyTextStates();
     OpDrawTextCenter(x0, y0, x1, y1, txtCol, "Play Online (2-4 Players)  O key / Y pad");
     LT.SRS(D3DRS_ZWRITEENABLE, TRUE);

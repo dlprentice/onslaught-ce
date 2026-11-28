@@ -603,6 +603,13 @@ static void TestBroadsideLanesAndSeparationGuard() {
     //    of altitude stagger.
     for (int i = 0; i < 4; ++i) {
         const float *v = CeCarrierClashVenturerWaypoint(i);
+        const float *vNext = CeCarrierClashVenturerWaypoint((i + 1) & 3);
+        const float vLeg = PlanarDist(v[0], v[1], vNext[0], vNext[1]);
+        Check(vLeg >= 100.0f && vLeg <= 140.0f, "Venturer broadside patrol leg is 100..140 m");
+        const float *fSelf = CeCarrierClashFenrirWaypoint(i);
+        const float *fNext = CeCarrierClashFenrirWaypoint((i + 1) & 3);
+        const float fLeg = PlanarDist(fSelf[0], fSelf[1], fNext[0], fNext[1]);
+        Check(fLeg >= 100.0f && fLeg <= 140.0f, "Fenrir broadside patrol leg is 100..140 m");
         Check(v[0] >= kCeCcWestLaneMinX && v[0] <= kCeCcWestLaneMaxX, "Venturer waypoint inside West lane");
         Check(v[1] >= kCeCcLaneMinY && v[1] <= kCeCcLaneMaxY, "Venturer waypoint inside lane Y band");
         Check(HeightAt(v[0], v[1]) > kWaterLevel + 10.0f, "every Venturer waypoint over deep water");
@@ -622,10 +629,11 @@ static void TestBroadsideLanesAndSeparationGuard() {
     Check(kCeCcHardSeparationDist < kCeCcSeparationGuardDist && kCeCcHardSeparationDist >= 100.0f,
           "hard separation sits inside the guard distance and outside a ~100 m hull");
 
-    // 2. Opening stations in the authored world match the lanes.
+    // 2. Opening stations in the authored world match the lanes, and both FSV Marshalls
+    //    station cleanly clear of Venturer, Fenrir's opening cone, and ATF torpedo range.
     UnitSpawnSpec oob[kMaxActors] = {};
     const unsigned count = BuildDefaultOrderOfBattle(oob, kMaxActors, false);
-    Check(count >= 2u, "order of battle has both flagships");
+    Check(count >= 11u, "order of battle has flagships, cruisers, and escorts");
     Check(StrEqualsIgnoreCase(oob[0].unitDef, kVenturerUnit) && StrEqualsIgnoreCase(oob[1].unitDef, kFenrirUnit),
           "flagships lead the order of battle");
     Check(oob[0].position[0] >= kCeCcWestLaneMinX && oob[0].position[0] <= kCeCcWestLaneMaxX,
@@ -638,9 +646,76 @@ static void TestBroadsideLanesAndSeparationGuard() {
           "flagships open with >= 18 m altitude stagger");
     Check(oob[0].position[2] == kCeCcVenturerZ && oob[1].position[2] == kCeCcFenrirZ,
           "opening altitudes are the lane altitudes");
+    for (unsigned m = 2u; m <= 3u; ++m) {
+        Check(StrEqualsIgnoreCase(oob[m].unitDef, kEscortCruiserUnit), "cruisers occupy slots 2 and 3");
+        Check(PlanarDist(oob[m].position[0], oob[m].position[1], oob[0].position[0], oob[0].position[1]) >= 100.0f,
+              "Marshall opens >= 100 m clear of Venturer");
+        Check(PlanarDist(oob[m].position[0], oob[m].position[1], oob[1].position[0], oob[1].position[1]) >= 200.0f,
+              "Marshall opens >= 200 m clear of Fenrir");
+        for (unsigned a = 7u; a <= 10u; ++a) {
+            Check(PlanarDist(oob[m].position[0], oob[m].position[1], oob[a].position[0], oob[a].position[1]) >= 150.0f,
+                  "Marshall opens outside starting Muspell fighter torpedo range (>= 150 m)");
+        }
+    }
+    for (int slot = 0; slot < 2; ++slot) {
+        for (int i = 0; i < 4; ++i) {
+            const float *mp = CeCarrierClashMarshallWaypoint(slot, i);
+            const float *mpNext = CeCarrierClashMarshallWaypoint(slot, (i + 1) & 3);
+            Check(HeightAt(mp[0], mp[1]) > kWaterLevel + 10.0f, "Marshall patrol waypoint over deep water");
+            Check(PlanarDist(mp[0], mp[1], mpNext[0], mpNext[1]) >= 60.0f, "Marshall patrol leg >= 60 m");
+        }
+    }
     for (unsigned i = 0; i < count; ++i) {
         Check(HeightAt(oob[i].position[0], oob[i].position[1]) > kWaterLevel + 10.0f,
               "every opening unit is over deep water");
+    }
+
+    // 2b. Patrol begins at waypoint 1 (never spawn coordinate 0) and advances each flagship
+    //     independently when it closes within kCeCcWaypointArrivalDist (14 m).
+    {
+        CeCarrierClashDirector dir;
+        dir.Arm();
+        dir.BeginLevel();
+        dir.OnUnitSpawn(CeEntityHandlePack(1u, 1u), kVenturerUnit, kAllegianceForseti, 10000.0f, 10000.0f);
+        dir.OnUnitSpawn(CeEntityHandlePack(2u, 1u), kFenrirUnit, kAllegianceMuspell, 7500.0f, 7500.0f);
+        CeCarrierClashSpawnOrder spawns[4] = {};
+        int n = 0;
+        CeCarrierClashPatrolOrder vp = {}, fp = {};
+        dir.Tick(0.05f, 20, spawns, 4, &n, &vp, &fp);
+        const float *v1 = CeCarrierClashVenturerWaypoint(1);
+        const float *f1 = CeCarrierClashFenrirWaypoint(1);
+        Check(vp.valid && fp.valid && vp.x == v1[0] && vp.y == v1[1] && fp.x == f1[0] && fp.y == f1[1],
+              "initial patrol targets waypoint 1, not spawn coordinate 0");
+        Check(dir.VenturerPatrolIndex() == 1 && dir.FenrirPatrolIndex() == 1,
+              "both flagships track waypoint 1 initially");
+
+        // Venturer nears WP 1 (< 14 m) while Fenrir is still far -> only Venturer advances to WP 2.
+        dir.UpdateFlagshipPositions(v1[0] + 6.0f, v1[1] - 6.0f, kFenrirStartX, kFenrirStartY);
+        dir.Tick(0.05f, 20, spawns, 4, &n, &vp, &fp);
+        const float *v2 = CeCarrierClashVenturerWaypoint(2);
+        Check(vp.valid && !fp.valid && vp.x == v2[0] && vp.y == v2[1] &&
+              dir.VenturerPatrolIndex() == 2 && dir.FenrirPatrolIndex() == 1,
+              "Venturer advances independently on < 14 m waypoint arrival");
+
+        // Fenrir nears WP 1 (< 14 m) while Venturer cruises -> only Fenrir advances to WP 2.
+        dir.UpdateFlagshipPositions(180.0f, 290.0f, f1[0] - 5.0f, f1[1] - 5.0f);
+        dir.Tick(0.05f, 20, spawns, 4, &n, &vp, &fp);
+        const float *f2 = CeCarrierClashFenrirWaypoint(2);
+        Check(!vp.valid && fp.valid && fp.x == f2[0] && fp.y == f2[1] &&
+              dir.VenturerPatrolIndex() == 2 && dir.FenrirPatrolIndex() == 2,
+              "Fenrir advances independently on < 14 m waypoint arrival");
+
+        // After separation guard triggers and the ships separate past 133 m, patrol resumes cleanly.
+        dir.UpdateFlagshipPositions(232.0f, 270.0f, 290.0f, 274.0f);
+        dir.Tick(0.05f, 20, spawns, 4, &n, &vp, &fp);
+        Check(vp.valid && fp.valid && dir.SeparationGuardCount() == 1, "guard fires during close pass");
+        dir.UpdateFlagshipPositions(180.0f, 270.0f, 340.0f, 274.0f);
+        for (int t = 0; t < 35; ++t) {
+            dir.Tick(0.05f, 20, spawns, 4, &n, &vp, &fp);
+            if (vp.valid || fp.valid) break;
+        }
+        Check(vp.valid && fp.valid && vp.x == v2[0] && vp.y == v2[1] && fp.x == f2[0] && fp.y == f2[1],
+              "patrol resumes current waypoints once separation guard clears");
     }
 
     // 3. Patrol orders over a long run stay in-lane and never closer than 140 m.
@@ -1133,8 +1208,17 @@ class CarrierClashHostTests(unittest.TestCase):
              "case '_': case '~':"),
             # Broadside lanes, live separation guard, battle arc and outcome hold mutants
             ("lanes-too-close", "ce_carrier_clash.h",
-             "{340.0f, 266.0f, kCeCcFenrirZ},",
-             "{282.0f, 266.0f, kCeCcFenrirZ},"),
+             "{330.0f, 238.0f, kCeCcFenrirZ},",
+             "{282.0f, 238.0f, kCeCcFenrirZ},"),
+            ("patrol-starts-at-wp0", "ce_carrier_clash.h",
+             "venturerPatrolIdx_ = 1;",
+             "venturerPatrolIdx_ = 0;"),
+            ("no-arrival-advance", "ce_carrier_clash.h",
+             "if ((vdx * vdx + vdy * vdy < kCeCcWaypointArrivalDist * kCeCcWaypointArrivalDist) ||",
+             "if (false && (vdx * vdx + vdy * vdy < kCeCcWaypointArrivalDist * kCeCcWaypointArrivalDist) ||"),
+            ("marshall-too-close-to-venturer", "ce_carrier_clash_world.h",
+             "{138.0f, 168.0f, kWaterLevel}, {-0.75f, 0.0f, 0.0f}",
+             "{176.0f, 214.0f, kWaterLevel}, {-0.75f, 0.0f, 0.0f}"),
             ("no-altitude-stagger", "ce_carrier_clash.h",
              "constexpr float kCeCcFenrirZ = -50.0f;",
              "constexpr float kCeCcFenrirZ = -34.0f;"),
@@ -1307,6 +1391,28 @@ class CarrierClashHostTests(unittest.TestCase):
                       "D3DRS_FOGENABLE, FALSE", "D3DRS_LIGHTING, FALSE", "D3DRS_ZENABLE, TRUE",
                       "D3DRS_ZWRITEENABLE, TRUE", "LT.SetModulate(0);"):
             self.assertIn(state, restore_fn, f"HUD restore misses {state}")
+
+        # Runtime flagship/cruiser tuning, Fenrir nexus/Main Gun gating, and retail physics save/restore.
+        begin_fn = cc_cpp[cc_cpp.index('extern "C" void PortCeCarrierClashLevelBegin('):
+                          cc_cpp.index('extern "C" void PortCeCarrierClashLevelEnd(')]
+        end_fn = cc_cpp[cc_cpp.index('extern "C" void PortCeCarrierClashLevelEnd('):
+                        cc_cpp.index('extern "C" void PortCeCarrierClashUnitSpawn(')]
+        cancel_fn = cc_cpp[cc_cpp.index('extern "C" void PortCeCarrierClashCancel('):
+                           cc_cpp.index('extern "C" const char *PortCeCarrierClashMessage(')]
+        self.assertIn("gPhysicsRestore.Apply();", begin_fn)
+        self.assertIn("gPhysicsRestore.Restore();", end_fn)
+        self.assertLess(end_fn.index("gPhysicsRestore.Restore();"), end_fn.index("if (!gArmed) return;"),
+                        "PortCeCarrierClashLevelEnd must restore shared physics unconditionally")
+        self.assertIn("gPhysicsRestore.Restore();", cancel_fn)
+        self.assertIn("venturer->SetAIState(AI_OFF);", cc_cpp)
+        self.assertIn("venturer->ClearSpawners();", cc_cpp)
+        self.assertIn("fenrir->mUnknown228 = FALSE;", cc_cpp)
+        self.assertIn("fenrir->SetAIState(AI_OFF);", cc_cpp)
+        self.assertIn("comp->ClearSpawners();", cc_cpp)
+        self.assertIn("gDirector.BattleAct() < 2", cc_cpp)
+        self.assertIn("THING_TYPE_UNKNOWN_04000000 | THING_TYPE_BATTLE_ENGINE", cc_cpp)
+        self.assertIn("ApplyFenrirComponentBonusDamage(unit);", cc_cpp)
+        self.assertIn("UpdateMarshallEscortPatrols(CLOCK_TICK);", tick_fn)
 
 
 if __name__ == "__main__":

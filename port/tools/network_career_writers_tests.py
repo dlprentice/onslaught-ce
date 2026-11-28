@@ -33,6 +33,7 @@ CAREER_WRITERS = ("CPCMemoryCard::CreateSave", "CPCMemoryCard::WriteSave", "CPCM
 # (file, function, primitive) -> count: every known call; the career functions are fenced, the rest were read (none names a career) when this table was made
 KNOWN = {
     ("PCMemoryCard.cpp", "CPCMemoryCard::CreateSave", "mkdir"): 2,            # the savegames folder (the Windows and the Linux branch), inside the fence
+    ("PCMemoryCard.cpp", "CPCMemoryCard::CreateSave", "DeleteFile"): 1,       # PortSaveReserveGuard rollback of a newly reserved empty file on error (patch 0066), inside the fence
     ("PCMemoryCard.cpp", "CPCMemoryCard::DeleteSave", "DeleteFile"): 1,       # the career delete, inside the fence
     ("PCMemoryCard.cpp", "CPCMemoryCard::WriteSave", "PortReplaceUserFile"): 1,  # the career write, inside the fence
     ("FEPOptions.cpp", "CFEPOptions::WriteDefaultOptionsFile", "PortReplaceUserFile"): 1,  # the options file

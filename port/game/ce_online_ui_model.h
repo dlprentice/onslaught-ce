@@ -9,6 +9,7 @@
 #define CE_ONLINE_UI_MODEL_H
 
 #include "ce_online_ui.h"
+#include "ce_level_catalog.h"
 #include <stdint.h>
 #include <stddef.h>
 #include <string.h>
@@ -54,6 +55,10 @@ static const float CE_ONLINE_SAFE_Y1 = 448.f;
 static const char *const kCeOnlinePrivacyNotice =
     "Direct P2P shows your IP to players who join. Relay Only hides your IP via TURN.";
 
+// Clear, honest Campaign Co-op status note shown in Create Lobby.
+static const char *const kCeOnlineCampaignCoopNote =
+    "Campaign Co-op: Mission 1.00 via Direct LAN (Full Campaign Co-op planned)";
+
 // ---------------------------------------------------------------------------
 // BEA Bitmap Font Safety Whitelist
 // CeOnlineFontCharSafe is shared with the game adapter in ce_online_ui.h.
@@ -90,6 +95,35 @@ inline std::string CeOnlineTruncateFontSafe(const std::string &in, size_t maxCha
     if (safe.size() <= maxChars) return safe;
     if (maxChars <= 3) return safe.substr(0, maxChars);
     return safe.substr(0, maxChars - 3) + "...";
+}
+
+// Wraps sanitized text cleanly into up to 2 balanced lines for map blurb cards.
+inline void CeOnlineWrapTwoLines(const std::string &in, size_t maxCharsPerLine,
+                                 std::string *line1, std::string *line2) {
+    if (line1) line1->clear();
+    if (line2) line2->clear();
+    std::string safe = CeOnlineSanitizeForFont(in);
+    while (!safe.empty() && safe[0] == ' ') safe.erase(0, 1);
+    while (!safe.empty() && safe[safe.size() - 1] == ' ') safe.erase(safe.size() - 1);
+    if (safe.empty() || maxCharsPerLine < 4u) return;
+    if (safe.size() <= maxCharsPerLine) {
+        if (line1) *line1 = safe;
+        return;
+    }
+    size_t cut = maxCharsPerLine;
+    const size_t minBreak = maxCharsPerLine / 2u;
+    for (size_t k = maxCharsPerLine; k > minBreak; --k) {
+        if (safe[k] == ' ') {
+            cut = k;
+            break;
+        }
+    }
+    if (line1) *line1 = safe.substr(0, cut);
+    size_t restStart = cut;
+    while (restStart < safe.size() && safe[restStart] == ' ') ++restStart;
+    if (restStart < safe.size() && line2) {
+        *line2 = CeOnlineTruncateFontSafe(safe.substr(restStart), maxCharsPerLine);
+    }
 }
 
 // Formats the lobby server display line without ever exposing raw default hostnames/URLs.
@@ -280,13 +314,42 @@ inline bool CeOnlineValidateRoomCode(const std::string &raw, std::string *outCod
 }
 
 // ---------------------------------------------------------------------------
-// Modes & 16 Verified Retail Online Maps Catalog (strict map <-> mode contract)
+// Modes, UI Mode Categories, Browser Filters & 16 Verified Retail Online Maps
+// Single source of truth backed by port/game/ce_level_catalog.h.
+// Wire mode strings ("coop_skirmish", "versus_2v2", "coop_defence") stay 100%
+// compatible with worker.mjs and existing clients.
 // ---------------------------------------------------------------------------
 enum CeOnlineMode {
     CE_ONLINE_MODE_VERSUS_2V2 = 0,
     CE_ONLINE_MODE_COOP_SKIRMISH = 1,
     CE_ONLINE_MODE_COOP_DEFENCE = 2,
     CE_ONLINE_MODE_COUNT = 3
+};
+
+// Mode-first UX categories cleanly separate Army Skirmish and Arena Duel while
+// both send "versus_2v2" on the wire.
+enum CeOnlineModeCategory {
+    CE_ONLINE_CAT_COOP_MISSIONS = 0,
+    CE_ONLINE_CAT_ARMY_SKIRMISH = 1,
+    CE_ONLINE_CAT_ARENA_DUEL = 2,
+    CE_ONLINE_CAT_COOP_DEFENCE = 3,
+    CE_ONLINE_CAT_COUNT = 4
+};
+
+// Lobby browser filter chips: All | Co-op | Skirmish | Arena | Defence
+enum CeOnlineBrowserModeFilter {
+    CE_ONLINE_FILTER_ALL = 0,
+    CE_ONLINE_FILTER_COOP = 1,
+    CE_ONLINE_FILTER_SKIRMISH = 2,
+    CE_ONLINE_FILTER_ARENA = 3,
+    CE_ONLINE_FILTER_DEFENCE = 4,
+    CE_ONLINE_FILTER_COUNT = 5
+};
+
+enum CeOnlineMapPickerTarget {
+    CE_ONLINE_PICKER_NONE = 0,
+    CE_ONLINE_PICKER_CREATE = 1,
+    CE_ONLINE_PICKER_ROOM = 2
 };
 
 struct CeOnlineModeInfo {
@@ -321,6 +384,84 @@ inline const char *CeOnlineModeDisplayLabel(const std::string &wire, uint16_t ma
         return (maxSeats == 2) ? "1v1 Versus" : "2v2 Versus";
     }
     return CeOnlineModeLabel(wire);
+}
+
+inline CeLevelFamily CeOnlineCategoryFamily(int cat) {
+    switch (cat) {
+    case CE_ONLINE_CAT_COOP_MISSIONS: return CE_LEVEL_FAMILY_COOP_SKIRMISH;
+    case CE_ONLINE_CAT_ARMY_SKIRMISH: return CE_LEVEL_FAMILY_ARMY_SKIRMISH;
+    case CE_ONLINE_CAT_ARENA_DUEL:    return CE_LEVEL_FAMILY_ARENA_DUEL;
+    case CE_ONLINE_CAT_COOP_DEFENCE:  return CE_LEVEL_FAMILY_COOP_DEFENCE;
+    default:                          return CE_LEVEL_FAMILY_COOP_SKIRMISH;
+    }
+}
+
+inline CeOnlineMode CeOnlineCategoryWireModeEnum(int cat) {
+    switch (cat) {
+    case CE_ONLINE_CAT_ARMY_SKIRMISH:
+    case CE_ONLINE_CAT_ARENA_DUEL:    return CE_ONLINE_MODE_VERSUS_2V2;
+    case CE_ONLINE_CAT_COOP_DEFENCE:  return CE_ONLINE_MODE_COOP_DEFENCE;
+    case CE_ONLINE_CAT_COOP_MISSIONS:
+    default:                          return CE_ONLINE_MODE_COOP_SKIRMISH;
+    }
+}
+
+inline const char *CeOnlineCategoryLabel(int cat) {
+    switch (cat) {
+    case CE_ONLINE_CAT_COOP_MISSIONS: return "Co-op Missions";
+    case CE_ONLINE_CAT_ARMY_SKIRMISH: return "Army Skirmish";
+    case CE_ONLINE_CAT_ARENA_DUEL:    return "Arena Duel";
+    case CE_ONLINE_CAT_COOP_DEFENCE:  return "Co-op Defence";
+    default:                          return "Co-op Missions";
+    }
+}
+
+inline const char *CeOnlineCategoryTabLabel(int cat) {
+    switch (cat) {
+    case CE_ONLINE_CAT_COOP_MISSIONS: return "Co-op (6)";
+    case CE_ONLINE_CAT_ARMY_SKIRMISH: return "Skirmish (6)";
+    case CE_ONLINE_CAT_ARENA_DUEL:    return "Arena (3)";
+    case CE_ONLINE_CAT_COOP_DEFENCE:  return "Defence (1)";
+    default:                          return "Co-op (6)";
+    }
+}
+
+inline const char *CeOnlineBrowserFilterLabel(int filter) {
+    switch (filter) {
+    case CE_ONLINE_FILTER_COOP:     return "Co-op";
+    case CE_ONLINE_FILTER_SKIRMISH: return "Skirmish";
+    case CE_ONLINE_FILTER_ARENA:    return "Arena";
+    case CE_ONLINE_FILTER_DEFENCE:  return "Defence";
+    case CE_ONLINE_FILTER_ALL:
+    default:                        return "All";
+    }
+}
+
+// Strips trailing " (Hard)" when the Map Picker renders a dedicated red HARD badge beside the row.
+inline std::string CeOnlineMapPickerRowName(const CeLevelEntry *e) {
+    if (!e || !e->name) return std::string();
+    std::string name(e->name);
+    if (e->tier == CE_LEVEL_TIER_HARD) {
+        static const char kHardSuffix[] = " (Hard)";
+        const size_t sufLen = sizeof(kHardSuffix) - 1u;
+        if (name.size() > sufLen &&
+            name.compare(name.size() - sufLen, sufLen, kHardSuffix) == 0) {
+            name.erase(name.size() - sufLen);
+        }
+    }
+    return name;
+}
+
+inline int CeOnlineCategoryForLevel(int level) {
+    const CeLevelEntry *e = CeLevelFind(level);
+    if (!e) return CE_ONLINE_CAT_COOP_MISSIONS;
+    switch (e->family) {
+    case CE_LEVEL_FAMILY_ARMY_SKIRMISH: return CE_ONLINE_CAT_ARMY_SKIRMISH;
+    case CE_LEVEL_FAMILY_ARENA_DUEL:    return CE_ONLINE_CAT_ARENA_DUEL;
+    case CE_LEVEL_FAMILY_COOP_DEFENCE:  return CE_ONLINE_CAT_COOP_DEFENCE;
+    case CE_LEVEL_FAMILY_COOP_SKIRMISH:
+    default:                            return CE_ONLINE_CAT_COOP_MISSIONS;
+    }
 }
 
 inline uint16_t CeOnlineClampMaxSeatsForMode(CeOnlineMode mode, uint16_t seats, uint16_t cap) {
@@ -358,28 +499,31 @@ struct CeOnlineMapInfo {
 
 static const int CE_ONLINE_MAP_COUNT = 16;
 
+inline CeOnlineMode CeOnlineModeFromWire(const char *wire) {
+    if (!wire) return CE_ONLINE_MODE_COOP_SKIRMISH;
+    if (strcmp(wire, "versus_2v2") == 0) return CE_ONLINE_MODE_VERSUS_2V2;
+    if (strcmp(wire, "coop_defence") == 0) return CE_ONLINE_MODE_COOP_DEFENCE;
+    return CE_ONLINE_MODE_COOP_SKIRMISH;
+}
+
 inline const CeOnlineMapInfo &CeOnlineMapAt(int index) {
-    static const CeOnlineMapInfo kMaps[CE_ONLINE_MAP_COUNT] = {
-        // Co-op Skirmish ONLY (retail wtype=1, 2-4 Forseti seats)
-        { 850, "Skirmish 1 - Highlands",         CE_ONLINE_MODE_COOP_SKIRMISH },
-        { 853, "Skirmish 2 - Canyon Pass",       CE_ONLINE_MODE_COOP_SKIRMISH },
-        { 859, "Skirmish 3 - Twin Islands",      CE_ONLINE_MODE_COOP_SKIRMISH },
-        { 864, "Skirmish 4 - Ridge Assault",     CE_ONLINE_MODE_COOP_SKIRMISH },
-        { 865, "Skirmish 5 - Basin Outpost",     CE_ONLINE_MODE_COOP_SKIRMISH },
-        { 866, "Skirmish 6 - Coastal Stronghold",CE_ONLINE_MODE_COOP_SKIRMISH },
-        // Versus ONLY (retail wtype=2, 2 or 4 balanced seats: 1v1 or 2v2)
-        { 851, "Versus 1 - Island Clash",        CE_ONLINE_MODE_VERSUS_2V2 },
-        { 855, "Versus 2 - Volcano Arena",       CE_ONLINE_MODE_VERSUS_2V2 },
-        { 860, "Versus 3 - Fortress Valley",     CE_ONLINE_MODE_VERSUS_2V2 },
-        { 861, "Versus 4 - Harbor Front",        CE_ONLINE_MODE_VERSUS_2V2 },
-        { 862, "Versus 5 - Desert Flats",        CE_ONLINE_MODE_VERSUS_2V2 },
-        { 863, "Versus 6 - Archipelago",         CE_ONLINE_MODE_VERSUS_2V2 },
-        { 852, "Versus 7 - Forward Base",        CE_ONLINE_MODE_VERSUS_2V2 },
-        { 854, "Versus 8 - Valley Assault",      CE_ONLINE_MODE_VERSUS_2V2 },
-        { 857, "Versus 9 - Citadel Strike",      CE_ONLINE_MODE_VERSUS_2V2 },
-        // Co-op Defence ONLY (retail wtype=1, 2-4 Forseti seats, [Standard, Laser, Blaster])
-        { 856, "Building Defence",               CE_ONLINE_MODE_COOP_DEFENCE },
-    };
+    static CeOnlineMapInfo kMaps[CE_ONLINE_MAP_COUNT];
+    static bool sInited = false;
+    if (!sInited) {
+        for (int i = 0; i < CE_ONLINE_MAP_COUNT; ++i) {
+            const CeLevelEntry *e = CeLevelOnlineAt(i);
+            if (e) {
+                kMaps[i].level = e->level;
+                kMaps[i].name = e->name;
+                kMaps[i].defaultMode = CeOnlineModeFromWire(e->wireMode);
+            } else {
+                kMaps[i].level = 850;
+                kMaps[i].name = "Highlands";
+                kMaps[i].defaultMode = CE_ONLINE_MODE_COOP_SKIRMISH;
+            }
+        }
+        sInited = true;
+    }
     if (index < 0 || index >= CE_ONLINE_MAP_COUNT) return kMaps[0];
     return kMaps[index];
 }
@@ -399,10 +543,8 @@ inline bool CeOnlineMapIsKnown(int level) {
 }
 
 inline const char *CeOnlineMapName(int level) {
-    for (int i = 0; i < CE_ONLINE_MAP_COUNT; ++i) {
-        if (CeOnlineMapAt(i).level == level) return CeOnlineMapAt(i).name;
-    }
-    return "Custom Mission";
+    const CeLevelEntry *e = CeLevelFind(level);
+    return e ? e->name : "Custom Mission";
 }
 
 inline bool CeOnlineMapSupportsMode(int level, CeOnlineMode mode) {
@@ -412,6 +554,32 @@ inline bool CeOnlineMapSupportsMode(int level, CeOnlineMode mode) {
         }
     }
     return false;
+}
+
+inline CeLevelFamily CeOnlineRoomDisplayFamily(int level, const std::string &wireMode) {
+    const CeLevelEntry *e = CeLevelFind(level);
+    if (e && e->isOnlineVerified) return e->family;
+    if (wireMode == "coop_defence") return CE_LEVEL_FAMILY_COOP_DEFENCE;
+    if (wireMode == "versus_2v2") return CE_LEVEL_FAMILY_ARMY_SKIRMISH;
+    return CE_LEVEL_FAMILY_COOP_SKIRMISH;
+}
+
+inline bool CeOnlineRoomMatchesModeFilter(int level, const std::string &wireMode, int filter) {
+    if (filter == CE_ONLINE_FILTER_ALL) return true;
+    const CeLevelFamily fam = CeOnlineRoomDisplayFamily(level, wireMode);
+    if (filter == CE_ONLINE_FILTER_COOP) {
+        return fam == CE_LEVEL_FAMILY_COOP_SKIRMISH;
+    }
+    if (filter == CE_ONLINE_FILTER_SKIRMISH) {
+        return fam == CE_LEVEL_FAMILY_ARMY_SKIRMISH;
+    }
+    if (filter == CE_ONLINE_FILTER_ARENA) {
+        return fam == CE_LEVEL_FAMILY_ARENA_DUEL;
+    }
+    if (filter == CE_ONLINE_FILTER_DEFENCE) {
+        return fam == CE_LEVEL_FAMILY_COOP_DEFENCE;
+    }
+    return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -750,37 +918,66 @@ struct CeOnlineLayout {
         return { 150.f, y0, 490.f, y0 + 26.f };
     }
 
-    // Browser page: toolbar (top) + room list panel (6 rows) + pager + bottom bar
-    static CeOnlineRect BrowserFilterBtn()   { return { 84.f,  132.f, 236.f, 152.f }; }
-    static CeOnlineRect BrowserRefreshBtn()  { return { 242.f, 132.f, 320.f, 152.f }; }
-    static CeOnlineRect BrowserCreateBtn()   { return { 326.f, 132.f, 438.f, 152.f }; }
-    static CeOnlineRect BrowserJoinCodeBtn() { return { 444.f, 132.f, 556.f, 152.f }; }
-    static CeOnlineRect BrowserTableHeader() { return { 84.f,  158.f, 556.f, 176.f }; }
-    static CeOnlineRect BrowserRow(int visIdx) {
-        const float y0 = 178.f + float(visIdx) * 28.f;
-        return { 84.f, y0, 556.f, y0 + 25.f };
+    // Browser page: toolbar + mode filter chips + 6-row room table + highlighted preview strip + pager + footer
+    static CeOnlineRect BrowserFilterBtn()   { return { 84.f,  130.f, 242.f, 150.f }; }
+    static CeOnlineRect BrowserRefreshBtn()  { return { 246.f, 130.f, 316.f, 150.f }; }
+    static CeOnlineRect BrowserCreateBtn()   { return { 320.f, 130.f, 436.f, 150.f }; }
+    static CeOnlineRect BrowserJoinCodeBtn() { return { 440.f, 130.f, 556.f, 150.f }; }
+    static CeOnlineRect BrowserModeLabel()   { return { 84.f,  154.f, 140.f, 172.f }; }
+    static CeOnlineRect BrowserModeChip(int idx) {
+        const float x0 = 144.f + float(idx) * 83.f;
+        return { x0, 154.f, x0 + 80.f, 172.f };
     }
-    static CeOnlineRect BrowserPrevBtn()     { return { 84.f,  352.f, 164.f, 372.f }; }
-    static CeOnlineRect BrowserPageBadge()   { return { 170.f, 352.f, 286.f, 372.f }; }
-    static CeOnlineRect BrowserNextBtn()     { return { 292.f, 352.f, 372.f, 372.f }; }
-    static CeOnlineRect BrowserJoinBtn()     { return { 378.f, 352.f, 556.f, 372.f }; }
-    static CeOnlineRect BrowserProfileBtn()  { return { 84.f,  378.f, 228.f, 398.f }; }
-    static CeOnlineRect BrowserLanBtn()      { return { 234.f, 378.f, 406.f, 398.f }; }
-    static CeOnlineRect BrowserBackBtn()     { return { 412.f, 378.f, 556.f, 398.f }; }
+    static CeOnlineRect BrowserTableHeader() { return { 84.f,  176.f, 556.f, 192.f }; }
+    static CeOnlineRect BrowserRow(int visIdx) {
+        const float y0 = 194.f + float(visIdx) * 20.f;
+        return { 84.f, y0, 556.f, y0 + 18.f };
+    }
+    static CeOnlineRect BrowserPreviewStrip(){ return { 84.f,  316.f, 556.f, 370.f }; }
+    static CeOnlineRect BrowserPreviewThumb(){ return { 88.f,  320.f, 156.f, 366.f }; }
+    static CeOnlineRect BrowserPrevBtn()     { return { 84.f,  374.f, 164.f, 394.f }; }
+    static CeOnlineRect BrowserPageBadge()   { return { 170.f, 374.f, 286.f, 394.f }; }
+    static CeOnlineRect BrowserNextBtn()     { return { 292.f, 374.f, 372.f, 394.f }; }
+    static CeOnlineRect BrowserJoinBtn()     { return { 378.f, 374.f, 556.f, 394.f }; }
+    static CeOnlineRect BrowserProfileBtn()  { return { 84.f,  398.f, 228.f, 418.f }; }
+    static CeOnlineRect BrowserLanBtn()      { return { 234.f, 398.f, 406.f, 418.f }; }
+    static CeOnlineRect BrowserBackBtn()     { return { 412.f, 398.f, 556.f, 418.f }; }
     static CeOnlineRect BrowserPwdModal()    { return { 130.f, 206.f, 510.f, 314.f }; }
     static CeOnlineRect BrowserPwdSubmit()   { return { 150.f, 282.f, 310.f, 304.f }; }
     static CeOnlineRect BrowserPwdCancel()   { return { 330.f, 282.f, 490.f, 304.f }; }
 
-    // Create Lobby page: 8 config rows + privacy notice + Create / Direct LAN / Back
+    // Create Lobby page: Mode-First 2-column layout + live 200x128 preview + Campaign Co-op note + action buttons
     static const int kCreateFieldCount = 8;
     static CeOnlineRect CreateFieldRow(int idx) {
-        const float y0 = 132.f + float(idx) * 26.f;
-        return { 84.f, y0, 556.f, y0 + 22.f };
+        const float y0 = 132.f + float(idx) * 22.f;
+        if (idx == 2) {
+            return { 84.f, y0, 294.f, y0 + 20.f };
+        }
+        return { 84.f, y0, 340.f, y0 + 20.f };
     }
-    static CeOnlineRect CreatePrivacyBox()   { return { 84.f, 344.f, 556.f, 380.f }; }
-    static CeOnlineRect CreateSubmitBtn()    { return { 84.f,  388.f, 240.f, 414.f }; }
-    static CeOnlineRect CreateLanBtn()       { return { 250.f, 388.f, 406.f, 414.f }; }
-    static CeOnlineRect CreateBackBtn()      { return { 416.f, 388.f, 556.f, 414.f }; }
+    static CeOnlineRect CreateMapPickBtn()      { return { 298.f, 176.f, 340.f, 196.f }; }
+    static CeOnlineRect CreatePrivacyBox()      { return { 84.f,  310.f, 340.f, 348.f }; }
+    static CeOnlineRect CreatePreviewPanel()    { return { 348.f, 132.f, 556.f, 348.f }; }
+    static CeOnlineRect CreatePreviewThumb()    { return { 352.f, 136.f, 552.f, 264.f }; }
+    static CeOnlineRect CreateCampaignNoteBox() { return { 84.f,  354.f, 556.f, 376.f }; }
+    static CeOnlineRect CreateSubmitBtn()       { return { 84.f,  384.f, 240.f, 412.f }; }
+    static CeOnlineRect CreateLanBtn()          { return { 250.f, 384.f, 406.f, 412.f }; }
+    static CeOnlineRect CreateBackBtn()         { return { 416.f, 384.f, 556.f, 412.f }; }
+
+    // Visual Map Picker modal (shared by Create Lobby & Online Room Host)
+    static CeOnlineRect MapPickerModal()        { return { 84.f,  128.f, 556.f, 420.f }; }
+    static CeOnlineRect MapPickerTab(int idx) {
+        const float x0 = 90.f + float(idx) * 116.f;
+        return { x0, 134.f, x0 + 112.f, 156.f };
+    }
+    static CeOnlineRect MapPickerRow(int idx) {
+        const float y0 = 164.f + float(idx) * 34.f;
+        return { 90.f, y0, 310.f, y0 + 28.f };
+    }
+    static CeOnlineRect MapPickerPreviewPanel() { return { 318.f, 164.f, 550.f, 382.f }; }
+    static CeOnlineRect MapPickerThumb()        { return { 334.f, 168.f, 534.f, 296.f }; }
+    static CeOnlineRect MapPickerConfirmBtn()   { return { 90.f,  388.f, 236.f, 412.f }; }
+    static CeOnlineRect MapPickerCancelBtn()    { return { 246.f, 388.f, 366.f, 412.f }; }
 
     // Join by Code page
     static CeOnlineRect JoinCodeField()      { return { 120.f, 178.f, 520.f, 206.f }; }
@@ -790,32 +987,33 @@ struct CeOnlineLayout {
     static CeOnlineRect JoinLanBtn()         { return { 120.f, 312.f, 310.f, 340.f }; }
     static CeOnlineRect JoinBackBtn()        { return { 330.f, 312.f, 520.f, 340.f }; }
 
-    // Room page: 2-line room+map header + 4-row paginated roster + player/host controls + 6-line chat + compose
-    static CeOnlineRect RoomInfoBar()        { return { 84.f,  128.f, 464.f, 146.f }; }
+    // Room page: 80x56 map thumb + info/pills header + 4-row paginated roster + controls + 6-line chat + compose
+    static CeOnlineRect RoomMapThumb()       { return { 84.f,  128.f, 164.f, 184.f }; }
+    static CeOnlineRect RoomInfoBar()        { return { 168.f, 128.f, 464.f, 146.f }; }
     static CeOnlineRect RoomCopyCodeBtn()    { return { 468.f, 128.f, 556.f, 146.f }; }
-    static CeOnlineRect RoomMapBar()         { return { 84.f,  148.f, 556.f, 166.f }; }
-    static CeOnlineRect RoomRosterHeader()   { return { 84.f,  168.f, 556.f, 184.f }; }
+    static CeOnlineRect RoomMapBar()         { return { 168.f, 148.f, 556.f, 184.f }; }
+    static CeOnlineRect RoomRosterHeader()   { return { 84.f,  186.f, 556.f, 200.f }; }
     static CeOnlineRect RoomFooterBar()      { return { 84.f,  424.f, 508.f, 446.f }; }
     static CeOnlineRect RoomPagePrevBtn()    { return { 512.f, 424.f, 532.f, 446.f }; }
     static CeOnlineRect RoomPageNextBtn()    { return { 536.f, 424.f, 556.f, 446.f }; }
     static CeOnlineRect RoomSeatRow(int visIdx) {
-        const float y0 = 186.f + float(visIdx) * 19.f;
-        return { 84.f, y0, 556.f, y0 + 18.f };
+        const float y0 = 202.f + float(visIdx) * 18.f;
+        return { 84.f, y0, 556.f, y0 + 17.f };
     }
-    // Player action row (y = 264..284)
-    static CeOnlineRect RoomReadyBtn()       { return { 84.f,  264.f, 172.f, 284.f }; }
-    static CeOnlineRect RoomSideBtn()        { return { 176.f, 264.f, 274.f, 284.f }; }
-    static CeOnlineRect RoomBeBtn()          { return { 278.f, 264.f, 392.f, 284.f }; }
-    static CeOnlineRect RoomMuteBtn()        { return { 396.f, 264.f, 474.f, 284.f }; }
-    static CeOnlineRect RoomLeaveBtn()       { return { 478.f, 264.f, 556.f, 284.f }; }
-    // Host action row (y = 288..308)
-    static CeOnlineRect RoomMapBtn()         { return { 84.f,  288.f, 172.f, 308.f }; }
-    static CeOnlineRect RoomModeBtn()        { return { 176.f, 288.f, 274.f, 308.f }; }
-    static CeOnlineRect RoomSlotBtn()        { return { 278.f, 288.f, 392.f, 308.f }; }
-    static CeOnlineRect RoomKickBtn()        { return { 396.f, 288.f, 450.f, 308.f }; }
-    static CeOnlineRect RoomStartBtn()       { return { 454.f, 288.f, 556.f, 308.f }; }
-    // Chat box & compose bar (y = 312..420)
-    static CeOnlineRect RoomChatLog()        { return { 84.f,  312.f, 556.f, 398.f }; }
+    // Player action row (y = 276..294)
+    static CeOnlineRect RoomReadyBtn()       { return { 84.f,  276.f, 172.f, 294.f }; }
+    static CeOnlineRect RoomSideBtn()        { return { 176.f, 276.f, 274.f, 294.f }; }
+    static CeOnlineRect RoomBeBtn()          { return { 278.f, 276.f, 392.f, 294.f }; }
+    static CeOnlineRect RoomMuteBtn()        { return { 396.f, 276.f, 474.f, 294.f }; }
+    static CeOnlineRect RoomLeaveBtn()       { return { 478.f, 276.f, 556.f, 294.f }; }
+    // Host action row (y = 297..315)
+    static CeOnlineRect RoomMapBtn()         { return { 84.f,  297.f, 172.f, 315.f }; }
+    static CeOnlineRect RoomModeBtn()        { return { 176.f, 297.f, 274.f, 315.f }; }
+    static CeOnlineRect RoomSlotBtn()        { return { 278.f, 297.f, 392.f, 315.f }; }
+    static CeOnlineRect RoomKickBtn()        { return { 396.f, 297.f, 450.f, 315.f }; }
+    static CeOnlineRect RoomStartBtn()       { return { 454.f, 297.f, 556.f, 315.f }; }
+    // Chat box & compose bar (y = 318..420)
+    static CeOnlineRect RoomChatLog()        { return { 84.f,  318.f, 556.f, 398.f }; }
     static CeOnlineRect RoomChatCompose()    { return { 84.f,  400.f, 486.f, 420.f }; }
     static CeOnlineRect RoomChatSendBtn()    { return { 490.f, 400.f, 556.f, 420.f }; }
 
@@ -850,8 +1048,8 @@ public:
 
     enum CreateField {
         CREATE_NAME = 0,
-        CREATE_MAP = 1,
-        CREATE_MODE = 2,
+        CREATE_MODE = 1,
+        CREATE_MAP = 2,
         CREATE_MAX_PLAYERS = 3,
         CREATE_VISIBILITY = 4,
         CREATE_PASSWORD = 5,
@@ -883,9 +1081,10 @@ public:
 
     enum BrowserZone {
         BROWSER_ZONE_TOOLBAR = 0,
-        BROWSER_ZONE_LIST = 1,
-        BROWSER_ZONE_PAGER = 2,
-        BROWSER_ZONE_FOOTER = 3
+        BROWSER_ZONE_MODES = 1,
+        BROWSER_ZONE_LIST = 2,
+        BROWSER_ZONE_PAGER = 3,
+        BROWSER_ZONE_FOOTER = 4
     };
 
     enum BrowserToolbarItem {
@@ -957,6 +1156,8 @@ public:
           mStatusIsError(false),
           mBrowserLoading(false),
           mCompatibleOnly(true),
+          mBrowserModeFilter(CE_ONLINE_FILTER_ALL),
+          mBrowserModeChipFocus(CE_ONLINE_FILTER_ALL),
           mBrowserSelected(0),
           mBrowserPageOffset(0),
           mBrowserZone(BROWSER_ZONE_LIST),
@@ -966,6 +1167,7 @@ public:
           mPasswordPromptOpen(false),
           mPasswordPromptMap(850),
           mPasswordModalFocus(0),
+          mCreateCategory(CE_ONLINE_CAT_COOP_MISSIONS),
           mCreateMapIndex(0),
           mCreateModeIndex(static_cast<int>(CeOnlineMapAt(0).defaultMode)),
           mCreateMaxSeats(CE_ONLINE_UI_ACTIVE_MAX_SLOTS),
@@ -973,6 +1175,9 @@ public:
           mCreateRelayOnly(false),
           mCreateAiFill(true),
           mCreateFocus(0),
+          mMapPickerTarget(CE_ONLINE_PICKER_NONE),
+          mMapPickerCategory(CE_ONLINE_CAT_COOP_MISSIONS),
+          mMapPickerSelected(0),
           mJoinCodeFocus(0),
           mJoinPendingResolve(false),
           mRosterSelected(0),
@@ -1022,6 +1227,7 @@ public:
         mBrowserFetchError.clear();
         mPasswordPromptOpen = false;
         mPasswordPromptInput.clear();
+        mMapPickerTarget = CE_ONLINE_PICKER_NONE;
         mCreatePassword.clear();
         mJoinPassword.clear();
         mChatComposing = false;
@@ -1050,6 +1256,7 @@ public:
         mActive = false;
         mPasswordPromptOpen = false;
         mPasswordPromptInput.clear();
+        mMapPickerTarget = CE_ONLINE_PICKER_NONE;
         mCreatePassword.clear();
         mJoinPassword.clear();
         mChatComposing = false;
@@ -1075,8 +1282,12 @@ public:
     }
 
     CeOnlinePage Page() const { return mPage; }
+    const char *CurrentTitle() const {
+        return MapPickerOpen() ? "Select Map" : CeOnlinePageTitle(mPage);
+    }
     const CeOnlineProfileView &Profile() const { return mProfile; }
     const CeOnlineRoomView &Room() const { return mRoom; }
+    bool HasActionStatusNotice() const { return !mStatusNotice.empty(); }
     const std::string &StatusNotice() const {
         return mPage == CE_ONLINE_PAGE_BROWSER && mStatusNotice.empty()
             ? mBrowserFetchError : mStatusNotice;
@@ -1152,6 +1363,7 @@ public:
                     mRoom = CeOnlineRoomView();
                     mChatComposing = false;
                     mChatDraft.clear();
+                    mMapPickerTarget = CE_ONLINE_PICKER_NONE;
                     mLastRoomMap = -1;
                     ClearOptimisticRoomState();
                     mLastTicketMatchId.clear();
@@ -1182,6 +1394,7 @@ public:
 
                 if ((mRoom.state == "starting" || mRoom.state == "in_match") && mRoom.startTicket.valid) {
                     mPendingStartMatch = false;
+                    mMapPickerTarget = CE_ONLINE_PICKER_NONE;
                     ClearOptimisticRoomState();
                     if (mLastTicketMatchId != mRoom.startTicket.matchId) {
                         mLastTicketMatchId = mRoom.startTicket.matchId;
@@ -1213,6 +1426,7 @@ public:
                 mRoom = CeOnlineRoomView();
                 mChatComposing = false;
                 mChatDraft.clear();
+                mMapPickerTarget = CE_ONLINE_PICKER_NONE;
                 mPendingStartMatch = false;
                 mLastRoomMap = -1;
                 ClearOptimisticRoomState();
@@ -1221,6 +1435,7 @@ public:
             } else if (mPage == CE_ONLINE_PAGE_CONNECTING && !mConnectingCancellable &&
                        !mBackend->IsLaunchPending()) {
                 mRoom = CeOnlineRoomView();
+                mMapPickerTarget = CE_ONLINE_PICKER_NONE;
                 mPendingStartMatch = false;
                 mConnectingCancellable = true;
                 mLastTicketMatchId.clear();
@@ -1287,6 +1502,7 @@ public:
         mFormReturnPage = returnTo;
         mPendingStartMatch = false;
         mPage = CE_ONLINE_PAGE_BROWSER;
+        mMapPickerTarget = CE_ONLINE_PICKER_NONE;
         mPasswordPromptOpen = false;
         mPasswordPromptInput.clear();
         mPasswordModalFocus = 0;
@@ -1319,6 +1535,25 @@ public:
 
     bool BrowserLoading() const { return mBrowserLoading; }
     bool CompatibleOnly() const { return mCompatibleOnly; }
+    int BrowserModeFilter() const { return mBrowserModeFilter; }
+    int BrowserModeChipFocus() const { return mBrowserModeChipFocus; }
+
+    void BrowserSetModeFilter(int filter) {
+        if (filter < CE_ONLINE_FILTER_ALL || filter >= CE_ONLINE_FILTER_COUNT) {
+            filter = CE_ONLINE_FILTER_ALL;
+        }
+        mBrowserModeFilter = filter;
+        mBrowserModeChipFocus = filter;
+        mBrowserSelected = 0;
+        mBrowserPageOffset = 0;
+        ClampBrowserSelection();
+        NormalizeBrowserPagerFocus();
+    }
+
+    void SetBrowserModeChipFocus(int idx) {
+        mBrowserZone = BROWSER_ZONE_MODES;
+        mBrowserModeChipFocus = (idx % CE_ONLINE_FILTER_COUNT + CE_ONLINE_FILTER_COUNT) % CE_ONLINE_FILTER_COUNT;
+    }
 
     void BrowserToggleCompatibleFilter() {
         mCompatibleOnly = !mCompatibleOnly;
@@ -1333,9 +1568,19 @@ public:
         std::vector<CeOnlineUiRoomSummary> out;
         for (size_t i = 0; i < mRooms.size(); ++i) {
             if (mCompatibleOnly && !mRooms[i].compatible) continue;
+            if (!CeOnlineRoomMatchesModeFilter(mRooms[i].map, mRooms[i].mode, mBrowserModeFilter)) continue;
             out.push_back(mRooms[i]);
         }
         return out;
+    }
+
+    bool BrowserSelectedRoom(CeOnlineUiRoomSummary *out) const {
+        std::vector<CeOnlineUiRoomSummary> list = FilteredRooms();
+        if (list.empty() || mBrowserSelected < 0 || mBrowserSelected >= static_cast<int>(list.size())) {
+            return false;
+        }
+        if (out) *out = list[static_cast<size_t>(mBrowserSelected)];
+        return true;
     }
 
     int BrowserSelectedIndex() const { return mBrowserSelected; }
@@ -1459,16 +1704,20 @@ public:
         if (delta < 0) {
             if (mBrowserZone == BROWSER_ZONE_LIST) {
                 if (n > 0 && mBrowserSelected > 0) BrowserMoveSelection(-1);
-                else mBrowserZone = BROWSER_ZONE_TOOLBAR;
+                else mBrowserZone = BROWSER_ZONE_MODES;
+            } else if (mBrowserZone == BROWSER_ZONE_MODES) {
+                mBrowserZone = BROWSER_ZONE_TOOLBAR;
             } else if (mBrowserZone == BROWSER_ZONE_TOOLBAR) {
                 mBrowserZone = BROWSER_ZONE_FOOTER;
             } else if (mBrowserZone == BROWSER_ZONE_FOOTER) {
-                mBrowserZone = hasPager ? BROWSER_ZONE_PAGER : (n > 0 ? BROWSER_ZONE_LIST : BROWSER_ZONE_TOOLBAR);
+                mBrowserZone = hasPager ? BROWSER_ZONE_PAGER : (n > 0 ? BROWSER_ZONE_LIST : BROWSER_ZONE_MODES);
             } else {
-                mBrowserZone = (n > 0) ? BROWSER_ZONE_LIST : BROWSER_ZONE_TOOLBAR;
+                mBrowserZone = (n > 0) ? BROWSER_ZONE_LIST : BROWSER_ZONE_MODES;
             }
         } else if (delta > 0) {
             if (mBrowserZone == BROWSER_ZONE_TOOLBAR) {
+                mBrowserZone = BROWSER_ZONE_MODES;
+            } else if (mBrowserZone == BROWSER_ZONE_MODES) {
                 mBrowserZone = (n > 0) ? BROWSER_ZONE_LIST : BROWSER_ZONE_FOOTER;
             } else if (mBrowserZone == BROWSER_ZONE_LIST) {
                 if (n > 0 && mBrowserSelected + 1 < n) BrowserMoveSelection(1);
@@ -1492,6 +1741,8 @@ public:
         const int step = (delta < 0) ? -1 : 1;
         if (mBrowserZone == BROWSER_ZONE_TOOLBAR) {
             mBrowserToolbarFocus = (mBrowserToolbarFocus + step + BROWSER_TB_COUNT) % BROWSER_TB_COUNT;
+        } else if (mBrowserZone == BROWSER_ZONE_MODES) {
+            mBrowserModeChipFocus = (mBrowserModeChipFocus + step + CE_ONLINE_FILTER_COUNT) % CE_ONLINE_FILTER_COUNT;
         } else if (mBrowserZone == BROWSER_ZONE_LIST) {
             if (delta < 0) BrowserPrevPage();
             else BrowserNextPage();
@@ -1525,6 +1776,9 @@ public:
             case BROWSER_TB_JOIN_CODE: EnterJoinCode(CE_ONLINE_PAGE_BROWSER); return true;
             default: return false;
             }
+        } else if (mBrowserZone == BROWSER_ZONE_MODES) {
+            BrowserSetModeFilter(mBrowserModeChipFocus);
+            return true;
         } else if (mBrowserZone == BROWSER_ZONE_LIST) {
             if (FilteredRooms().empty()) return false;
             BrowserJoinSelected();
@@ -1616,13 +1870,14 @@ public:
     }
 
     // -----------------------------------------------------------------------
-    // Create Lobby Page
+    // Create Lobby Page (Mode-First 2-Column + Visual Map Picker)
     // -----------------------------------------------------------------------
     void EnterCreate(CeOnlinePage returnTo) {
         mFormReturnPage = returnTo;
         mPage = CE_ONLINE_PAGE_CREATE;
         mCreateFocus = CREATE_NAME;
         mCreatePassword.clear();
+        mMapPickerTarget = CE_ONLINE_PICKER_NONE;
         if (mCreateRoomName.empty()) {
             std::string base = CeOnlineSanitizeForFont(mProfile.callsign);
             if (base.size() > 18) base.resize(18);
@@ -1646,57 +1901,174 @@ public:
 
     const std::string &CreateRoomName() const { return mCreateRoomName; }
     void SetCreateRoomName(const std::string &name) { mCreateRoomName = name; }
+    int CreateModeCategory() const { return mCreateCategory; }
+    const char *CreateModeCategoryLabel() const { return CeOnlineCategoryLabel(mCreateCategory); }
     int CreateMapIndex() const { return mCreateMapIndex; }
     int CreateMapLevel() const { return CeOnlineMapAt(mCreateMapIndex).level; }
     const char *CreateMapName() const { return CeOnlineMapAt(mCreateMapIndex).name; }
+    const CeLevelEntry *CreateLevelEntry() const { return CeLevelFind(CreateMapLevel()); }
     int CreateModeIndex() const { return mCreateModeIndex; }
     const char *CreateModeWire() const { return CeOnlineModeAt(mCreateModeIndex).wire; }
     const char *CreateModeLabel() const { return CeOnlineModeDisplayLabel(CreateModeWire(), mCreateMaxSeats); }
     uint16_t CreateMaxSeats() const { return mCreateMaxSeats; }
+    std::string CreatePlayersLabel() const {
+        char buf[32];
+        if (static_cast<CeOnlineMode>(mCreateModeIndex) == CE_ONLINE_MODE_VERSUS_2V2) {
+            const unsigned perSide = unsigned(mCreateMaxSeats / 2u);
+            snprintf(buf, sizeof(buf), "%uv%u (%uP)", perSide, perSide, unsigned(mCreateMaxSeats));
+        } else {
+            snprintf(buf, sizeof(buf), "%uP", unsigned(mCreateMaxSeats));
+        }
+        return buf;
+    }
     bool CreateIsPublic() const { return mCreatePublic; }
     const char *CreateVisibilityLabel() const { return mCreatePublic ? "Public" : "Unlisted Code"; }
     const std::string &CreatePassword() const { return mCreatePassword; }
     void SetCreatePassword(const std::string &pwd) { mCreatePassword = pwd; }
     bool CreateRelayOnly() const { return mCreateRelayOnly; }
     const char *CreateRelayOnlyLabel() const {
-        return mCreateRelayOnly ? "On (Relay Only)" : "Off (Direct P2P + TURN)";
+        return mCreateRelayOnly ? "Relay Only (Hide IP)" : "Direct P2P + TURN";
     }
     static const char *CreatePrivacyNotice() { return kCeOnlinePrivacyNotice; }
+    static const char *CreateCampaignCoopNote() { return kCeOnlineCampaignCoopNote; }
     bool CreateAiFill() const { return mCreateAiFill; }
     const char *CreateAiFillLabel() const { return mCreateAiFill ? "On" : "Off"; }
 
-    void CreateCycleMap(int delta) {
-        const int step = delta % CE_ONLINE_MAP_COUNT;
-        mCreateMapIndex = (mCreateMapIndex + step + CE_ONLINE_MAP_COUNT) % CE_ONLINE_MAP_COUNT;
-        const CeOnlineMapInfo &nextMap = CeOnlineMapAt(mCreateMapIndex);
-        const CeOnlineMode curMode = static_cast<CeOnlineMode>(mCreateModeIndex);
-        if (!CeOnlineMapSupportsMode(nextMap.level, curMode)) {
-            mCreateModeIndex = static_cast<int>(nextMap.defaultMode);
+    // Mode-First: selecting a Mode Category immediately filters the Map list to that category.
+    void CreateSetModeCategory(int cat) {
+        const int norm = (cat % CE_ONLINE_CAT_COUNT + CE_ONLINE_CAT_COUNT) % CE_ONLINE_CAT_COUNT;
+        mCreateCategory = norm;
+        const CeLevelFamily fam = CeOnlineCategoryFamily(norm);
+        const CeLevelEntry *first = CeLevelOnlineAtForFamily(fam, 0);
+        if (first) {
+            mCreateMapIndex = CeOnlineFindMapIndex(first->level);
         }
+        mCreateModeIndex = static_cast<int>(CeOnlineCategoryWireModeEnum(norm));
         mCreateMaxSeats = CeOnlineClampMaxSeatsForMode(
             static_cast<CeOnlineMode>(mCreateModeIndex), mCreateMaxSeats, mMaxSeatsCap);
     }
 
     void CreateCycleMode(int delta) {
-        const int level = CreateMapLevel();
-        if (mCreateModeIndex == static_cast<int>(CE_ONLINE_MODE_VERSUS_2V2) &&
-            CeOnlineMapSupportsMode(level, CE_ONLINE_MODE_VERSUS_2V2)) {
-            // On Versus maps, cycling Mode toggles 2v2 Versus (4 seats) <-> 1v1 Versus (2 seats).
-            if (mMaxSeatsCap >= 4) {
-                mCreateMaxSeats = (mCreateMaxSeats == 2) ? 4 : 2;
-            }
+        const int step = (delta < 0) ? -1 : 1;
+        CreateSetModeCategory(mCreateCategory + step);
+    }
+
+    // Cycles ONLY maps belonging to the active Mode Category.
+    void CreateCycleMap(int delta) {
+        const CeLevelFamily fam = CeOnlineCategoryFamily(mCreateCategory);
+        const int count = CeLevelOnlineCountForFamily(fam);
+        if (count <= 0) return;
+        int cur = CeLevelOnlineIndexForFamily(fam, CreateMapLevel());
+        if (cur < 0) cur = 0;
+        const int step = (delta % count + count) % count;
+        const CeLevelEntry *next = CeLevelOnlineAtForFamily(fam, (cur + step) % count);
+        if (!next) return;
+        mCreateMapIndex = CeOnlineFindMapIndex(next->level);
+        mCreateModeIndex = static_cast<int>(CeOnlineCategoryWireModeEnum(mCreateCategory));
+        mCreateMaxSeats = CeOnlineClampMaxSeatsForMode(
+            static_cast<CeOnlineMode>(mCreateModeIndex), mCreateMaxSeats, mMaxSeatsCap);
+    }
+
+    // Selects any verified online map directly (used by Visual Map Picker confirm).
+    bool CreateSetMapLevel(int level) {
+        if (!CeOnlineMapIsKnown(level)) return false;
+        mCreateCategory = CeOnlineCategoryForLevel(level);
+        mCreateMapIndex = CeOnlineFindMapIndex(level);
+        mCreateModeIndex = static_cast<int>(CeOnlineCategoryWireModeEnum(mCreateCategory));
+        mCreateMaxSeats = CeOnlineClampMaxSeatsForMode(
+            static_cast<CeOnlineMode>(mCreateModeIndex), mCreateMaxSeats, mMaxSeatsCap);
+        return true;
+    }
+
+    // -----------------------------------------------------------------------
+    // Visual Map Picker Modal (shared by Create Lobby & Online Room Host)
+    // -----------------------------------------------------------------------
+    bool MapPickerOpen() const { return mMapPickerTarget != CE_ONLINE_PICKER_NONE; }
+    int  MapPickerTarget() const { return mMapPickerTarget; }
+    int  MapPickerCategory() const { return mMapPickerCategory; }
+    int  MapPickerSelectedIndex() const { return mMapPickerSelected; }
+
+    int MapPickerMapCount() const {
+        return CeLevelOnlineCountForFamily(CeOnlineCategoryFamily(mMapPickerCategory));
+    }
+
+    const CeLevelEntry *MapPickerMapAt(int idx) const {
+        return CeLevelOnlineAtForFamily(CeOnlineCategoryFamily(mMapPickerCategory), idx);
+    }
+
+    const CeLevelEntry *MapPickerSelectedEntry() const {
+        const CeLevelEntry *e = MapPickerMapAt(mMapPickerSelected);
+        return e ? e : MapPickerMapAt(0);
+    }
+
+    int MapPickerSelectedLevel() const {
+        const CeLevelEntry *e = MapPickerSelectedEntry();
+        return e ? e->level : 850;
+    }
+
+    void OpenCreateMapPicker() {
+        mMapPickerTarget = CE_ONLINE_PICKER_CREATE;
+        mMapPickerCategory = mCreateCategory;
+        const int idx = CeLevelOnlineIndexForFamily(CeOnlineCategoryFamily(mMapPickerCategory), CreateMapLevel());
+        mMapPickerSelected = (idx >= 0) ? idx : 0;
+    }
+
+    bool OpenRoomMapPicker() {
+        if (!IsLocalHost()) {
+            SetStatusNotice("Only the host can change the map.", true);
+            return false;
+        }
+        mChatComposing = false;
+        mMapPickerTarget = CE_ONLINE_PICKER_ROOM;
+        const int curLevel = EffectiveRoomMap();
+        mMapPickerCategory = CeOnlineCategoryForLevel(curLevel);
+        const int idx = CeLevelOnlineIndexForFamily(CeOnlineCategoryFamily(mMapPickerCategory), curLevel);
+        mMapPickerSelected = (idx >= 0) ? idx : 0;
+        return true;
+    }
+
+    void MapPickerClose() {
+        mMapPickerTarget = CE_ONLINE_PICKER_NONE;
+    }
+
+    void MapPickerSetCategory(int cat) {
+        const int norm = (cat % CE_ONLINE_CAT_COUNT + CE_ONLINE_CAT_COUNT) % CE_ONLINE_CAT_COUNT;
+        if (norm == mMapPickerCategory) return;
+        mMapPickerCategory = norm;
+        mMapPickerSelected = 0;
+    }
+
+    void MapPickerMoveCategory(int delta) {
+        MapPickerSetCategory(mMapPickerCategory + (delta < 0 ? -1 : 1));
+    }
+
+    void MapPickerSelectIndex(int idx) {
+        const int n = MapPickerMapCount();
+        if (n <= 0) {
+            mMapPickerSelected = 0;
             return;
         }
-        const int step = (delta < 0) ? -1 : 1;
-        for (int tries = 1; tries <= CE_ONLINE_MODE_COUNT; ++tries) {
-            const int cand = (mCreateModeIndex + step * tries + CE_ONLINE_MODE_COUNT * 4) % CE_ONLINE_MODE_COUNT;
-            if (CeOnlineMapSupportsMode(level, static_cast<CeOnlineMode>(cand))) {
-                mCreateModeIndex = cand;
-                mCreateMaxSeats = CeOnlineClampMaxSeatsForMode(
-                    static_cast<CeOnlineMode>(mCreateModeIndex), mCreateMaxSeats, mMaxSeatsCap);
-                return;
-            }
+        if (idx < 0) idx = n - 1;
+        if (idx >= n) idx = 0;
+        mMapPickerSelected = idx;
+    }
+
+    void MapPickerMoveIndex(int delta) {
+        MapPickerSelectIndex(mMapPickerSelected + delta);
+    }
+
+    bool MapPickerConfirm() {
+        if (!MapPickerOpen()) return false;
+        const int level = MapPickerSelectedLevel();
+        const int target = mMapPickerTarget;
+        mMapPickerTarget = CE_ONLINE_PICKER_NONE;
+        if (target == CE_ONLINE_PICKER_CREATE) {
+            return CreateSetMapLevel(level);
         }
+        if (target == CE_ONLINE_PICKER_ROOM) {
+            return RoomHostSelectMap(level);
+        }
+        return false;
     }
 
     void CreateCycleMaxSeats(int delta) {
@@ -1795,6 +2167,7 @@ public:
     void EnterJoinCode(CeOnlinePage returnTo) {
         mFormReturnPage = returnTo;
         mPage = CE_ONLINE_PAGE_JOIN_CODE;
+        mMapPickerTarget = CE_ONLINE_PICKER_NONE;
         mJoinCodeFocus = JOIN_CODE_INPUT;
         mJoinPassword.clear();
         mJoinPendingResolve = false;
@@ -2169,7 +2542,7 @@ public:
             }
             if (!RoomHostButtonEnabled(mRoomHostFocus)) return false;
             switch (mRoomHostFocus) {
-            case ROOM_HS_MAP:   RoomHostCycleMap(1); NormalizeRoomFocus(); return true;
+            case ROOM_HS_MAP:   OpenRoomMapPicker(); return true;
             case ROOM_HS_MODE:  RoomHostCycleMode(1); NormalizeRoomFocus(); return true;
             case ROOM_HS_SLOT:  RoomHostCycleSelectedSeatKind(); NormalizeRoomFocus(); return true;
             case ROOM_HS_KICK:  RoomHostKickSelected(); NormalizeRoomFocus(); return true;
@@ -2397,14 +2770,16 @@ public:
     }
 
     // Host controls
-    bool RoomHostCycleMap(int delta) {
+    bool RoomHostSelectMap(int level) {
         if (!IsLocalHost() || !mBackend) {
             SetStatusNotice("Only the host can change the map.", true);
             return false;
         }
-        const int cur = mHasOptimisticMap ? mOptimisticMapIndex : CeOnlineFindMapIndex(mRoom.map);
-        const int step = delta % CE_ONLINE_MAP_COUNT;
-        const int next = (cur + step + CE_ONLINE_MAP_COUNT) % CE_ONLINE_MAP_COUNT;
+        if (!CeOnlineMapIsKnown(level)) {
+            SetStatusNotice("Unsupported online map.", true);
+            return false;
+        }
+        const int next = CeOnlineFindMapIndex(level);
         const CeOnlineMapInfo &nextMap = CeOnlineMapAt(next);
 
         const std::string curModeWire = EffectiveRoomMode();
@@ -2442,10 +2817,22 @@ public:
         mOptimisticBaseRev = mRoom.rev;
         mOptimisticSetMs = mLastNowMs;
 
-        SetStatusNotice(std::string("Map: ") + nextMap.name + " (" +
-                            CeOnlineModeDisplayLabel(nextModeWire, nextSeats) + ")",
-                        false);
+        const CeLevelEntry *entry = CeLevelFind(nextMap.level);
+        const char *badge = entry ? entry->badge : CeOnlineModeDisplayLabel(nextModeWire, nextSeats);
+        SetStatusNotice(std::string("Map: ") + nextMap.name + " (" + badge + ")", false);
+        NormalizeRoomFocus();
         return true;
+    }
+
+    bool RoomHostCycleMap(int delta) {
+        if (!IsLocalHost() || !mBackend) {
+            SetStatusNotice("Only the host can change the map.", true);
+            return false;
+        }
+        const int cur = mHasOptimisticMap ? mOptimisticMapIndex : CeOnlineFindMapIndex(mRoom.map);
+        const int step = delta % CE_ONLINE_MAP_COUNT;
+        const int next = (cur + step + CE_ONLINE_MAP_COUNT) % CE_ONLINE_MAP_COUNT;
+        return RoomHostSelectMap(CeOnlineMapAt(next).level);
     }
 
     bool RoomHostCycleMode(int delta) {
@@ -2695,6 +3082,7 @@ public:
         mRoom = CeOnlineRoomView();
         mChatComposing = false;
         mChatDraft.clear();
+        mMapPickerTarget = CE_ONLINE_PICKER_NONE;
         mLastTicketMatchId.clear();
         mPendingStartMatch = false;
         mLastRoomMap = -1;
@@ -2708,6 +3096,7 @@ public:
     void EnterProfile(CeOnlinePage returnTo) {
         mFormReturnPage = returnTo;
         mPage = CE_ONLINE_PAGE_PROFILE;
+        mMapPickerTarget = CE_ONLINE_PICKER_NONE;
         mProfileFocus = PROFILE_CALLSIGN_INPUT;
         RefreshProfileFromBackend();
         mProfileCallsignDraft = mProfile.callsign;
@@ -2842,6 +3231,7 @@ public:
 
     bool WantsTextInput() const {
         if (!mActive) return false;
+        if (MapPickerOpen()) return false;
         if (mPage == CE_ONLINE_PAGE_BROWSER) return mPasswordPromptOpen;
         if (mPage == CE_ONLINE_PAGE_CREATE) return (mCreateFocus == CREATE_NAME || mCreateFocus == CREATE_PASSWORD);
         if (mPage == CE_ONLINE_PAGE_JOIN_CODE) return (mJoinCodeFocus == JOIN_CODE_INPUT || mJoinCodeFocus == JOIN_PASSWORD_INPUT);
@@ -2851,6 +3241,10 @@ public:
     }
 
     void NavigateBack() {
+        if (MapPickerOpen()) {
+            MapPickerClose();
+            return;
+        }
         if (mPage == CE_ONLINE_PAGE_BROWSER && mPasswordPromptOpen) {
             BrowserPasswordCancel();
             return;
@@ -3049,6 +3443,8 @@ private:
     std::string mBrowserFetchError;
     bool mBrowserLoading;
     bool mCompatibleOnly;
+    int mBrowserModeFilter;
+    int mBrowserModeChipFocus;
     int mBrowserSelected;
     int mBrowserPageOffset;
     int mBrowserZone;
@@ -3064,6 +3460,7 @@ private:
 
     // Create Lobby
     std::string mCreateRoomName;
+    int mCreateCategory;
     int mCreateMapIndex;
     int mCreateModeIndex;
     uint16_t mCreateMaxSeats;
@@ -3072,6 +3469,11 @@ private:
     bool mCreateRelayOnly;
     bool mCreateAiFill;
     int mCreateFocus;
+
+    // Visual Map Picker modal
+    int mMapPickerTarget;
+    int mMapPickerCategory;
+    int mMapPickerSelected;
 
     // Join by Code
     std::string mJoinCode;

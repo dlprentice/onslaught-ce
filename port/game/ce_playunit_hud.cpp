@@ -320,6 +320,9 @@ void EndHudUntextured()
 	LT.STS(0, D3DTSS_ALPHAOP, D3DTOP_MODULATE);
 	LT.SRS(D3DRS_ALPHATESTENABLE, TRUE);
 	LT.SRS(D3DRS_ALPHAREF, 8);
+	LT.SRS(D3DRS_ZENABLE, TRUE);
+	LT.SRS(D3DRS_ZWRITEENABLE, TRUE);
+	LT.SRS(D3DRS_ZFUNC, D3DCMP_LESSEQUAL);
 }
 
 void DrawNineSliceGlassFill(LPDIRECT3DDEVICE9 dev, CeHudTriBatch &batch, const CePlayUnitNineSlice &ns,
@@ -793,14 +796,62 @@ void Reticle(int fireState, CDXBitmapFont *font, float w, float h)
 		gHudBatch.active = false;
 		EndHudUntextured();
 	}
+	// World-space barrel-true aim pipper: projects where the active gun/nose actually points while turrets slew or aircraft turn.
+	if (haveTel && tel.barrelPipperValid && tel.classId != CE_PLAYUNIT_CLASS_INFANTRY && tel.spotterMode == CE_SPOTTER_OFF
+		&& isfinite(tel.barrelPipperX) && isfinite(tel.barrelPipperY))
+	{
+		const float bx = floorf(tel.barrelPipperX);
+		const float by = floorf(tel.barrelPipperY);
+		if (bx >= 4.f && bx <= w - 4.f && by >= 4.f && by <= h - 4.f)
+		{
+			const float dx = bx - cx, dy = by - cy;
+			const float sep = sqrtf(dx * dx + dy * dy);
+			const unsigned pipCol = tel.barrelOnTarget
+				? ((pal.ok & 0x00ffffffu) | 0xe8000000u)
+				: ((pal.highlight & 0x00ffffffu) | 0xdc000000u);
+			const float pr = floorf((tel.barrelOnTarget ? 4.5f : 5.5f) * s);
+			const float pt = t > 1.f ? t : 1.5f;
+			BeginHudUntextured();
+			gHudBatch.Begin();
+			// Crisp hollow square/diamond pipper centered on projected barrel impact point
+			DrawReticleBar(bx - pr, by - pr, pr * 2.f, pt, pipCol);
+			DrawReticleBar(bx - pr, by + pr - pt, pr * 2.f, pt, pipCol);
+			DrawReticleBar(bx - pr, by - pr, pt, pr * 2.f, pipCol);
+			DrawReticleBar(bx + pr - pt, by - pr, pt, pr * 2.f, pipCol);
+			// Center dot inside barrel pipper
+			DrawReticleBar(bx - pt * 0.5f, by - pt * 0.5f, pt, pt, pipCol);
+			// Subtle tether dots toward center intent crosshair when turret/nose is still slewing
+			if (sep > 12.f * s && sep < 240.f * s)
+			{
+				const unsigned tetherCol = (pipCol & 0x00ffffffu) | 0x70000000u;
+				for (int step = 1; step <= 3; ++step)
+				{
+					const float frac = float(step) * 0.25f;
+					const float tx = floorf(cx + dx * frac);
+					const float ty = floorf(cy + dy * frac);
+					HudFillRect(tx - pt * 0.5f, ty - pt * 0.5f, pt, pt, tetherCol);
+				}
+			}
+			gHudBatch.Flush(LT.GetDevice());
+			gHudBatch.active = false;
+			EndHudUntextured();
+		}
+	}
 	OverlayStates();
 	if (HUD.mCrosshairDot)
 		CSPRITERENDERER::DrawSprite(cx, cy, 0.011f, HUD.mCrosshairDot, SA_CENTRE, SPT_NONE, 1.f, 0.f, tint, s, s, 0.f, 1.f, 0.f, 1.f);
 	if (word)
 	{
+		if (fireState == CE_PLAYUNIT_FIRE_BLOCKED && haveTel && tel.isSubmarine && tel.subDepthMeters > 1.f)
+		{
+			word = "SURFACE TO FIRE (Q)";
+			colour = pal.warn;
+		}
 		WCHAR text[48];
 		char line[48];
-		if (fireState == CE_PLAYUNIT_FIRE_OUT_OF_RANGE && haveTel && tel.classId == CE_PLAYUNIT_CLASS_ARTILLERY && tel.maxRangeMeters > 0.f)
+		if (fireState == CE_PLAYUNIT_FIRE_OUT_OF_RANGE && haveTel && tel.tooNear && tel.minRangeMeters > 0.f)
+			snprintf(line, sizeof(line), "TOO CLOSE (MIN %dM)", CePlayUnitSafeRoundInt(tel.minRangeMeters, 1, 99999));
+		else if (fireState == CE_PLAYUNIT_FIRE_OUT_OF_RANGE && haveTel && tel.maxRangeMeters > 0.f)
 			snprintf(line, sizeof(line), "%s (MAX %dM)", word, CePlayUnitSafeRoundInt(tel.maxRangeMeters, 1, 99999));
 		else
 			snprintf(line, sizeof(line), "%s", word);
@@ -809,7 +860,21 @@ void Reticle(int fireState, CDXBitmapFont *font, float w, float h)
 		text[n] = 0;
 		SIZE extent;
 		font->GetTextExtent(text, &extent);
-		font->DrawTextWithShadow(cx - float(extent.cx) * s * 0.5f, cy + 30.f * s, colour, text, 0, 0.f, s, s);
+		const float tw = float(extent.cx) * s;
+		const float th = float(font->GetHeight()) * s;
+		const float tx = floorf(cx - tw * 0.5f);
+		const float ty = floorf(cy + 30.f * s);
+		const float padX = floorf(8.f * s);
+		const float padY = floorf(3.f * s);
+		BeginHudUntextured();
+		gHudBatch.Begin();
+		HudFillRect(tx - padX, ty - padY, tw + padX * 2.f, th + padY * 2.f, 0xc408121eu);
+		HudFillRect(tx - padX, ty - padY, tw + padX * 2.f, t > 1.f ? t : 1.5f, (colour & 0x00ffffffu) | 0xcc000000u);
+		gHudBatch.Flush(LT.GetDevice());
+		gHudBatch.active = false;
+		EndHudUntextured();
+		OverlayStates();
+		font->DrawTextWithShadow(tx, ty, colour, text, 0, 0.f, s, s);
 	}
 	RestoreStates();
 }

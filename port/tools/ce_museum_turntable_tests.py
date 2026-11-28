@@ -157,6 +157,8 @@ int main() {
     Reset(&bank);
     Need(bank.initialized, "bank initialized");
     Need(!bank.slots[0].paused, "hero rotates by default");
+    Need(bank.slots[6].paused && Near(bank.slots[6].yawRad, 0.0f),
+         "panorama mural starts paused cleanly aligned at panel 01");
     Need(bank.slots[42].paused && bank.slots[43].paused && bank.slots[44].paused,
          "scale alcove units start stationary");
 
@@ -221,11 +223,34 @@ int main() {
              "North Atrium exhibit stud is not picked under kWingHangar");
     }
 
-    // 5. FocusExhibit picks nearest faced exhibit in current wing.
+    // 5. FocusExhibit picks nearest faced exhibit in current wing (including wide Atrium South Wall panorama mural).
     Need(FocusExhibit(0.0f, 5.0f, 0.0f, 1.0f, CeMuseumTour::kWingCourtyard) == 0, "facing hero focuses hero");
     Need(FocusExhibit(0.0f, 5.0f, 0.0f, -1.0f, CeMuseumTour::kWingCourtyard) == -1, "facing away clears focus");
+    Need(FocusExhibit(10.95f, 24.0f, 0.0f, -1.0f, CeMuseumTour::kWingAtrium) == 6, "facing panorama mural centre focuses goodie 76");
+    Need(FocusExhibit(7.50f, 24.0f, 0.0f, -1.0f, CeMuseumTour::kWingAtrium) == 6, "facing panorama mural right wing focuses goodie 76");
+    Need(FocusExhibit(14.40f, 24.0f, 0.0f, -1.0f, CeMuseumTour::kWingAtrium) == 6, "facing panorama mural left wing focuses goodie 76");
+    Need(FocusExhibit(10.95f, 24.0f, 0.0f, 1.0f, CeMuseumTour::kWingAtrium) == -1, "facing away from panorama mural clears focus");
     Need(FocusExhibit(21.8f, 41.0f, 0.0f, 1.0f, CeMuseumTour::kWingMuspell) == 16, "facing Muspell walker focuses it");
     Need(FocusExhibit(21.8f, 41.0f, 0.0f, 1.0f, CeMuseumTour::kWingCourtyard) == -1, "wrong wing clears focus");
+
+    // 5b. Panorama panel section parser & true 360-degree seamless stitch order (01 -> 02 -> 03 -> 05 -> 04).
+    Need(kPanoramaPanelCount == 5u, "five panorama mural panels");
+    Need(Near(kPanoramaPanelAspect, 1.885f, 0.01f), "retail 1.885:1 panorama per-panel aspect ratio");
+    Need(kPanoramaDisplayOrder[0] == 1 && kPanoramaDisplayOrder[1] == 2 &&
+         kPanoramaDisplayOrder[2] == 3 && kPanoramaDisplayOrder[3] == 5 &&
+         kPanoramaDisplayOrder[4] == 4, "true seamless panorama section order 01->02->03->05->04");
+    Need(ParsePanoramaSection("panorama1_512x512_section01.dds") == 1 &&
+         ParsePanoramaSection("PANORAMA1_512X512_SECTION04.TGA") == 4 &&
+         ParsePanoramaSection("panorama1_512x512_section05") == 5 &&
+         ParsePanoramaSection("panorama_unnumbered.tga") == 0 &&
+         ParsePanoramaSection("section02.tga") == 0 &&
+         ParsePanoramaSection("panorama1_section06.tga") == 0,
+         "ParsePanoramaSection extracts exact 1..5 section numbers and rejects invalid names");
+    Need(PanoramaSlotForSection(1) == 0 && PanoramaSlotForSection(2) == 1 &&
+         PanoramaSlotForSection(3) == 2 && PanoramaSlotForSection(5) == 3 &&
+         PanoramaSlotForSection(4) == 4 && PanoramaSlotForSection(0) == -1 &&
+         PanoramaSlotForSection(6) == -1,
+         "PanoramaSlotForSection maps section05 before section04");
 
     // 6. Scale computation & clamping.
     Need(Near(ComputeScale(10.0f, 4.0f), 0.4f), "normal scale ratio");
