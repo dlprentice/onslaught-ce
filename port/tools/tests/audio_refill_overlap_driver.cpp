@@ -73,6 +73,7 @@ static void Start()
 {
     diagnosticsEnabled = PortSessionEnabled();
     device = Make<Sound>();
+    gMixer.ceSoftClip = 0; // DC-constant half-tag driver: bypass CE master-bus DC-blocking HPF
     InitMusicStream();
 #ifdef CE_VERSION
     fixtureExpectStreamGuard = sCeStreamLockReady;
@@ -179,6 +180,7 @@ static int Eof(bool emptyInitial)
         fixtureFramesRemaining = 0;
         diagnosticsEnabled = PortSessionEnabled();
         device = Make<Sound>();
+    gMixer.ceSoftClip = 0; // DC-constant half-tag driver: bypass CE master-bus DC-blocking HPF
         InitMusicStream();
         char name[] = "empty authored sequence";
         PlayMusicStream(name);

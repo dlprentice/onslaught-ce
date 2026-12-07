@@ -1099,8 +1099,8 @@ class OwnedTransient:
             if self.freezer is not None:
                 try:
                     self.freezer.close()
-                except BaseException:
-                    pass
+                except Exception as error:
+                    self.report["freezer_close_error"] = f"{type(error).__name__}: {error}"
             if self.watch_thread is not None:
                 if self.watch_thread.ident is not None:     # a thread that never started cannot be joined
                     self.watch_thread.join(timeout=3)

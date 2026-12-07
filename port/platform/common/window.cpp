@@ -1183,6 +1183,16 @@ void Pump()
 		HWND h = MainWindow();
 		switch (e.type)
 		{
+		case SDL_EVENT_AUDIO_DEVICE_ADDED:
+		case SDL_EVENT_AUDIO_DEVICE_REMOVED:
+		case SDL_EVENT_AUDIO_DEVICE_FORMAT_CHANGED:
+		{
+			const char *kind = e.type == SDL_EVENT_AUDIO_DEVICE_ADDED ? "added"
+				: e.type == SDL_EVENT_AUDIO_DEVICE_REMOVED ? "removed" : "format_changed";
+			PortSessionLog(PORT_SESSION_AUDIO, e.type == SDL_EVENT_AUDIO_DEVICE_REMOVED,
+				"device_%s id=%u recording=%d", kind, (unsigned)e.adevice.which, e.adevice.recording ? 1 : 0);
+			break;
+		}
 		case SDL_EVENT_QUIT:
 		case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
 			PortSessionLog(PORT_SESSION_WINDOW, false, "close requested event=%u", (unsigned)e.type);

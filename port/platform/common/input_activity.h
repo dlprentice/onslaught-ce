@@ -64,8 +64,7 @@ inline void Pulse(SDL_Window *window, bool final = false)
 			PortSessionWindowSummary(final,
 				"mouse activity cumulative final=%d window=%d focus=%d pointer_focus=%d minimized=%d hidden=%d acquired=%d relative=%d "
 				"sdl_motion=%u sdl_buttons=%u sdl_wheel=%u capture_suppressed=%u menu_queued=%u menu_coalesced=%u "
-				"menu_dequeued=%u menu_dispatched=%u menu_dropped=%u di_polls=%u di_nonzero=%u di_unacquired=%u "
-				"(route counts only; not proof of game response or device health)",
+				"menu_dequeued=%u menu_dispatched=%u menu_dropped=%u di_polls=%u di_nonzero=%u di_unacquired=%u",
 				final, window != NULL, !!(flags & SDL_WINDOW_INPUT_FOCUS), !!(flags & SDL_WINDOW_MOUSE_FOCUS),
 				!!(flags & SDL_WINDOW_MINIMIZED), !!(flags & SDL_WINDOW_HIDDEN), state.acquired, relative,
 				c[MOTION], c[BUTTON], c[WHEEL], c[CAPTURE_SUPPRESSED], c[QUEUED], c[COALESCED], c[DEQUEUED],

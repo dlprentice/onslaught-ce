@@ -4,6 +4,7 @@ port/network/tests/close_drain_tests.py	script	--enet-source {data}/src/enet-5a9
 port/network/tests/run_tests.py	script	-	deps	optional	-	
 port/network/tests/terminal_close_tests.py	script	--enet-source {data}/src/enet-5a9c537fd464b3c6d3c55e1d3bd47588faf71b42	deps	optional	-	
 port/tools/agent_play_tests.py	script	-	none	release	-	offscreen agent-play harness and gallery preset unit tests
+port/tools/audio_burst_and_channel_tests.py	script	-	none	release	-	48-voice CE mixer DC blocker, stereo-linked peak limiter, feedBuf reuse, faithful parity, and patch 0403 zombie-channel/burst-sort checks
 port/tools/audio_eof_tests.py	script	-	deps	release	-	
 port/tools/audio_lifecycle_tests.py	script	-	deps	release	-	
 port/tools/audio_media_race_tests.py	script	-	deps	release	-	
@@ -269,6 +270,7 @@ port/tools/package_flavour_tests.py	script	-	none	release	-
 port/tools/package_ice_optin_tests.py	script	-	deps	optional	-	
 port/tools/package_ice_reconstruction_tests.py	script	-	deps	optional	-	
 port/tools/package_ice_tests.py	script	-	deps	optional	-	
+port/tools/package_machine_paths_tests.py	script	-	none	release	-	machine_paths() allows embedded public repo URLs when home matches GitHub owner while still blocking machine paths
 port/tools/package_readme_tests.py	script	-	none	release	-	
 port/tools/package_signaling_tests.py	script	-	none	optional	-	
 port/tools/package_test_build_tests.py	script	-	none	release	-	

@@ -24,7 +24,10 @@ OBS_API = "PortSessionObserve" in (ROOT / "port/platform/common/portlog.h").read
 GOLDEN_SUMMARY = "events=1 errors=1 callbacks=1 callback_put_failed=2 callback_alloc_failed=3 music_refills=4 music_short_reads=5 music_read_failed=6 music_wait_failed=7 monitor_queue_drops=8 monitor_put_failed=9 media_final=1 mixed_music_frames=1234567890123 mixed_film_frames=987654321 mixed_both_role_frames=55555 callback_frames=4444444 demand_max_frames=441 queued_input_last_bytes=1764 queued_input_max_bytes=3528 queue_samples=333 queue_failures=22 queue_mix_frame=1111111 queue_current_generation=3 retired_queue_observations=7 input=44100Hz-S16LE-stereo silence_or_mute_possible=1 output_device_unobserved=1"
 OBS_ZERO = ("music_risk_refills=0 music_pair_refills=0 music_order_anomalies=0 music_lines_dropped=0 music_voice_starts=0 music_stale_halves=0 "
             "music_overwritten_halves=0 audio_callbacks_late=0 events_dropped=0 errors_dropped=0 music_refill_us_max=0 music_notify_age_us_max=0 "
-            "music_voices_max=0 audio_gap_us_max=0 device_rate=0 device_channels=0 device_period_frames=0")
+            "music_voices_max=0 audio_gap_us_max=0 device_rate=0 device_channels=0 device_period_frames=0 "
+            "mixer_voices_max=0 mixer_peak_milli=0 mixer_post_peak_milli=0 mixer_limited_blocks=0 "
+            "mixer_dc_milli_max=0 mixer_silent_blocks=0 mixer_unfocused_blocks=0 dsound_play_dropped=0 "
+            "sound_events_max=0 sound_channel_exhausted=0 sound_pool_empty=0")
 
 
 def session_lines(text):
@@ -81,6 +84,8 @@ struct Mixer {
     unsigned callbackMaxFrames = 0;
     Uint64 feedLastNs = 0;
     unsigned feedLastFrames = 0;
+    Sint16 *feedBuf = nullptr;
+    int feedBufFrames = 0;
     int queueLastBytes = -1, queueMaxBytes = -1;
     bool mediaStreamActive = false, generationExhausted = false;
     SDL_AudioStream *stream = nullptr;
@@ -196,8 +201,8 @@ int main(int argc, char **argv) {
         CHECK(gCounts[PORT_COUNT_AUDIO_ALLOC_FAILED] == (allocation_failed ? 1u : 0u));
         CHECK(gCounts[PORT_COUNT_AUDIO_PUT_FAILED] == (submission_failed ? 1u : 0u));
         CHECK(mixed == (allocation_failed ? 0 : 100));
-        CHECK(mixer_locks == (allocation_failed ? 0 : 1) && mixer_unlocks == mixer_locks);
-        CHECK(submitted == (allocation_failed ? 0 : 1) && freed == submitted);
+        CHECK(mixer_locks == 1 && mixer_unlocks == 1);
+        CHECK(submitted == (allocation_failed ? 0 : 1) && (allocation_failed ? gMixer.feedBuf == nullptr : gMixer.feedBuf != nullptr));
         CHECK(error_reads == (submission_failed ? 1 : 0));
         if (submission_failed) {
             CHECK(gAudioErrorState == 2);
@@ -545,7 +550,7 @@ class SessionLog(unittest.TestCase):
              "PortSessionObserve(error ? PORT_OBS_EVENTS_DROPPED : PORT_OBS_ERRORS_DROPPED);", "limits", {}),
             ("observation-line-after-the-summary", "\tLine(\"audio-obs\", obs);\n\tLine(\"summary\", text);\n", "\tLine(\"summary\", text);\n\tLine(\"audio-obs\", obs);\n", None, {}),
             ("two-names-swapped", "\"music_risk_refills\", \"music_pair_refills\"", "\"music_pair_refills\", \"music_risk_refills\"", None, {}),
-            ("observation-buffer-too-small", "char obs[768];", "char obs[96];", None, {}),
+            ("observation-buffer-too-small", "char obs[1536];", "char obs[96];", None, {}),
             ("summary-buffer-too-small", "char text[1024];\n\tint used = snprintf(text, sizeof text, \"events=%u errors=%u\"", "char text[600];\n\tint used = snprintf(text, sizeof text, \"events=%u errors=%u\"", None, {}),
         )
         for name, old, new, mode, env in mutants:

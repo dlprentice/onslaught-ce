@@ -153,6 +153,11 @@ struct Mixer
 	bool monitorAudioInit = false;
 	bool monitorPlaying = false;
 	int ceSoftClip = 0;				// cached PortCeLayer() set on main thread in Start(), read atomically in Mix()
+	Sint16 *feedBuf = NULL;			// reusable Feed() output buffer, grown under lock, freed in Stop()
+	int feedBufFrames = 0;
+	float dcPrevIn[2] = {0.0f, 0.0f};	// CE master bus per-channel ~15 Hz DC-blocking HPF state
+	float dcPrevOut[2] = {0.0f, 0.0f};
+	float limGain = 1.0f;			// CE master bus stereo-linked peak limiter gain envelope
 
 	void Start();
 	void Monitor(const Sint16 *pcm, int frames);
@@ -604,6 +609,8 @@ struct Buffer final : public IDirectSoundBuffer8
 				secondMusicVoice = music > 1;
 			}
 		}
+		else if (!playing && Bytes() && !(flags & DSBCAPS_PRIMARYBUFFER) && gMixer.numVoices >= kMaxVoices && gSessionAudio)
+			PortSessionObserve(PORT_OBS_DSOUND_PLAY_DROPPED);
 		SDL_UnlockMutex(gMixer.lock);
 		MediaSnapshot(this, "play");
 		if (secondMusicVoice)
@@ -1230,6 +1237,14 @@ void Mixer::Mix(Sint16 *out, int frames)
 	}
 	memset(scratch, 0, sizeof(float) * 2 * (size_t)frames);
 	const bool focused = __atomic_load_n(&gAudioFocused, __ATOMIC_ACQUIRE) != 0;
+	const int activeVoices = numVoices;
+	if (gSessionAudio)
+	{
+		if (activeVoices > 0)
+			PortSessionObserveMax(PORT_OBS_MIXER_VOICES_MAX, (unsigned)activeVoices);
+		if (!focused)
+			PortSessionObserve(PORT_OBS_MIXER_UNFOCUSED_BLOCKS);
+	}
 	int musicSpan = 0, filmSpan = 0;
 	for (int v = numVoices - 1; v >= 0; v--)
 	{
@@ -1347,19 +1362,108 @@ void Mixer::Mix(Sint16 *out, int frames)
 			b->cursor = pos;
 	}
 	const bool ceSoftClipOn = __atomic_load_n(&ceSoftClip, __ATOMIC_ACQUIRE) != 0;
-	for (int i = 0; i < 2 * frames; i++)
+	float prePeak = 0.0f, postPeak = 0.0f;
+	double dcSumL = 0.0, dcSumR = 0.0;
+	bool limitedBlock = false, anyNonZeroOut = false;
+	if (ceSoftClipOn)
 	{
-		float s = scratch[i];
-		if (ceSoftClipOn)
+		const float kDcR = 0.9978f;				// ~15 Hz 1st-order DC-blocking HPF at 44100 Hz
+		const float kLimTarget = 0.891f;		// -1.0 dBFS (~29195)
+		const float kLimCeiling = 0.944f;		// -0.5 dBFS (~30932), safely below WASAPI CAudioLimiter (-0.14 dBFS)
+		const float kLimSpan = kLimCeiling - kLimTarget;
+		const float kReleaseCoeff = expf(-1.0f / (0.150f * (float)kRate));
+		for (int f = 0; f < frames; f++)
 		{
-			if (s > 0.85f)
-				s = 0.85f + 0.15f * tanhf((s - 0.85f) * (1.0f / 0.15f));
-			else if (s < -0.85f)
-				s = -0.85f + 0.15f * tanhf((s + 0.85f) * (1.0f / 0.15f));
+			float xl = scratch[2 * f];
+			float xr = scratch[2 * f + 1];
+			if (gSessionAudio)
+			{
+				float preAbs = fabsf(xl) > fabsf(xr) ? fabsf(xl) : fabsf(xr);
+				if (preAbs > prePeak) prePeak = preAbs;
+			}
+			float yl = xl - dcPrevIn[0] + kDcR * dcPrevOut[0];
+			float yr = xr - dcPrevIn[1] + kDcR * dcPrevOut[1];
+			if (fabsf(yl) < 1e-20f) yl = 0.0f;
+			if (fabsf(yr) < 1e-20f) yr = 0.0f;
+			dcPrevIn[0] = xl;
+			dcPrevIn[1] = xr;
+			dcPrevOut[0] = yl;
+			dcPrevOut[1] = yr;
+
+			float peak = fabsf(yl) > fabsf(yr) ? fabsf(yl) : fabsf(yr);
+			float targetGain = peak > kLimTarget ? (kLimTarget / peak) : 1.0f;
+			if (targetGain < limGain)
+				limGain = targetGain;
+			else
+				limGain = targetGain + (limGain - targetGain) * kReleaseCoeff;
+			if (peak > kLimTarget || limGain < 0.9995f)
+				limitedBlock = true;
+
+			float ol = yl * limGain;
+			float or_ = yr * limGain;
+			if (ol > kLimTarget)
+				ol = kLimTarget + kLimSpan * tanhf((ol - kLimTarget) / kLimSpan);
+			else if (ol < -kLimTarget)
+				ol = -kLimTarget + kLimSpan * tanhf((ol + kLimTarget) / kLimSpan);
+			if (or_ > kLimTarget)
+				or_ = kLimTarget + kLimSpan * tanhf((or_ - kLimTarget) / kLimSpan);
+			else if (or_ < -kLimTarget)
+				or_ = -kLimTarget + kLimSpan * tanhf((or_ + kLimTarget) / kLimSpan);
+			if (ol > kLimCeiling) ol = kLimCeiling;
+			else if (ol < -kLimCeiling) ol = -kLimCeiling;
+			if (or_ > kLimCeiling) or_ = kLimCeiling;
+			else if (or_ < -kLimCeiling) or_ = -kLimCeiling;
+
+			Sint16 slOut = (Sint16)lrintf(ol * 32767.0f);
+			Sint16 srOut = (Sint16)lrintf(or_ * 32767.0f);
+			out[2 * f] = slOut;
+			out[2 * f + 1] = srOut;
+			if (gSessionAudio)
+			{
+				float postAbs = fabsf(ol) > fabsf(or_) ? fabsf(ol) : fabsf(or_);
+				if (postAbs > postPeak) postPeak = postAbs;
+				dcSumL += (double)ol;
+				dcSumR += (double)or_;
+				if (slOut != 0 || srOut != 0) anyNonZeroOut = true;
+			}
 		}
-		else
-			s = s > 1.0f ? 1.0f : s < -1.0f ? -1.0f : s;
-		out[i] = (Sint16)lrintf(s * 32767.0f);
+	}
+	else
+	{
+		for (int i = 0; i < 2 * frames; i++)
+		{
+			float raw = scratch[i];
+			float s = raw > 1.0f ? 1.0f : raw < -1.0f ? -1.0f : raw;
+			Sint16 sampleOut = (Sint16)lrintf(s * 32767.0f);
+			out[i] = sampleOut;
+			if (gSessionAudio)
+			{
+				float preAbs = fabsf(raw);
+				if (preAbs > prePeak) prePeak = preAbs;
+				float postAbs = fabsf(s);
+				if (postAbs > postPeak) postPeak = postAbs;
+				if ((i & 1) == 0) dcSumL += (double)s; else dcSumR += (double)s;
+				if (sampleOut != 0) anyNonZeroOut = true;
+			}
+		}
+	}
+	if (gSessionAudio)
+	{
+		auto toMilli = [](float v) -> unsigned {
+			if (!isfinite(v) || v <= 0.0f) return 0u;
+			double m = (double)v * 1000.0 + 0.5;
+			return m >= 4294967295.0 ? 0xffffffffu : (unsigned)m;
+		};
+		PortSessionObserveMax(PORT_OBS_MIXER_PEAK_MILLI, toMilli(prePeak));
+		PortSessionObserveMax(PORT_OBS_MIXER_POST_PEAK_MILLI, toMilli(postPeak));
+		if (limitedBlock)
+			PortSessionObserve(PORT_OBS_MIXER_LIMITED_BLOCKS);
+		float dcMeanL = fabsf((float)(dcSumL / (double)frames));
+		float dcMeanR = fabsf((float)(dcSumR / (double)frames));
+		float dcMean = dcMeanL > dcMeanR ? dcMeanL : dcMeanR;
+		PortSessionObserveMax(PORT_OBS_MIXER_DC_MILLI_MAX, toMilli(dcMean));
+		if (focused && activeVoices > 0 && !anyNonZeroOut)
+			PortSessionObserve(PORT_OBS_MIXER_SILENT_BLOCKS);
 	}
 	Record(out, frames);
 #ifdef CE_VERSION
@@ -1437,14 +1541,23 @@ void SDLCALL Feed(void *, SDL_AudioStream *stream, int additional, int)
 	int frames = additional / 4;
 	if (frames <= 0)
 		return;
-	Sint16 *buf = (Sint16 *)SDL_malloc(frames * 4);
 	if (gSessionAudio) PortSessionCount(PORT_COUNT_AUDIO_CALLBACKS);
-	if (!buf)
-	{
-		if (gSessionAudio) PortSessionCount(PORT_COUNT_AUDIO_ALLOC_FAILED);
-		return;
-	}
 	SDL_LockMutex(gMixer.lock);
+	if (gMixer.feedBufFrames < frames || !gMixer.feedBuf)
+	{
+		size_t wantBytes = (size_t)frames <= SIZE_MAX / 4u ? (size_t)frames * 4u : 0;
+		Sint16 *grown = wantBytes ? (Sint16 *)SDL_malloc(wantBytes) : NULL;
+		if (!grown)
+		{
+			SDL_UnlockMutex(gMixer.lock);
+			if (gSessionAudio) PortSessionCount(PORT_COUNT_AUDIO_ALLOC_FAILED);
+			return;
+		}
+		if (gMixer.feedBuf) SDL_free(gMixer.feedBuf);
+		gMixer.feedBuf = grown;
+		gMixer.feedBufFrames = frames;
+	}
+	Sint16 *buf = gMixer.feedBuf;
 	gMixer.Mix(buf, frames);
 	Uint64 observedMixed = gMixer.mixed, generation = gMixer.streamGeneration;
 	bool observe = gSessionAudio && gMixer.mediaStreamActive && stream == gMixer.stream && !gMixer.generationExhausted;
@@ -1482,7 +1595,6 @@ void SDLCALL Feed(void *, SDL_AudioStream *stream, int additional, int)
 		{
 			if (gMixer.retiredQueueObservations != ~Uint64(0)) ++gMixer.retiredQueueObservations;
 			SDL_UnlockMutex(gMixer.lock);
-			SDL_free(buf);
 			return;
 		}
 		gMixer.queueGeneration = generation;
@@ -1496,7 +1608,6 @@ void SDLCALL Feed(void *, SDL_AudioStream *stream, int additional, int)
 		}
 		SDL_UnlockMutex(gMixer.lock);
 	}
-	SDL_free(buf);
 }
 
 // Under the port's virtual clock (BEA_PORT_CLOCK) no device plays and the mix runs on demand: every call that reads or
@@ -1599,13 +1710,21 @@ void Mixer::Start()
 	if (users++)
 		return;
 	gSessionAudio = PortSessionEnabled();
-	__atomic_store_n(&ceSoftClip, (PortCeLayer && PortCeLayer()) ? 1 : 0, __ATOMIC_RELEASE);
+	auto envSet = [](const char *name) -> bool { const char *v = SDL_getenv(name); return v && v[0]; };
+	const bool ceMasterOn = (PortCeLayer && PortCeLayer()) &&
+		!envSet("BEA_PORT_TAPE") && !envSet("BEA_PORT_RECORD") && !envSet("BEA_PORT_PROBES") && !envSet("BEA_PORT_CLOCK");
+	__atomic_store_n(&ceSoftClip, ceMasterOn ? 1 : 0, __ATOMIC_RELEASE);
 	PortAudioGuardCheck();		// a run that requires SDL's dummy driver gets it before any device can open
 	if (!lock)
 	{
 		lock = SDL_CreateMutex();
 		BuildKernel();
 	}
+	SDL_LockMutex(lock);
+	dcPrevIn[0] = dcPrevIn[1] = 0.0f;
+	dcPrevOut[0] = dcPrevOut[1] = 0.0f;
+	limGain = 1.0f;
+	SDL_UnlockMutex(lock);
 	const char *rec = SDL_getenv("BEA_AUDIO_RECORD");
 	if (rec && rec[0])
 	{
@@ -1778,6 +1897,12 @@ void Mixer::Stop()
 		SDL_QuitSubSystem(SDL_INIT_AUDIO);
 	}
 	SDL_LockMutex(lock);
+	dcPrevIn[0] = dcPrevIn[1] = 0.0f;
+	dcPrevOut[0] = dcPrevOut[1] = 0.0f;
+	limGain = 1.0f;
+	SDL_free(feedBuf);
+	feedBuf = NULL;
+	feedBufFrames = 0;
 	if (monitor)
 	{
 		SDL_DestroyAudioStream(monitor);

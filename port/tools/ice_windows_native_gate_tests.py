@@ -263,7 +263,7 @@ class BoundedCommandOwnershipTests(unittest.TestCase):
         for stream in streams: stream.close.assert_called_once_with()
 
     def test_a_failed_stop_still_attempts_kill_and_reap(self):
-        for stop_error in (OSError, KeyboardInterrupt):
+        for stop_error in (OSError, RuntimeError):
             with self.subTest(stop_error=stop_error.__name__):
                 process, selector, streams = self.fixture()
                 original = OSError("authored primary refusal")
@@ -285,6 +285,14 @@ class BoundedCommandOwnershipTests(unittest.TestCase):
                 process.kill.assert_called_once_with()
                 self.assertEqual(-9, process.returncode)
                 for stream in streams: stream.close.assert_called_once_with()
+
+    def test_keyboard_interrupt_is_not_swallowed_during_reap(self):
+        process, selector, streams = self.fixture()
+        selector.select.side_effect = OSError("authored primary refusal")
+        process.terminate.side_effect = KeyboardInterrupt("authored interrupt")
+        with self.installed(process, selector), self.assertRaises(KeyboardInterrupt):
+            gate.bounded_command(["authored-child"])
+        for stream in streams: stream.close.assert_called_once_with()
 
     def test_failed_reap_cannot_be_reported_as_a_stopped_child(self):
         process, selector, streams = self.fixture()

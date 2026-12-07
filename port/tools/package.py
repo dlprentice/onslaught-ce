@@ -1093,16 +1093,26 @@ def strip(src: Path, dst: Path, windows: bool):
     subprocess.run([str(tool), "--strip-all", "-o", str(dst), str(src)], check=True)
 
 
+_PUBLIC_REPO_NO_SCHEME = re.sub(r"^https?://", "", PUBLIC_REPO)
+_PUBLIC_REPO_URL_RE = re.compile(
+    r"(?:(?<=^)|(?<=[\s(\"'\[<=,]))(?:https?://)?"
+    + re.escape(_PUBLIC_REPO_NO_SCHEME)
+    + r"(?=$|[/#?&\s\"')\]>.,;])"
+)
+
+
 def machine_paths(path: Path) -> list:
     home = str(Path.home())
     private = [p for p in os.environ.get("BEA_PRIVATE_PATHS", "").split(":") if p]
     parts = [re.escape(p) for p in [home, home.replace("/", "\\"), str(ROOT)] + private]
     if Path.home().name:
-        parts.append(r"(?:^|[/\\:])" + re.escape(Path.home().name) + r"(?:[/\\:]|$)")
+        user = re.escape(Path.home().name)
+        parts.append(r"(?:^|[/\\:])" + user + r"(?:[/\\:]|$)")
+        parts.append(r"(?:^|[\s/\\:<\"'(])" + user + r"@")
     pat = re.compile("|".join(parts))
     out = subprocess.run(["strings", "-a", str(path)], capture_output=True, text=True, errors="replace").stdout
     out += subprocess.run(["strings", "-a", "-el", str(path)], capture_output=True, text=True, errors="replace").stdout
-    return sorted({l for l in out.splitlines() if pat.search(l)})
+    return sorted({l for l in out.splitlines() if pat.search(_PUBLIC_REPO_URL_RE.sub(" ", l))})
 
 
 def check_compiled_version(path: Path, version: str):

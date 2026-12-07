@@ -168,7 +168,7 @@ bool	StateLevel(char *out, size_t size)
 }
 // yes in a build with the network (build.py --with-network), no in the default public build
 // (build.py defines CE_NETWORK_OFF for a public build without the network; the network header is not included here, since a
-// default-build file must not include it: network_default_text_tests.py)
+// default-build file must not include it)
 bool	StateBuildNetwork(char *out, size_t size)
 {
 #ifdef CE_NETWORK_OFF

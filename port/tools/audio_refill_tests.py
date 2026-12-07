@@ -115,13 +115,14 @@ def main():
     # Serial scheduling: the diagnostic and staged publisher preserve playback/cursor progression and recovery.
     # This test does not cover concurrent access to a half while the decoder is filling it.
     keys = ("frames", "mismatched_frames", "first_bad_frame", "refill_dispatches", "voices", "reader_frames")
-    references = {mode: json.loads(next(c["stdout"] for c in receipt["cases"]
-        if c["variant"] == "baseline" and c["public"] and c["gate"] == "ordinary" and c["mode"] == mode))
-        for mode in ("normal", "starved")}
+    references = {(ordinary, mode): json.loads(next(c["stdout"] for c in receipt["cases"]
+        if c["variant"] == "baseline" and c["public"] and (c["gate"] == "ordinary") == ordinary and c["mode"] == mode))
+        for ordinary in (False, True) for mode in ("normal", "starved")}
     for case in receipt["cases"]:
-        if case["exit"] == 0 and case["mode"] in references:
+        ref_key = (case["gate"] == "ordinary", case["mode"])
+        if case["exit"] == 0 and ref_key in references:
             observed = json.loads(case["stdout"])
-            case["playback_equals_baseline"] = all(observed[k] == references[case["mode"]][k] for k in keys)
+            case["playback_equals_baseline"] = all(observed[k] == references[ref_key][k] for k in keys)
             case["passed"] = case["passed"] and case["playback_equals_baseline"]
     (out / "result.json").write_text(json.dumps(receipt, indent=2) + "\n")
     print(out / "result.json", flush=True)

@@ -47,7 +47,10 @@ const char *const kCounters[] = {"callbacks", "callback_put_failed", "callback_a
 const char *const kObservations[] = {"music_risk_refills", "music_pair_refills", "music_order_anomalies", "music_lines_dropped",
 	"music_voice_starts", "music_stale_halves", "music_overwritten_halves", "audio_callbacks_late", "events_dropped",
 	"errors_dropped", "music_refill_us_max", "music_notify_age_us_max", "music_voices_max", "audio_gap_us_max", "device_rate",
-	"device_channels", "device_period_frames"};
+	"device_channels", "device_period_frames",
+	"mixer_voices_max", "mixer_peak_milli", "mixer_post_peak_milli", "mixer_limited_blocks",
+	"mixer_dc_milli_max", "mixer_silent_blocks", "mixer_unfocused_blocks", "dsound_play_dropped",
+	"sound_events_max", "sound_channel_exhausted", "sound_pool_empty"};
 static_assert(sizeof kObservations / sizeof kObservations[0] == PORT_SESSION_OBSERVATIONS, "one name per observation");
 
 struct ErrorGuard
@@ -322,7 +325,7 @@ void PortSessionSummary()
 	// Patch 0187: the music and mixer observations, one fixed-size line of numbers printed just before the summary line, so the
 	// summary stays the last line and keeps its text: anything that reads it reads the same line as before, and a reader that
 	// does not know the audio-obs line skips it.
-	char obs[768];
+	char obs[1536];
 	int usedObs = 0;
 	for (int i = 0; i < PORT_SESSION_OBSERVATIONS; ++i)
 	{
@@ -333,4 +336,23 @@ void PortSessionSummary()
 	}
 	Line("audio-obs", obs);
 	Line("summary", text);
+}
+
+void PortSessionAudioLevelSummary()
+{
+	if (!PortSessionEnabled()) return;
+	PortSessionLog(PORT_SESSION_AUDIO, false,
+		"level_exit voices_max=%u peak_milli=%u post_peak_milli=%u limited_blocks=%u dc_milli_max=%u "
+		"silent_blocks=%u unfocused_blocks=%u play_dropped=%u sound_events_max=%u channel_exhausted=%u pool_empty=%u",
+		__atomic_load_n(&gObs[PORT_OBS_MIXER_VOICES_MAX], __ATOMIC_RELAXED),
+		__atomic_load_n(&gObs[PORT_OBS_MIXER_PEAK_MILLI], __ATOMIC_RELAXED),
+		__atomic_load_n(&gObs[PORT_OBS_MIXER_POST_PEAK_MILLI], __ATOMIC_RELAXED),
+		__atomic_load_n(&gObs[PORT_OBS_MIXER_LIMITED_BLOCKS], __ATOMIC_RELAXED),
+		__atomic_load_n(&gObs[PORT_OBS_MIXER_DC_MILLI_MAX], __ATOMIC_RELAXED),
+		__atomic_load_n(&gObs[PORT_OBS_MIXER_SILENT_BLOCKS], __ATOMIC_RELAXED),
+		__atomic_load_n(&gObs[PORT_OBS_MIXER_UNFOCUSED_BLOCKS], __ATOMIC_RELAXED),
+		__atomic_load_n(&gObs[PORT_OBS_DSOUND_PLAY_DROPPED], __ATOMIC_RELAXED),
+		__atomic_load_n(&gObs[PORT_OBS_SOUND_EVENTS_MAX], __ATOMIC_RELAXED),
+		__atomic_load_n(&gObs[PORT_OBS_SOUND_CHANNEL_EXHAUSTED], __ATOMIC_RELAXED),
+		__atomic_load_n(&gObs[PORT_OBS_SOUND_POOL_EMPTY], __ATOMIC_RELAXED));
 }

@@ -122,18 +122,18 @@ def _reap_owned_command(process):
     """Make both bounded stop attempts on this exact Popen child, even after errors."""
     try:
         process.terminate()
-    except BaseException:
+    except Exception:
         pass
     try:
         process.wait(timeout=2)
-    except BaseException:
+    except Exception:
         try:
             process.kill()
-        except BaseException:
+        except Exception:
             pass
         try:
             process.wait(timeout=2)
-        except BaseException:
+        except Exception:
             raise GateError("command cleanup unverified") from None
     require(process.returncode is not None, "command cleanup unverified")
 
@@ -975,8 +975,8 @@ class RealBackend:
                     if len(hashes) == 1:
                         row["sha256"] = hashes[0].lower().decode("ascii")
                         row["status"] = "match" if row["sha256"] == wanted else "mismatch"
-            except (GateError, OSError, ValueError, KeyError, TypeError):
-                pass
+            except (GateError, OSError, ValueError, KeyError, TypeError) as error:
+                row["error"] = f"{type(error).__name__}: {error}"
             rows.append(row)
         report = {"complete": all(row["status"] == "match" for row in rows), "files": rows}
         if not best_effort:

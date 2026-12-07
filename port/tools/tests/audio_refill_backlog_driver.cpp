@@ -106,6 +106,7 @@ int main(int argc, char **argv)
     const bool detect = getenv("FIXTURE_ORDER_DETECT") != nullptr;
     diagnosticsEnabled = PortSessionEnabled();
     device = Make<Sound>();
+    gMixer.ceSoftClip = 0; // DC-constant half-tag driver: bypass CE master-bus DC-blocking HPF
     InitMusicStream();
 #ifdef CE_VERSION
     fixtureExpectStreamGuard = sCeStreamLockReady;

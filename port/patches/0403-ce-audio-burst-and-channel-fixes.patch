@@ -1,0 +1,197 @@
+--- a/pcsoundmanager.cpp
++++ b/pcsoundmanager.cpp
+@@ -673,8 +673,10 @@
+ 	extern bool PortRecording();
+-	const bool ceAudio = PortCeLayer() && (!PortRecording() || (PortCeRecordFeaturesAllowed && PortCeRecordFeaturesAllowed()));
++	const bool ceAudio = PortCeLayer() && !PortRecording();
+ 	const int bytesPerSample = ceAudio ? (GetSampleBits() / 8) : 2;
++	const int rawBufBytes = CLIPARAMS.mSoundRate == 1 ? (((s->mWavSize + 3) / 4) * 2)
++		: (CLIPARAMS.mSoundRate == 2 ? ((s->mWavSize + 7) / 8) : s->mWavSize);
+ 	const int bufBytes = ceAudio
+-		? (CLIPARAMS.mSoundRate == 1 ? ((s->mWavSize + 1) / 2) : (CLIPARAMS.mSoundRate == 2 ? ((s->mWavSize + 7) / 8) : s->mWavSize))
++		? (s->mWavSize <= 0 ? 0 : ((CLIPARAMS.mSoundRate == 1 || CLIPARAMS.mSoundRate == 2) && rawBufBytes < 4 ? 4 : rawBufBytes))
+ 		: s->mWavSize;
+ 	int		fromsample = ((int) ((event->mStartPoint+event->mTime) * GetSampleRate())) * bytesPerSample;
+ 	if (ceAudio && fromsample < 0)
+@@ -709,7 +711,16 @@
+ #endif
+ 
+ 	if (fromsample>=tosample) // Nothing to do!
++	{
++#ifdef CE_VERSION
++		if (ceAudio)
++		{
++			event->mChannel = -1;
++			event->mPlaying = FALSE;
++		}
++#endif
+ 		return;
++	}
+ 
+ 	if ((s->mDSBuffer != NULL) && (s->mWavSize))
+ 	{
+@@ -723,7 +734,11 @@
+ 
+ #ifdef CE_VERSION
+ 		if (!mDS)
++		{
++			if (ceAudio)
++				event->mChannel = -1;
+ 			return;
++		}
+ #endif
+ 		if (SUCCEEDED(mDS->DuplicateSoundBuffer(s->mDSBuffer,&mDSBuffer[channel])))
+ 		{
+@@ -754,8 +769,21 @@
+ 			event->mPlaying=true;
+ 		}
+ 		else
++		{
+ 			SAFE_RELEASE(mDSBuffer[channel]);
++#ifdef CE_VERSION
++			if (ceAudio)
++				event->mChannel = -1;
++#endif
++		}
+ 	}
++#ifdef CE_VERSION
++	else if (ceAudio)
++	{
++		event->mChannel = -1;
++		event->mPlaying = FALSE;
++	}
++#endif
+ }
+ 
+ 
+@@ -884,6 +912,15 @@
+ 			}
+ 		}
+ 	}
++#ifdef CE_VERSION
++	else
++	{
++		extern bool PortCeLayer();
++		extern bool PortRecording();
++		if (PortCeLayer() && !PortRecording() && event->mChannel >= 0)
++			event->mChannel = -1;
++	}
++#endif
+ }
+ 
+ //---------------------------------------------------------------------------
+--- a/SoundManager.cpp
++++ b/SoundManager.cpp
+@@ -14,6 +14,9 @@
+ 
+ #include <stdio.h>
+ #include <string.h>
++#ifdef CE_VERSION
++#include "../platform/common/portlog.h"
++#endif
+ 
+ CEffect *CEffect::mFirstEffect=NULL;
+ 
+@@ -625,6 +628,12 @@
+ 
+ 	if (!s)
+ 	{
++#ifdef CE_VERSION
++		extern bool PortCeLayer();
++		extern bool PortRecording();
++		if (PortCeLayer() && !PortRecording())
++			PortSessionObserve(PORT_OBS_SOUND_POOL_EMPTY);
++#endif
+ 		TRACE("Warning : out of sound events!\n");	// retail calls the empty trace (004e0fbf); Stuart: printf
+ 		return(NULL);
+ 	}
+@@ -693,6 +702,27 @@
+ void CSoundManager::SortEventList()	// FUNCTION: 0x004e1040
+ {
+ 	CSoundEvent *s=mFirstSoundEvent;
++#ifdef CE_VERSION
++	extern bool PortCeLayer();
++	extern bool PortRecording();
++	const bool ceAudio = PortCeLayer() && !PortRecording();
++	int ceEventCount = 0;
++	if (ceAudio)
++	{
++		for (CSoundEvent *c = mFirstSoundEvent; c; c = c->mNextEvent)
++			++ceEventCount;
++		if (ceEventCount > 0)
++			PortSessionObserveMax(PORT_OBS_SOUND_EVENTS_MAX, (unsigned)ceEventCount);
++	}
++	const int ceTotChannels = (SOUND.GetAvailableChannels() * 3) / 4;
++	const bool ceFullSort = ceAudio && ceEventCount > ceTotChannels;
++	int ceSortPasses = ceFullSort ? ceEventCount : 1;
++	bool ceSwapped = true;
++	while (ceSwapped && ceSortPasses-- > 0)
++	{
++		ceSwapped = false;
++		s = mFirstSoundEvent;
++#endif
+ 
+ 	// Priority-sort event list
+ 
+@@ -719,10 +749,18 @@
+ 				n->mPrevEvent=s->mPrevEvent;
+ 				s->mPrevEvent=n;
+ 				n->mNextEvent=s;
++#ifdef CE_VERSION
++				ceSwapped = true;
++				if (ceFullSort)
++					continue;
++#endif
+ 			}
+ 		}
+ 		s=s->mNextEvent;
+ 	}
++#ifdef CE_VERSION
++	}
++#endif
+ 
+ 	// Remove channels from the lower <n> samples
+ 
+@@ -771,6 +809,10 @@
+ 			}
+ 			else
+ 			{
++#ifdef CE_VERSION
++				if (ceAudio)
++					PortSessionObserve(PORT_OBS_SOUND_CHANNEL_EXHAUSTED);
++#endif
+ //				printf("Ran out of free channels at %d\n",i);
+ 				channelsleft=false;
+ 			}
+@@ -1480,7 +1522,16 @@
+ 			if (se->mEndPoint!=-1)
+ 				stoptime=se->mEndPoint;
+ 
++#ifdef CE_VERSION
++			extern bool PortCeLayer();
++			extern bool PortRecording();
++			const bool ceExpired = (PortCeLayer() && !PortRecording())
++				? (se->mStartPoint + se->mTime >= stoptime)
++				: (se->mTime > stoptime);
++			if (((se->mChannel<0) || (se->mEndPoint!=-1)) && (!se->mLooping) && ceExpired)
++#else
+ 			if (((se->mChannel<0) || (se->mEndPoint!=-1)) && (!se->mLooping) && (se->mTime>stoptime))
++#endif
+ 			{
+ 				StopSoundEvent(se);
+ 			}
+--- a/game.cpp
++++ b/game.cpp
+@@ -1644,6 +1644,12 @@
+ #else
+ 
+ 	SOUND.KillAllSamples();
++#ifdef CE_VERSION
++	extern bool PortCeLayer();
++	extern bool PortRecording();
++	if (PortCeLayer() && !PortRecording())
++		PortSessionAudioLevelSummary();
++#endif
+ 
+ 	if (mQuit == QT_USER_QUIT_TO_FRONTEND || mQuit == QT_RESTART_LEVEL || mQuit == QT_USER_QUIT_TO_TITLE_SCREEN)
+ 	{

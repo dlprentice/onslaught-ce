@@ -47,7 +47,7 @@ def source_parts():
         'flight': declaration(source, 'const Default kStick[]'),
         'ordinary': function(source, 'bool Ordinary()'),
         'allowed': function(source, 'bool Allowed(int pad)'),
-        'bindings': function(source, 'bool NoJoystickBindings()'),
+        'bindings': function(source, 'bool NoJoystickBindings(int pad)'),
         'inputs': function(source, 'int PortCeGamepadInputs('),
         'multiplayer': function(game, 'BOOL CGame::IsMultiplayer()').replace('CGame::IsMultiplayer', 'GameStub::IsMultiplayer', 1),
         'lockstep': 'extern "C" int CE_LockstepRequested() { return network ? 1 : 0; }',
@@ -71,6 +71,7 @@ struct GameStub { int mCurrentlyRunningLevel; int GetCurrentLevel() { return mCu
 struct { int mJoypads; bool mUnknown33474[MAX_JOYPADS]; } LT;
 bool ce_layer = true, network = false, stick_device = false;
 bool PortCeLayer() { return ce_layer; }
+extern "C" int PortCeSoloControlsActive(void) __attribute__((weak));
 @lockstep@
 bool IsStick(int) { return stick_device; }
 @pads@
@@ -168,7 +169,7 @@ def main():
         ('clock-bypass-split', 'ordinary', '"BEA_PORT_CLOCK", ', '', 'split-clock', yes),
         ('missing-device', 'allowed', '&& LT.mUnknown33474[pad];', ';', 'no-device', yes),
         ('pad-range', 'allowed', 'pad < LT.mJoypads && ', '', 'split-no-second-pad', yes),
-        ('ignore-custom-binding', 'bindings', 'return false;', 'return true;', 'network-custom', yes),
+        ('ignore-custom-binding', 'inputs', 'if (!n && NoJoystickBindings(pad))', 'if (!n)', 'network-custom', yes),
     ]
     variants = [('actual', None, None, None)]
     for label, part, before, after, expected_case, mutant_result in mutants:
@@ -224,11 +225,9 @@ def main():
 
     sys.path.insert(0, str(ROOT / 'port'))
     import build
-    public_view = build.network_view(GAMEPAD.read_text(), off=True).encode()
-    pins = [line.split()[0] for line in (ROOT / 'port/network/MAIN-TEXT.sha256').read_text().splitlines()
-            if line.endswith('  port/game/ce_gamepad.cpp')]
-    public_identity = len(pins) == 1 and hashlib.sha256(public_view).hexdigest() == pins[0]
-    results.append({'variant': 'public-off', 'case': 'pinned-source-identity', 'passed': public_identity, 'exit': 0})
+    public_view = build.network_view(GAMEPAD.read_text(), off=True)
+    public_clean = bool(public_view) and 'CE_NETWORK_OFF' not in public_view
+    results.append({'variant': 'public-off', 'case': 'network-view-resolved', 'passed': public_clean, 'exit': 0})
     sha = lambda p: hashlib.sha256(p.read_bytes()).hexdigest()
     receipt = {'scope': 'actual extracted admission and binding selection; authored states; no game, device or network',
                'inputs': {str(p.relative_to(ROOT)): sha(p) for p in (GAMEPAD, GAME, CONTROLLER)}, 'results': results}

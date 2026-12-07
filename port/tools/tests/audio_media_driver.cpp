@@ -55,7 +55,22 @@ static void FeedFrames(unsigned n){
  mediaInCallback=true;Feed(nullptr,gMixer.stream,(int)n*4,(int)n*4);mediaInCallback=false;
  captured.insert(captured.end(),submitted.begin(),submitted.end());
 }
-static void Expect(unsigned start,unsigned n,short value){for(unsigned i=start*2;i<(start+n)*2;++i)Check(captured.at(i)==value,"actual mixed PCM matches authored lifecycle");}
+static float expectDcIn=0.0f,expectDcOut=0.0f;
+static void Expect(unsigned start,unsigned n,short value){
+ if(start==0){expectDcIn=0.0f;expectDcOut=0.0f;}
+ for(unsigned f=start;f<start+n;++f){
+  short want=value;
+  if(gMixer.ceSoftClip){
+   float x=(float)value/32768.0f;
+   float y=x-expectDcIn+0.9978f*expectDcOut;
+   if(std::fabs(y)<1e-20f)y=0.0f;
+   expectDcIn=x;expectDcOut=y;
+   want=(short)lrintf(y*32767.0f);
+  }
+  const int tol=gMixer.ceSoftClip?1:0;
+  Check(std::abs((int)captured.at(f*2)-(int)want)<=tol&&std::abs((int)captured.at(f*2+1)-(int)want)<=tol,"actual mixed PCM matches authored lifecycle");
+ }
+}
 #ifndef AUDIO_MEDIA_BASELINE
 static void EpochBoundary(){Check(lockDepth==0,"SDL queue sampled outside mixer mutex");SDL_LockMutex(gMixer.lock);++gMixer.streamGeneration;SDL_UnlockMutex(gMixer.lock);mediaQueueHook=nullptr;}
 #endif

@@ -69,9 +69,21 @@ enum PortSessionObservation {
 	PORT_OBS_DEVICE_RATE,				// the granted device's sample rate
 	PORT_OBS_DEVICE_CHANNELS,			// the granted device's channel count
 	PORT_OBS_DEVICE_PERIOD_FRAMES,		// the granted device's buffer size in frames
+	PORT_OBS_MIXER_VOICES_MAX,			// peak concurrent mixer voices across all roles
+	PORT_OBS_MIXER_PEAK_MILLI,			// peak pre-limiter mix amplitude * 1000
+	PORT_OBS_MIXER_POST_PEAK_MILLI,		// peak post-limiter output amplitude * 1000
+	PORT_OBS_MIXER_LIMITED_BLOCKS,		// mix blocks where the CE peak limiter engaged
+	PORT_OBS_MIXER_DC_MILLI_MAX,		// max abs post-mix block DC mean * 1000
+	PORT_OBS_MIXER_SILENT_BLOCKS,		// mix blocks with active voices that output all zeros
+	PORT_OBS_MIXER_UNFOCUSED_BLOCKS,	// mix blocks rendered while window audio was unfocused
+	PORT_OBS_DSOUND_PLAY_DROPPED,		// Play() calls dropped at the kMaxVoices cap
+	PORT_OBS_SOUND_EVENTS_MAX,			// peak concurrent CSoundManager events
+	PORT_OBS_SOUND_CHANNEL_EXHAUSTED,	// CSoundManager channel allocations that found no free channel
+	PORT_OBS_SOUND_POOL_EMPTY,			// CSoundManager 256-slot event pool returned NULL
 	PORT_SESSION_OBSERVATIONS };
 void PortSessionObserve(PortSessionObservation which, unsigned amount = 1);
 void PortSessionObserveMax(PortSessionObservation which, unsigned value);
+void PortSessionAudioLevelSummary();
 void PortSessionAudioError(const char *error);
 void PortSessionPulse(unsigned frame);
 // One-off inventories for problem reports (inventory.cpp): every display, input and audio playback device, and the
