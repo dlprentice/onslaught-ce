@@ -92,7 +92,7 @@ void CDropship::Shutdown()	// FUNCTION: 0x00447100
 }
 
 //******************************************************************************************
-// STAND-IN, in the accessor style of the guides (inline-budget rule, README): IsDying, GetDoorState (all thirteen
+// STAND-IN (inline-budget), in the accessor style of the guides (inline-budget rule, README): IsDying, GetDoorState (all thirteen
 // reads), GetUnitData, GetCurrentOrientation, GetRenderThing and GetYawDelta stand for the real accesses. They are free
 // inline sites in the budget's divisor, which keeps SpawnThrusterDust out of line in both thruster loops as retail has it
 // (004472b2, 004473f9). Measured on Move (shape / instructions / bytes): any one site can be a direct read, but whole
@@ -407,7 +407,7 @@ FVector CDropship::GetAnchor()	// FUNCTION: 0x00447bb0
 // Nothing grounded near the anchor, and every occupancy cell under it marked free (retail returns FALSE on a clear
 // bit, 00447f19). The near test is retail's: the comparison's flag plus 25 is never zero, so any grounded unit within
 // the search radius blocks.
-// STAND-INS: the anchor reference stands for retail keeping &mAnchor in ebp from the start (00447d5b; reading mAnchor
+// STAND-IN (scheduling): the anchor reference stands for retail keeping &mAnchor in ebp from the start (00447d5b; reading mAnchor
 // directly is 8/50/179). The squared distance is written out on a local (retail squares Y before X, 00447de3, which
 // MagnitudeXYSq() does not: 8/8/15), and this unit's own radius product is bracketed, which calls its GetRadius before
 // the other's (00447df9; unbracketed 0/16/19).

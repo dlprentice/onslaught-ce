@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
 """The port's mod layer (port/platform/common/mods.cpp, with ce.cpp's ce.ini reader) on the host, through
-port/tools/mods_driver.cpp, and port/tools/mods.py's packing. Generated fixtures only (no game, retail file, device or
+port/tools/tests/mods_driver.cpp, and port/tools/mods.py's packing. Generated fixtures only (no game, retail file, device or
 network), except the one control below. Then mutants: each removes one guard from a copy of mods.cpp and must make a named
 test fail.
 
@@ -113,7 +113,7 @@ def _shared_objects(cc, cxx, ce_version, defines, sanitize):
              str(PORT / "platform/common/ce.cpp"), "-o", str(ce_o)],
             [cxx, "-std=gnu++17", "-O1", "-Wall", "-Wextra", "-Werror", *sanitizers, *define, "-c",
              "-I", str(PORT / "platform/common"), "-I", str(PORT / "updater"),
-             str(PORT / "tools/mods_driver.cpp"), "-o", str(drv_o)],
+             str(PORT / "tools/tests/mods_driver.cpp"), "-o", str(drv_o)],
         ]
         for step in steps:
             r = subprocess.run(step, capture_output=True, text=True, timeout=120, preexec_fn=no_core)
@@ -1082,17 +1082,113 @@ class ModsTests(unittest.TestCase):
                 self.assertIn(f"a adds {name}", err)
 
     def test_a_level_archive_the_game_has_is_replaced_like_any_file(self):
-        # An archive the game has stays a replacement under the rules every file has (block structure, size, hash): only the
-        # archives a mod ADDS are walked, because there is no shipped copy to trust.
+        # An archive the game has stays a replacement (replaces, never adds), while still being structurally validated
+        # with retail inline-mesh runtime IDs permitted (whereas an added archive restricts inline IDs to 20000..29999).
         (self.f.game / "data/resources").mkdir(parents=True, exist_ok=True)
         (self.f.game / LEVEL_ARCHIVE).write_bytes(b"original")
-        plain = mods.pack(b"not a level archive")
-        self.f.mod("r", {LEVEL_ARCHIVE: plain})
+        chunks = level_chunks(level=888)
+        mesh_i = [t for t, _ in chunks].index(b"MESH")
+        chunks[mesh_i] = (b"MESH", inline_mesh(runtime_id=42))
+        valid = level_archive(chunks)
+        self.f.mod("r", {LEVEL_ARCHIVE: valid})
         self.f.enable("r")
         out, err = self.run_driver(["active", "open " + LEVEL_ARCHIVE])
-        self.assertEqual(out, ["ACTIVE 1 -", digest(plain)], err)
+        self.assertEqual(out, ["ACTIVE 1 -", digest(valid)], err)
         self.assertIn("r replaces " + LEVEL_ARCHIVE, err)
         self.assertNotIn("adds", err)
+
+    def test_replaced_level_archive_is_validated_and_allows_retail_mesh_ids(self):
+        # Replaced retail level archives (e.g. 100_res_PC.aya or 888_res_PC.aya) must pass kMaxArchive,
+        # kMaxArchiveUnpacked, and CheckLevelArchive, relaxing only the 20000..29999 inline-mesh runtime-ID
+        # restriction so retail-derived mods remain valid while corrupt/oversized replacements are refused.
+        retail = "data/resources/100_res_PC.aya"
+        (self.f.game / "data/resources").mkdir(parents=True, exist_ok=True)
+        (self.f.game / retail).write_bytes(b"original")
+        (self.f.game / LEVEL_ARCHIVE).write_bytes(b"original")
+
+        # 1) Corrupt replaced level archives (truncated chunk stream AND chunk-framed non-LVLR payload) are refused.
+        for target in (retail, LEVEL_ARCHIVE):
+            with self.subTest("corrupt-truncated:" + target):
+                shutil.rmtree(self.f.user / "mods", ignore_errors=True)
+                self.f.mod("bad", {target: mods.pack(b"not a level archive")})
+                self.f.enable("bad")
+                out, err = self.run_driver(["active"])
+                self.assertEqual(out, ["ACTIVE 0 -"], err)
+                self.assertRefused(err, "a level archive chunk that runs past the end of the stream")
+            with self.subTest("corrupt-tag:" + target):
+                shutil.rmtree(self.f.user / "mods", ignore_errors=True)
+                self.f.mod("badtag", {target: mods.pack(chunk(b"XXXX", b""))})
+                self.f.enable("badtag")
+                out, err = self.run_driver(["active"])
+                self.assertEqual(out, ["ACTIVE 0 -"], err)
+                self.assertRefused(err, "a level archive chunk with a tag a level archive does not hold")
+            with self.subTest("corrupt-header:" + target):
+                shutil.rmtree(self.f.user / "mods", ignore_errors=True)
+                self.f.mod("badhdr", {target: mods.pack(chunk(b"TEXT", b""))})
+                self.f.enable("badhdr")
+                out, err = self.run_driver(["active"])
+                self.assertEqual(out, ["ACTIVE 0 -"], err)
+                self.assertRefused(err, "does not start with LVLR 103")
+
+        # 2) Replaced archive with >16 TEXT frames (buffer overflow payload) is refused.
+        shutil.rmtree(self.f.user / "mods", ignore_errors=True)
+        chunks_bad_tex = level_chunks(level=100)
+        tex_i = [t for t, _ in chunks_bad_tex].index(b"TEXT")
+        chunks_bad_tex[tex_i] = (b"TEXT", sized_texture(564, 17))
+        self.f.mod("badtex", {retail: level_archive(chunks_bad_tex)})
+        self.f.enable("badtex")
+        out, err = self.run_driver(["active"])
+        self.assertEqual(out, ["ACTIVE 0 -"], err)
+        self.assertRefused(err, "more than 16 frames")
+
+        # 3) Replaced archive larger than 8 MiB packed is refused before unpacking.
+        shutil.rmtree(self.f.user / "mods", ignore_errors=True)
+        self.f.mod("big", {retail: b"\x00" * ((8 << 20) + 1)})
+        self.f.enable("big")
+        out, err = self.run_driver(["active"])
+        self.assertEqual(out, ["ACTIVE 0 -"], err)
+        self.assertRefused(err, "a replaced level archive larger than 8 MiB")
+
+        # 4) Valid replaced retail archive carrying retail inline-mesh runtime IDs (< 20000) and a chained mesh is admitted.
+        shutil.rmtree(self.f.user / "mods", ignore_errors=True)
+        chunks_ok = level_chunks(level=100)
+        mesh_i = [t for t, _ in chunks_ok].index(b"MESH")
+        chunks_ok[mesh_i] = (b"MESH", inline_mesh(inline_chain(2, ids=[43]), runtime_id=42))
+        ok_data = level_archive(chunks_ok)
+        self.f.mod("ok", {retail: ok_data})
+        self.f.enable("ok")
+        out, err = self.run_driver(["active", "open " + retail])
+        self.assertEqual(out, ["ACTIVE 1 -", digest(ok_data)], err)
+        self.assertIn("ok replaces " + retail, err)
+
+        # 5) Duplicate chained runtime IDs are still refused on replaced archives even with retail IDs allowed.
+        shutil.rmtree(self.f.user / "mods", ignore_errors=True)
+        chunks_dup = level_chunks(level=100)
+        mesh_i = [t for t, _ in chunks_dup].index(b"MESH")
+        chunks_dup[mesh_i] = (b"MESH", inline_mesh(inline_chain(2, ids=[42]), runtime_id=42))
+        self.f.mod("dup", {retail: level_archive(chunks_dup)})
+        self.f.enable("dup")
+        out, err = self.run_driver(["active"])
+        self.assertEqual(out, ["ACTIVE 0 -"], err)
+        self.assertRefused(err, "another mesh of the chain has")
+
+        # 6) Upper runtime-ID bound (> 29999, including -1 / 0xFFFFFFFF unset sentinel) is still enforced on replaced archives.
+        for label, payload in (
+            ("root-sentinel", inline_mesh(runtime_id=-1)),
+            ("root-above-range", inline_mesh(runtime_id=30000)),
+            ("chained-sentinel", inline_mesh(inline_chain(2, ids=[-1]), runtime_id=42)),
+            ("chained-above-range", inline_mesh(inline_chain(2, ids=[30000]), runtime_id=42)),
+        ):
+            with self.subTest(label):
+                shutil.rmtree(self.f.user / "mods", ignore_errors=True)
+                chunks_hi = level_chunks(level=100)
+                mesh_i = [t for t, _ in chunks_hi].index(b"MESH")
+                chunks_hi[mesh_i] = (b"MESH", payload)
+                self.f.mod("badid", {retail: level_archive(chunks_hi)})
+                self.f.enable("badid")
+                out, err = self.run_driver(["active"])
+                self.assertEqual(out, ["ACTIVE 0 -"], err)
+                self.assertRefused(err, "outside 0 to 29999")
 
     def test_added_level_archive_structure_is_checked(self):
         w = level_wres
@@ -1957,6 +2053,20 @@ class ModsTests(unittest.TestCase):
                 self.assertEqual(out, ["ACTIVE 0 -"], err)
                 self.assertRefused(err, words)
                 reached.update(line[line.index("an inline mesh"):] for line in err.splitlines() if "refused a:" in line and "an inline mesh" in line)
+        with self.subTest("replaced archive chained mesh with runtime id 30000"):
+            retail = "data/resources/100_res_PC.aya"
+            (self.f.game / "data/resources").mkdir(parents=True, exist_ok=True)
+            (self.f.game / retail).write_bytes(b"original")
+            chunks_hi = level_chunks(level=100)
+            mesh_i = [t for t, _ in chunks_hi].index(b"MESH")
+            chunks_hi[mesh_i] = (b"MESH", inline_mesh(inline_chain(2, ids=[30000]), runtime_id=42))
+            shutil.rmtree(self.f.user / "mods", ignore_errors=True)
+            self.f.mod("a", {retail: level_archive(chunks_hi)})
+            self.f.enable("a")
+            out, err = self.run_driver(["active"])
+            self.assertEqual(out, ["ACTIVE 0 -"], err)
+            self.assertRefused(err, "has a runtime id outside 0 to 29999")
+            reached.update(line[line.index("an inline mesh"):] for line in err.splitlines() if "refused a:" in line and "an inline mesh" in line)
         self.assertEqual(sorted(set(re.findall(r'"(an inline mesh[^"]*)"', walk)) - reached), [], "refusals of the walk no case reached")
 
     def test_the_cache_rules_hold_for_every_combination_of_static_flags_words_counts_and_links(self):
@@ -2126,6 +2236,26 @@ class ModsTests(unittest.TestCase):
         sys.stderr.write(f"\n{archives} shipped archives that hold an inline mesh ({meshes} meshes with their chains) pass the whole walk with runtime ids of the added range\n")
         if len(shipped_archives()) == 66:		# the Steam edition: the numbers are a fact about the shipped data
             self.assertEqual((archives, meshes), (53, 139))
+
+    @unittest.skipUnless(shipped_archives(), "no installed game (BEA_GAME_DIR): the shipped level archives were NOT exercised")
+    def test_every_shipped_level_archive_passes_as_a_replaced_archive(self):
+        # Every unmodified retail archive offered as a replacement (hasGameFile=true) must pass CheckLevelArchive
+        # with allowRetailMeshIds=true on the default production build (no PORT_MODS_TEST_ANY_LEVEL).
+        archives = shipped_archives()
+        (self.f.game / "data/resources").mkdir(parents=True, exist_ok=True)
+        passed = 0
+        for path in archives:
+            name = f"data/resources/{path.name}"
+            with self.subTest(path.name[:3]):
+                (self.f.game / name).write_bytes(b"original")
+                shutil.rmtree(self.f.user / "mods", ignore_errors=True)
+                self.f.mod("shipped", {name: path.read_bytes()})
+                self.f.enable("shipped")
+                out, err = self.run_driver(["active", "has " + name])
+                self.assertEqual(out, ["ACTIVE 1 -", "HAS 1"], err)
+                self.assertIn(f"shipped replaces {name}", err)
+                passed += 1
+        self.assertEqual(passed, len(archives))
 
     @unittest.skipUnless(shipped_meshes(), "no installed game (BEA_GAME_DIR): the shipped loose meshes were NOT exercised")
     def test_every_shipped_loose_mesh_is_admitted_as_an_inline_mesh(self):
@@ -2403,6 +2533,7 @@ class ModsTests(unittest.TestCase):
         secret.write_bytes(b"new")
 
         def swap():
+            time.sleep(0.05)
             (d / SND).unlink()
             (d / SND).symlink_to(secret)
             p = d / "data/other.bin"
@@ -2426,7 +2557,7 @@ class ModsTests(unittest.TestCase):
         unsafe = "can no longer be opened safely"
         cases = {
             "rewritten": (lambda p: p.write_bytes(b"world body, edited"), changed),
-            "same size, other bytes": (lambda p: p.write_bytes(b"WORLD BODY"), changed),
+            "same size, other bytes": (lambda p: (time.sleep(0.05), p.write_bytes(b"WORLD BODY")), changed),
             "chmod only": (lambda p: (time.sleep(0.05), os.chmod(p, 0o600)), changed),
             "hard link added": (lambda p: os.link(p, p.with_name("backup.wrd")), unsafe),
             "replaced by a link": (lambda p: (p.unlink(), p.symlink_to(secret)), self.link_reason),
@@ -2481,6 +2612,7 @@ class ModsTests(unittest.TestCase):
         d = self.f.mod("held", {SND: b"good"})
         self.f.enable("held")
         def mutate():
+            time.sleep(0.05)
             (d / SND).write_bytes(b"evil")  # the same inode, after PortModOpenRead returned
         out, err = self.run_driver(["hold " + SND, "held-write", "!between", "held-read", "open " + SND],
                                    between=mutate)
@@ -2791,6 +2923,18 @@ MUTANTS = [
     ("added archive not walked", "if (archive)\n\t\t\tif (const char *bad = CheckLevelArchive(unpacked, archiveLevel))",
      "if (false)\n\t\t\t\tif (const char *bad = CheckLevelArchive(unpacked, archiveLevel))",
      "test_added_level_archive_structure_is_checked"),
+    ("replaced archive not walked", "if (replacedArchive)\n\t\t\tif (const char *bad = CheckLevelArchive(unpacked, replacedLevel, true))",
+     "if (false)\n\t\t\tif (const char *bad = CheckLevelArchive(unpacked, replacedLevel, true))",
+     "test_replaced_level_archive_is_validated_and_allows_retail_mesh_ids"),
+    ("replaced archive size bound dropped", "if (replacedArchive && e.size > kMaxArchive)",
+     "if (false)",
+     "test_replaced_level_archive_is_validated_and_allows_retail_mesh_ids"),
+    ("replaced archive retail chained mesh id relaxation dropped", "if (allowRetailMeshIds)\n\t\t\trefused = id > 29999;",
+     "if (false && allowRetailMeshIds)\n\t\t\trefused = id > 29999;",
+     "test_replaced_level_archive_is_validated_and_allows_retail_mesh_ids"),
+    ("replaced archive chained upper id bound dropped", "if (allowRetailMeshIds)\n\t\t\trefused = id > 29999;",
+     "if (allowRetailMeshIds)\n\t\t\trefused = false;",
+     "test_replaced_level_archive_is_validated_and_allows_retail_mesh_ids"),
     ("LVLR version unchecked", "|| size != 4 || Le32(p) != 103))",
      "|| size != 4))",
      "test_added_level_archive_structure_is_checked"),

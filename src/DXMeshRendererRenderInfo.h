@@ -1,4 +1,4 @@
-// STAND-IN: private copy of current renderinfo.h, used only by DXMeshRenderer.cpp.
+// STAND-IN (operand-order): private copy of current renderinfo.h, used only by DXMeshRenderer.cpp.
 // The sole implementation addition is SetMatrix; current member names, layout and ABI are preserved.
 // A free-helper/current-math port failed (38/408/7086); ownership and the math changes need separate reproduction.
 // This differing class definition is a pinned-build concession, not a claim of standard ODR portability.
@@ -144,7 +144,7 @@ public:
 	FVector			GetBillboardX() { return mBillboardX; }
 	FVector			GetBillboardZ() { return mBillboardZ; }
 #endif
-	// STAND-IN: retain the actual owner/reference shape of the measured full matrix publication.
+	// STAND-IN (compiler-ids): retain the actual owner/reference shape of the measured full matrix publication.
 	void SetMatrix(SINT n, const D3DMATRIX &m) { mMatrices[n] = *(const SRenderMatrix *)&m; }
 	void			GetWorld(D3DMATRIX *m) { *(SRenderMatrix *)m = mWorld; }				// Stuart's (DXEngine.cpp)
 	void			GetView(D3DMATRIX *m) { *(SRenderMatrix *)m = mView; }

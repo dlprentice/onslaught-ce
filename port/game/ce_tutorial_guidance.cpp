@@ -294,17 +294,6 @@ void DodgeFallback(char *out, int size, bool timingKnown, const char *timing)
 	else snprintf(out, size, "Ground dodge: fully strafe one way, then the other. Timing varies.");
 }
 
-// "left stick left or right" from "left stick left" and "left stick right"; otherwise the two names with "or" between them.
-void PadEither(const char *left, const char *right, char *out, int size)
-{
-	const char *l = strrchr(left, ' '), *r = strrchr(right, ' ');
-	if (l && r && DirectionOrNumber(l + 1) && DirectionOrNumber(r + 1) &&
-		l - left == r - right && !strncmp(left, right, (size_t)(l - left)))
-		snprintf(out, size, "%s or %s", left, r + 1);
-	else
-		snprintf(out, size, "%s or %s", left, right);
-}
-
 // The gamepad button that is the Dodge Button, named as the other pad inputs are, for the player's own pad: only a gamepad has one,
 // and only while the button is not bound to a control of the player's own.
 bool DodgeButtonName(CDXBitmapFont *font, char *out, int size)

@@ -3,7 +3,7 @@
 //////////////////////////////////////////////////////////////////////
 
 #include "common.h"	// FUNCTION: 0x00418be0 init:ZERO_FVECTOR
-class CInterpolatedCamera;class IController;class CControllableCamera;class CMovieCamera;class CViewPointCamera;class CPanCamera;class CMonitor;class CCamera;class CThing3rdPersonCamera;	// STAND-IN (end-stage RTTI order): retail's ??_R4 order implies these type records were created in this order (an unidentified header mention); found by an RTTI-order search
+class CInterpolatedCamera;class IController;class CControllableCamera;class CMovieCamera;class CViewPointCamera;class CPanCamera;class CMonitor;class CCamera;class CThing3rdPersonCamera;	// STAND-IN (rtti-order): retail's ??_R4 order implies these type records were created in this order (an unidentified header mention); found by an RTTI-order search
 #include "Camera.h"	// FUNCTION: 0x00418c00 init:ID_FMATRIX
 #include "thing.h"	// FUNCTION: 0x004190c0 ?GetOldOrientation@CCamera@@UAE?AVFMatrix@@XZ
 #include "BattleEngine.h"	// FUNCTION: 0x004190e0 ?GetOldZoom@CCamera@@UAE?BMXZ

@@ -120,7 +120,7 @@ void	__stdcall BinkFree(void *mem)	// FUNCTION: 0x005412b0
 }
 
 //******************************************************************************************
-// the pending Open's name, empty until one is pending. STAND-IN (type): retail initializes it dynamically here, its
+// the pending Open's name, empty until one is pending. STAND-IN (compiler-ids): retail initializes it dynamically here, its
 // initializer (005412d0, .CRT$XCU slot 626) clearing the first character; the real string type is unknown.
 static struct SPendingName
 {
@@ -225,7 +225,7 @@ void	CDXFrontEndVideo::InitVideo()	// FUNCTION: 0x00541430
 		mHeight >>= 1;
 	CONSOLE.FatalError(mWidth >= 128, 197, -1);
 
-	// STAND-IN (layout): `goto retry` restarts the loop at its top test, as retail does (5415e4..54162b). A do/while with a retry
+	// STAND-IN (control-flow): `goto retry` restarts the loop at its top test, as retail does (5415e4..54162b). A do/while with a retry
 	// flag is 40 bytes off, `for (;;)` with a test of i 77, `i = -1` in the loop 68 and a while loop 73.
 retry:
 	for (i = 0; i < 2; i++)
@@ -385,7 +385,7 @@ bool	CDXFrontEndVideo::Render(float x, float y, float z, float xscale, float ysc
 		if (mFadeAlpha != 255)
 			mFadeAlpha += 17;
 
-		// STAND-IN (order; review F 2026-10-15): the fade read between the two size reads; reading both sizes first loses
+		// STAND-IN (operand-order): the fade read between the two size reads; reading both sizes first loses
 		// 00541790.
 		U32		bink_width = mBink->Width;
 		DWORD	fade = mFadeAlpha;
@@ -415,7 +415,7 @@ bool	CDXFrontEndVideo::Render(float x, float y, float z, float xscale, float ysc
 
 	float	w = width * xscale;
 	float	h = height * yscale;
-	switch (centred)	// STAND-IN (layout; review F 2026-10-15): `if (centred)` loses 00541790
+	switch (centred)	// STAND-IN (control-flow): `if (centred)` loses 00541790
 	{
 	case TRUE:
 		x -= w * 0.5f;

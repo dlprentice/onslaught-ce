@@ -29,7 +29,7 @@ CMechAI::CMechAI(CUnit *unit, CInitThing *init) : CUnitAI(unit, init)	// FUNCTIO
 //******************************************************************************************
 // Near miss: retail gives the two turn matrices their own slots in a frame 0x20 bytes larger, builds the second one's
 // rows out of line (004a0647) and normalises in X, Y, Z order (004a053a); this build shares one slot.
-void CMechAI::Unknown9(CEvent *event)	// FUNCTION: 0x004a0450
+void CMechAI::Fight(CEvent *event)	// FUNCTION: 0x004a0450
 {
 	if (mForUnit->IsDying())
 		return;
@@ -40,7 +40,7 @@ void CMechAI::Unknown9(CEvent *event)	// FUNCTION: 0x004a0450
 
 	if (mTarget.ToRead())
 	{
-		SINT	band = mForUnit->Unknown4fb670(mTarget.ToRead());
+		SINT	band = mForUnit->CompareTargetRange(mTarget.ToRead());
 		if (!mTargetInReach)
 			band = 1;
 		switch (band)
@@ -89,7 +89,7 @@ void CMechAI::Unknown9(CEvent *event)	// FUNCTION: 0x004a0450
 		swept = TRUE;
 	}
 
-	float	delay = Unknown3();
+	float	delay = FireAtTarget();
 	if (swept)
 		delay = 0;
 	EVENT_MANAGER.AddEvent(3000, this, EVENT_MANAGER.GetTime() + delay, START_OF_FRAME, NULL, (CScheduledEvent *)event);

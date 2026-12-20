@@ -71,7 +71,7 @@ def snapshot(out):
              "port/network/compatibility.h", "port/platform/linux/files.cpp", "port/platform/linux/paths.cpp",
              "port/platform/linux/handles.h", "port/platform/linux/mmio.cpp", "port/platform/common/crtfile.cpp",
              "port/platform/common/ce.cpp", "port/platform/common/platform.h", "port/platform/windows/files.cpp",
-             "port/d3dx/src/texture.cpp", "port/patches/0082-compatibility-hooks.patch", "port/platform/common/portlog.h",
+             "port/d3dx/src/texture.cpp", "port/platform/common/portlog.h",
              "port/platform/common/mods.h"]	# files.cpp includes the mod layer's header
     names += [str(p.relative_to(ROOT)) for p in sorted((ROOT / "port/updater").glob("*.h"))]
     for name in names:
@@ -80,11 +80,9 @@ def snapshot(out):
         shutil.copyfile(ROOT / name, target)
     callers = out / "callers"
     callers.mkdir()
-    for name in ("ltshell.cpp", "console.cpp", "game.cpp", "tweak.cpp", "DebugLog.cpp", "FEPOptions.cpp"):
-        shutil.copyfile(ROOT / "src" / name, callers / name)
-    patch = (product / "port/patches/0082-compatibility-hooks.patch").read_text()
-    execute(["patch", "--batch", "--fuzz=0", "-p1", "-d", str(callers), "-i",
-             str(product / "port/patches/0082-compatibility-hooks.patch")], out, "raw-patch")
+    caller_texts = build.patched_text(("ltshell.cpp", "console.cpp", "game.cpp", "tweak.cpp", "DebugLog.cpp", "FEPOptions.cpp"), only=("0082", "0204"))
+    for name, text in caller_texts.items():
+        (callers / name).write_text(text, encoding="latin-1")
     stubs = out / "stubs"
     stubs.mkdir()
     (stubs / "common.h").write_text('#pragma once\n#include <windows.h>\n#include <strings.h>\nusing SINT = int;\n'

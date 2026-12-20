@@ -633,7 +633,7 @@ void	CDXTexture::DumpInterestingTextures()	// FUNCTION: 0x00558870
 }
 
 //******************************************************************************************
-// STAND-IN (labelled 2026-10-15; origin not recorded): the projection's near depth read through a file-local
+// STAND-IN (inline-budget): the projection's near depth read through a file-local
 // inline with a named float. Written plainly (`ENGINE.GetNearZ() * ENGINE.GetFarZ()`, or a named local in Activate):
 // Activate 14/14/27 by score, and GetTexture (00558690) and Select (005593a0) lose their matches. Original: unknown.
 static inline float NearDepth(CEngine& engine)

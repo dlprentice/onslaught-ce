@@ -54,7 +54,7 @@ enum EGameState { GAME_STATE_STARTING, GAME_STATE_PLAYING };
 enum EControlType { CONTROL_GAME_MENU };
 enum { MEMTYPE_CAMERA = 1, QT_USER_QUIT_TO_FRONTEND = 1, QT_RESTART_LEVEL, QT_QUIT_TO_FRONTEND,
        QT_USER_QUIT_TO_TITLE_SCREEN, QT_QUIT_TIMEOUT, QT_QUIT_TO_SYSTEM };
-enum { DIK_F5 = 63, DIK_F6 = 64, KEY_EVENT_UP = 100, KEY_EVENT_DOWN = 101 };
+enum { DIK_F5 = 63, DIK_F6 = 64 };
 
 static unsigned gChecks = 0, gFailures = 0;
 static void Check(bool cond, const char *msg) {
@@ -113,7 +113,8 @@ class CController {
     void RelinquishControl() { target = nullptr; }
 };
 using CCONTROLLER = CController;
-using pKeyTrapper = bool (*)(WORD, int);
+enum KeyEventType { KEY_EVENT_DOWN, KEY_EVENT_UP, KEY_EVENT_CHAR, KEY_EVENT_MOUSE, KEY_EVENT_UNKNOWN4 };
+using pKeyTrapper = bool (*)(WORD, KeyEventType);
 struct { pKeyTrapper trap = nullptr; pKeyTrapper GetKeytrap() { return trap; } void SetKeytrap(pKeyTrapper p) { trap = p; } } LT;
 class CCareer {
   public:
@@ -286,7 +287,7 @@ void EditorStartView() {}
 void ProjectLabel(const char *file, char *out, size_t cap) { std::snprintf(out, cap, "%s", file ? file : ""); }
 static void EditorCameraUpdate(float) {}
 static bool EditorRay(float, float, float, CeEditorPoint *) { return false; }
-bool EditorTrap(WORD, int) { return true; }
+bool EditorTrap(WORD, KeyEventType) { return true; }
 #include "editor-lifecycle.private.inc"
 
 static void ResetAll() {
@@ -749,7 +750,7 @@ def main() -> int:
         if banned in code_only:
             raise ValueError(f'ce_editor.cpp must not call Win32 {banned} directly (use CeEditorLevelInstalledInDir)')
     start = source.index('struct EditorGameAccess : CGame')
-    end = source.index('bool EditorTrap(WORD key, int event);', start) + len('bool EditorTrap(WORD key, int event);')
+    end = source.index(';', source.index('bool EditorTrap(', start)) + 1
     (out / 'editor-declarations.private.inc').write_text(source[start:end] + '\n')
 
     names = (

@@ -13,7 +13,7 @@
 // FUNCTION: 0x004163e0 init:ID_FMATRIX
 
 //******************************************************************************************
-void CBomberAI::Unknown8(CEvent *event)	// FUNCTION: 0x004164b0
+void CBomberAI::FollowWaypoints(CEvent *event)	// FUNCTION: 0x004164b0
 {
 	if (mWaypoint.ToRead())
 	{
@@ -23,23 +23,23 @@ void CBomberAI::Unknown8(CEvent *event)	// FUNCTION: 0x004164b0
 			FVector	d = mWaypoint->GetPos() - mForUnit->GetPos();
 			if (d.MagnitudeXY() < 4.0f)
 				mWaypoint = ((CWaypoint *)mWaypoint.ToRead())->mNext.ToRead();
-			Unknown3();
+			FireAtTarget();
 		}
 		EVENT_MANAGER.AddEvent(3001, this, EVENT_MANAGER.GetTime() + 1.0f, START_OF_FRAME, NULL, (CScheduledEvent *)event);
 	}
 	else
-		Unknown6();
+		StartFighting();
 }
 
 //******************************************************************************************
-// STAND-IN (order): the heading is a double (narrowed to AngleDifference's float): retail loads the current yaw before it
+// STAND-IN (operand-order): the heading is a double (narrowed to AngleDifference's float): retail loads the current yaw before it
 // computes the heading and keeps the heading in memory for AngleDifference (00416638..004166a6); a float local did the
 // reverse (83 bytes off).
-void CBomberAI::Unknown9(CEvent *event)	// FUNCTION: 0x00416590
+void CBomberAI::Fight(CEvent *event)	// FUNCTION: 0x00416590
 {
 	if ((!mAIMode) || (mForUnit->IsDying()))
 		return;
-	Unknown3();
+	FireAtTarget();
 
 	CUnit	*target = mTarget.ToRead();
 	if (target)
@@ -51,7 +51,7 @@ void CBomberAI::Unknown9(CEvent *event)	// FUNCTION: 0x00416590
 			mRun = TRUE;
 		else if (distance > 5.0f)
 		{
-			double	yaw = d.Azimuth();	// STAND-IN (order), see above
+			double	yaw = d.Azimuth();	// STAND-IN (operand-order), see above
 			if ((float)fabs(AngleDifference(yaw, current.mYaw)) > PI / 2)
 				mRun = FALSE;
 		}
@@ -65,7 +65,7 @@ void CBomberAI::Unknown9(CEvent *event)	// FUNCTION: 0x00416590
 	}
 	else
 	{
-		if (Unknown5())
+		if (StartFollowingWaypoints())
 			return;
 		mForUnit->Stop();
 	}
@@ -73,10 +73,10 @@ void CBomberAI::Unknown9(CEvent *event)	// FUNCTION: 0x00416590
 }
 
 //******************************************************************************************
-float CBomberAI::Unknown3()	// FUNCTION: 0x00416790
+float CBomberAI::FireAtTarget()	// FUNCTION: 0x00416790
 {
 	float	delay = GAME.FloatRandom() + 0.5f;
-	Unknown4();
+	UpdateTarget();
 	CUnit	*target = mTarget.ToRead();
 	if (target)
 	{

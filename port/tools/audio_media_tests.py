@@ -13,9 +13,12 @@ import re
 import resource
 import shutil
 import subprocess
+import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'port'))
+import build as ce_build  # noqa: E402
 
 
 def function(text, signature):
@@ -39,7 +42,7 @@ def main():
     receipt = {'scope': __doc__, 'commands': [], 'cases': [], 'pins': {}, 'pcm_comparisons': []}
     for name in ('port/dsound/dsound.cpp', 'port/bink/bink.cpp', 'port/platform/common/portlog.h',
                  'port/tools/tests/audio_media_driver.cpp', 'port/tools/tests/audio_refill_driver.cpp',
-                 'port/tools/tests/audio_media_baseline.patch', 'port/tools/audio_media_tests.py'):
+                 'port/tools/audio_media_tests.py'):
         receipt['pins'][name] = sha(ROOT / name)
 
     def run(command, label, cwd=ROOT, expected=0, reason='', variables=None):
@@ -54,15 +57,9 @@ def main():
         return r
 
     try:
-        music = out / 'music'; music.mkdir()
-        shutil.copyfile(ROOT / 'src/PCMusicStream.cpp', music / 'PCMusicStream.cpp')
-        for patch in sorted((ROOT / 'port/patches').glob('*.patch')):
-            parts = [p for p in re.split(r'(?=^--- a/)', patch.read_text(), flags=re.M) if p.startswith('--- a/PCMusicStream.cpp\n')]
-            if parts:
-                receipt['pins']['patch/' + patch.name] = sha(patch)
-                r = subprocess.run(['patch', '--batch', '--fuzz=0', '-p1'], cwd=music, input=''.join(parts), capture_output=True, text=True, timeout=10)
-                if r.returncode: raise RuntimeError(r.stdout + r.stderr)
-        music_code = re.sub(r'^#include[^\n]*\n', '', (music / 'PCMusicStream.cpp').read_text(), flags=re.M)
+        receipt['pins'].update(ce_build.overlay_file_sha256(['PCMusicStream.cpp']))
+        music_text = ce_build.patched_text(['PCMusicStream.cpp'])['PCMusicStream.cpp']
+        music_code = re.sub(r'^#include[^\n]*\n', '', music_text, flags=re.M)
         session = function((ROOT / 'port/platform/common/portlog.cpp').read_text(), 'bool PortSessionEnabled()')
         admission = function((ROOT / 'port/platform/common/ce.cpp').read_text(), 'bool PortCeLayer()')
         bink_source = (ROOT / 'port/bink/bink.cpp').read_text()

@@ -17,7 +17,7 @@
 
 // File-local copies of maths.h's FMatrix * FMatrix and FMatrix * FVector for the fire point below (a labelled stand-in;
 // names ours). MulMM brackets the first product of row 0's middle component; MulMV leaves row 0's Y product
-// unbracketed. With maths.h's bodies (the copies written plainly give the same code) Unknown9 differs; see its comment.
+// unbracketed. With maths.h's bodies (the copies written plainly give the same code) Fight differs; see its comment.
 static inline FMatrix MulMM(const FMatrix &a, const FMatrix &m)
 {
 	return FMatrix(
@@ -34,13 +34,13 @@ static inline FMatrix MulMM(const FMatrix &a, const FMatrix &m)
 static inline FVector MulMV(const FMatrix &a, const FVector &v) { return FVector((a.Row[0].X * v.X) + a.Row[0].Y * v.Y + (a.Row[0].Z * v.Z), (a.Row[1].X * v.X) + (a.Row[1].Y * v.Y) + (a.Row[1].Z * v.Z), (a.Row[2].X * v.X) + (a.Row[2].Y * v.Y) + (a.Row[2].Z * v.Z)); }
 
 //******************************************************************************************
-// The aim yaw starts at 0 before Unknown3 and keeps it without a target: retail stores the 0 in a frame slot before
+// The aim yaw starts at 0 before FireAtTarget and keeps it without a target: retail stores the 0 in a frame slot before
 // the call (0047aaec) and loads it at the join (0047ab4d). Assigned in an else from a variable known to hold 0, the
 // constant is propagated and loaded from a 0.0 constant instead. sweep shares the slot later (0047ac16, 0047ac8e).
 // The pitch matrix is constructed from its angles: the constructor expands, and inside it the rows' vector
 // constructor iterator and MakeRotationF are called out of line (0047ad00, 0047ad12), as nested sites of a small
 // budget. Declared first and rotated with MakeRotationF, both expand at top level.
-// STAND-IN (a labelled explicit concession, 2026-10-03; listed in the README
+// STAND-IN (inline-budget): explicit compiler stand-in
 // under "Matches and steps that rely on a labelled stand-in"). What: the fire point multiplies through MulMM and MulMV
 // above, file-local copies of maths.h's matrix products: MulMM brackets `(a.Row[0].X * m.Row[0].Y)`, the first product
 // of row 0's middle component, and MulMV leaves row 0's `a.Row[0].Y * v.Y` unbracketed. Why: retail sums row 0's middle
@@ -50,13 +50,13 @@ static inline FVector MulMV(const FMatrix &a, const FVector &v) { return FVector
 // emit no code; they add or remove IL nodes. The same two edits in maths.h match this function but lose 16 (the M*M
 // bracket alone) to 68 other matches, so the products are copied here. Concession: the copies and the bracket
 // placement are ours; Stuart's maths.h is lost, so the original spelling is unknown.
-void CGillMHeadAI::Unknown9(CEvent *event)	// FUNCTION: 0x0047aad0
+void CGillMHeadAI::Fight(CEvent *event)	// FUNCTION: 0x0047aad0
 {
 	if (mForUnit->IsDying())
 		return;
 
 	float	yaw = 0;
-	Unknown3();
+	FireAtTarget();
 	if (mTarget.ToRead())
 	{
 		FVector	aim;
@@ -97,13 +97,13 @@ void CGillMHeadAI::Unknown9(CEvent *event)	// FUNCTION: 0x0047aad0
 }
 
 //******************************************************************************************
-float CGillMHeadAI::Unknown3()	// FUNCTION: 0x0047afc0
+float CGillMHeadAI::FireAtTarget()	// FUNCTION: 0x0047afc0
 {
 	float	delay = 0.5f;
-	Unknown4();
+	UpdateTarget();
 	if ((mTarget.ToRead()) && (MAP.GetWaterLevel() > mForUnit->GetPos().Z))
 	{
-		mForUnit->Unknown4fb840(mTarget.ToRead());
+		mForUnit->SelectWeaponForTarget(mTarget.ToRead());
 		mForUnit->Unknown86();
 		mTarget->GetTargetablePos(&mAimPos);
 		FMatrix	&ori = mForUnit->GetOrientation();
@@ -115,25 +115,25 @@ float CGillMHeadAI::Unknown3()	// FUNCTION: 0x0047afc0
 }
 
 //******************************************************************************************
-void CGillMHeadAI::Unknown4()	// FUNCTION: 0x0047b090
+void CGillMHeadAI::UpdateTarget()	// FUNCTION: 0x0047b090
 {
 	if ((mTarget.ToRead()) && (mTarget->IsDying()))
 		mTarget = NULL;
 	if ((mTarget.ToRead()) && (mUnknown10))
 	{
-		mForUnit->Unknown4fb840(mTarget.ToRead());
-		mTargetInReach = mForUnit->Unknown4fb5a0(mTarget.ToRead());
+		mForUnit->SelectWeaponForTarget(mTarget.ToRead());
+		mTargetInReach = mForUnit->IsTargetInReach(mTarget.ToRead());
 		if (mTargetInReach)
 			mCanFireAtTarget = mForUnit->CanFireAt(mTarget.ToRead(), FALSE);
 		else
 			mCanFireAtTarget = 0;
 		return;
 	}
-	Unknown11();
+	ChooseTarget();
 }
 
 //******************************************************************************************
-CUnit *CGillMHeadAI::Unknown11()	// FUNCTION: 0x0047b100
+CUnit *CGillMHeadAI::ChooseTarget()	// FUNCTION: 0x0047b100
 {
 	mCanFireAtTarget = 0;
 	mTargetInReach = 0;
@@ -157,7 +157,7 @@ CUnit *CGillMHeadAI::Unknown11()	// FUNCTION: 0x0047b100
 			unit = (CUnit *)thing;
 		else
 			continue;
-		if ((!unit) || (!mForUnit->IsTargetAlligence(unit->GetAllegiance())) || (!mForUnit->Unknown4fb3d0(unit)))
+		if ((!unit) || (!mForUnit->IsTargetAlligence(unit->GetAllegiance())) || (!mForUnit->CanTargetUnit(unit)))
 			continue;
 		CUnitData	*data = mForUnit->mUnitData;
 		float	range = (1.0f - unit->GetStealth() / 100.0f) * data->mMaxTargetRange;
@@ -206,7 +206,7 @@ CUnit *CGillMHeadAI::Unknown11()	// FUNCTION: 0x0047b100
 		if (!((float)fabs(angle) < PI / 4))
 			continue;
 
-		mForUnit->Unknown4fb840(unit);
+		mForUnit->SelectWeaponForTarget(unit);
 		float	distance = sqrtf(distanceSq);
 		if ((mForUnit->GetMinRange(unit->GetPos()) <= distance) && (!(mForUnit->GetMaxRange(unit->GetPos()) < distance)))
 			best = unit;
@@ -215,7 +215,7 @@ CUnit *CGillMHeadAI::Unknown11()	// FUNCTION: 0x0047b100
 	if (best)
 	{
 		Unknown4ffdd0(best, FALSE);
-		mForUnit->Unknown4fb840(mTarget.ToRead());
+		mForUnit->SelectWeaponForTarget(mTarget.ToRead());
 		mUnknown10 = 0;
 		return mTarget.ToRead();
 	}

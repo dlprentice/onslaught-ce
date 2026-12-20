@@ -17,6 +17,7 @@ each block to the page.
 """
 import argparse
 import hashlib
+import os
 import re
 import sys
 import unicodedata
@@ -44,10 +45,16 @@ PUNCTUATION = {"\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"', "\u20
 
 
 def find_source():
+    env = os.environ.get("BEA_TOOLKIT")
+    if env:
+        for candidate in (Path(env) / "lore", Path(env)):
+            if (candidate / ARTICLES[0][0]).is_file():
+                return candidate
     for base in (ROOT, *ROOT.parents):
-        candidate = base.parent / "Onslaught-Career-Editor/lore"
-        if (candidate / ARTICLES[0][0]).is_file():
-            return candidate
+        for name in ("onslaught-toolkit", "Onslaught-Career-Editor"):
+            candidate = base.parent / name / "lore"
+            if (candidate / ARTICLES[0][0]).is_file():
+                return candidate
     return None
 
 

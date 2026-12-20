@@ -162,25 +162,22 @@ CONTROLS = [   # (patch, marker of the guarded added line, the file the finding 
 ]
 
 
-def mirror_with(out, patches=None, below=None):
-    """A scratch mirror under OUT (premirror.scratch_mirror); PATCHES, a folder, stands in for port/patches in its patch loop."""
-    if patches is None:
-        return premirror.scratch_mirror(out, below)
-    real = subprocess.run
+def unbrace_overlay(text, marker):
+    """Remove the enclosing { ... } around the line containing MARKER in an overlay file (control mutant)."""
+    lines = text.splitlines(keepends=True)
+    hit = next((i for i, l in enumerate(lines) if marker in l), None)
+    if hit is None:
+        return None
+    open_i = next((i for i in range(hit - 1, -1, -1) if lines[i].strip() == "{"), None)
+    close_i = next((i for i in range(hit + 1, len(lines)) if lines[i].strip() == "}"), None)
+    if open_i is None or close_i is None:
+        return None
+    return "".join(lines[:open_i] + lines[open_i + 1:close_i] + lines[close_i + 1:])
 
-    def run(cmd, *args, **kwargs):
-        if cmd and cmd[0] == "patch":
-            cmd = list(cmd)
-            cmd[cmd.index("-i") + 1] = str(Path(patches) / Path(cmd[cmd.index("-i") + 1]).name)
-        return real(cmd, *args, **kwargs)
 
-    view = types.SimpleNamespace(**{k: getattr(subprocess, k) for k in dir(subprocess) if not k.startswith("_")})
-    view.run = run
-    saved, premirror.subprocess = premirror.subprocess, view
-    try:
-        return premirror.scratch_mirror(out, below)
-    finally:
-        premirror.subprocess = saved
+def mirror_with(out, below=None):
+    """A scratch mirror under OUT (premirror.scratch_mirror)."""
+    return premirror.scratch_mirror(out, below)
 
 
 def main():
@@ -224,22 +221,17 @@ def main():
                 failures += 1
         if not a.no_controls:
             for patch, marker, where in CONTROLS:
-                text = (PORT / "patches" / patch).read_text(encoding="latin-1")
-                mutant = unbrace(text, marker)
+                rel = Path(where).relative_to("src").as_posix()
+                mirror = work / ("control-" + patch[:4]) / "src"
+                shutil.rmtree(mirror.parent, ignore_errors=True)
+                shutil.copytree(patched.parent, mirror.parent)
+                target_file = mirror / rel
+                mutant = unbrace_overlay(target_file.read_text(encoding="latin-1"), marker)
                 if mutant is None:
-                    print(f"FAIL control {patch}: the line with {marker} is not inside an added braced body")
+                    print(f"FAIL control {patch}: the line with {marker} is not inside a braced body in {where}")
                     failures += 1
                     continue
-                queue = work / ("queue-" + patch[:4])
-                shutil.rmtree(queue, ignore_errors=True)
-                shutil.copytree(PORT / "patches", queue)
-                (queue / patch).write_text(mutant, encoding="latin-1")
-                try:
-                    mirror = mirror_with(work / ("control-" + patch[:4]), patches=queue)
-                except SystemExit as e:
-                    print(f"FAIL control {patch}: the unbraced queue does not apply ({str(e).splitlines()[0]})")
-                    failures += 1
-                    continue
+                target_file.write_text(mutant, encoding="latin-1")
                 keys, _, _, _ = compile_all(mirror, "linux", FLAVOURS["linux-public"][1], a.j)
                 got = findings(base["linux"], keys)
                 ok = len(got) == 1 and got[0][0] == where and got[0][3] == 1

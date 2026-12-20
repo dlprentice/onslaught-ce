@@ -436,7 +436,7 @@ static inline void	SetPitch(D3DLOCKED_RECT &lr, INT pitch) { lr.Pitch = pitch; }
 // before y1, so the column offset takes y0's home and py y1's (0048efc3, 0048ef8c). The colour-map arm sets pBits
 // before the pitch, which gives retail's prologue (x1 loaded with x0 before the pushes, 0048ef07, and the rect in
 // eax/ecx/edx).
-// STAND-IN (operand rank, no code): the arm stores the pitch through SetPitch, a file-local inline, so lr.Pitch's field
+// STAND-IN (operand-order): the arm stores the pitch through SetPitch, a file-local inline, so lr.Pitch's field
 // symbol is first named there, after py, and outranks it: retail multiplies the pitch copy by py in memory (imul
 // eax,[py], 0048efdc). With `lr.Pitch = 0x400` written in the arm the field symbol is numbered before py and py is
 // loaded and multiplied by the pitch instead (4/4 shape/instructions). The helper emits the same store. Original
@@ -511,6 +511,6 @@ void	CLandscapeTexture::Refresh()
 }
 
 #include "mathsconst.h"	// the maths constant's include, where retail's initializer falls (placement evidence)	// FUNCTION: 0x0048f1c0 init:ZERO_FVECTOR
-// STAND-IN (link layout): retail's 56 unreferenced .bss bytes at the end of this object; no code in the specimen addresses them (an
+// STAND-IN (link-layout): retail's 56 unreferenced .bss bytes at the end of this object; no code in the specimen addresses them (an
 // end-stage concession, applied 2026-10-16; sized from the data-event alignment measurement).
 char gLinkBss_LandscapeTexture[56] = { 0 };

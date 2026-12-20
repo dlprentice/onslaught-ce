@@ -143,7 +143,7 @@ int	COggFileRead::Decode(BYTE *dest, UINT size)	// FUNCTION: 0x00524180
 
 	// A guard and then the condition: the nested test Stuart writes (his BattleEngine.cpp:1002 and IsStandingOnAMoveingObject), so
 	// natural; a single `if (mState == 2)` loses 00524180. The `goto resume` into the decode loops is the decoder's coroutine step
-	// and stays a STAND-IN (layout).
+	// and stays a STAND-IN (control-flow).
 	if (mState)
 	{
 		if (mState == 2)

@@ -6,8 +6,8 @@ the match's small decisions (port/game/ce_cmdrules.h: which marches hold on arri
 
     python3 port/tools/ce_cmdorders_tests.py [--cxx g++]
 
-Two drivers are compiled with the host compiler against the three headers and must say PASS (port/tools/ce_cmdorders_driver.cpp and
-port/tools/ce_cmdgroup_driver.cpp). Then each mutant below, one changed line of one header, is compiled the same way and the driver must FAIL:
+Two drivers are compiled with the host compiler against the three headers and must say PASS (port/tools/tests/ce_cmdorders_driver.cpp and
+port/tools/tests/ce_cmdgroup_driver.cpp). Then each mutant below, one changed line of one header, is compiled the same way and the driver must FAIL:
 a rule no check holds would let its mutant pass. A mutant whose line is not in the header once, or that does not compile, fails this suite too
 (the list has gone stale). No game data, device or network is used."""
 import argparse
@@ -18,7 +18,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 HEADERS = ("ce_cmdsel.h", "ce_cmdoutcome.h", "ce_cmdgroup.h", "ce_cmdrules.h")
-DRIVERS = {"orders": ROOT / "port/tools/ce_cmdorders_driver.cpp", "group": ROOT / "port/tools/ce_cmdgroup_driver.cpp"}
+DRIVERS = {"orders": ROOT / "port/tools/tests/ce_cmdorders_driver.cpp", "group": ROOT / "port/tools/tests/ce_cmdgroup_driver.cpp"}
 
 # (name, header, the line as it is, the line as the mutant has it, the driver that must notice)
 MUTANTS = (
@@ -217,7 +217,7 @@ def main():
         else:
             print(f"PASS mutant: {name} is caught")
     # the player's text, and the lint's own control: a pipe or a bracketed key slipped into a note must be found
-    sources = {name: (ROOT / "port/game" / name).read_text() for name in ("ce_cmdmap.cpp", "ce_commander.cpp")}
+    sources = {"ce_cmdmap.cpp": "\n".join((ROOT / "port/game" / n).read_text() for n in ("ce_cmdmap.cpp", "ce_cmdmap_terrain.cpp", "ce_cmdmap_orders.cpp", "ce_cmdmap_ui.cpp")), "ce_commander.cpp": (ROOT / "port/game/ce_commander.cpp").read_text()}
     problems, read = text_lint(sources)
     print(f"{'PASS' if not problems and read >= 40 else 'FAIL'} the player's text holds none of the characters the small face lacks ({read} strings read)")
     for p in problems:

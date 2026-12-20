@@ -24,7 +24,7 @@ sys.path.insert(0, str(ROOT / "port"))
 import build  # noqa: E402
 TESTS = ROOT / "port/tools/tests"
 MUSIC = ROOT / "port/game/ce_music.cpp"
-PATCH = ROOT / "port/patches/0103-ce-music-playlist.patch"
+BLOCK_ID = "0103"
 FENCES = ("BEA_PORT_CLOCK", "BEA_PORT_TAPE", "BEA_PORT_PROBES", "BEA_PORT_RECORD", "BEA_PORT_PILOT", "BEA_PORT_AUTOPILOT",
           "BEA_NET_HOST", "BEA_NET_JOIN")
 SANITIZE = ["-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-fno-omit-frame-pointer"]
@@ -53,24 +53,9 @@ def mirror_text(name):
 
 def patched(out, names, skip=()):
     """The mirror's copies of names with every port patch's section for them applied in the build's order, at fuzz 0."""
-    for name in names:
-        (out / name).write_bytes(mirror_text(name))
-    for patch in sorted((ROOT / "port/patches").glob("*.patch")):
-        if patch.name in skip:
-            continue
-        text = (out.parent / "0103.patch").read_text(encoding="latin1") if patch == PATCH and (out.parent / "0103.patch").exists() \
-            else patch.read_text(encoding="latin1")
-        parts = sections(text)
-        for name in names:
-            if name in parts:
-                (out / "section.patch").write_text(parts[name], encoding="latin1")
-                r = subprocess.run(["patch", "--batch", "--fuzz=0", "-p1", "-i", "section.patch"], cwd=out,
-                                   capture_output=True, text=True, timeout=10, preexec_fn=no_core)
-                if r.returncode or "fuzz" in r.stdout.lower():
-                    raise AssertionError(f"{patch.name} {name}: {r.stdout}{r.stderr}")
-    # The text a public build compiles: the music playlist does not depend on the network, whose hooks (build.network_view) are out.
-    for name in names:
-        (out / name).write_bytes(build.network_view((out / name).read_bytes().decode("latin-1"), off=True).encode("latin-1"))
+    texts = build.patched_text(names, skip=skip, network=False)
+    for name, text in texts.items():
+        (out / name).write_text(text, encoding="latin1")
 
 
 def ogg(channels=2, rate=44100):
@@ -105,9 +90,9 @@ class MusicTests(unittest.TestCase):
         game.mkdir(parents=True)
         common.mkdir(parents=True)
         (folder / "updater").mkdir()
-        if patch_text is not None:
-            (folder / "0103.patch").write_text(patch_text, encoding="latin1")
         patched(game, ["Music.cpp", "PCMusic.cpp"])
+        if patch_text is not None:
+            (game / "PCMusic.cpp").write_text(patch_text, encoding="latin1")
         (game / "music.h").write_bytes((ROOT / "src/music.h").read_bytes())
         for name in ("common.h", "console.h", "career.h", "Career.h", "debuglog.h", "DebugLog.h", "CLIParams.h",
                      "Platform.h", "mathsconst.h", "SoundManager.h"):
@@ -224,7 +209,7 @@ class MusicTests(unittest.TestCase):
 
     def test_mutants_are_caught(self):
         source = MUSIC.read_text()
-        patch = PATCH.read_text()
+        patch = build.patched_text(["PCMusic.cpp"], network=False)["PCMusic.cpp"]
         mutants = [
             # (name, file, old, new, the case that must fail)
             ("no-tape-fence", "music", '"BEA_PORT_TAPE", "BEA_PORT_PROBES"', '"BEA_UNUSED", "BEA_PORT_PROBES"', ("fenced", {"BEA_PORT_TAPE": "1", "BEA_PORT_CE_LAYER": "1"})),
@@ -244,9 +229,9 @@ class MusicTests(unittest.TestCase):
              ("linear", None)),
             ("no-header-check", "scan", "return p[11] == 2 && rate == 44100;", "return p[11] != 0xff && rate != 1;", ("linear", None)),
             ("path-unbounded", "scan", "(size_t)len > kTrackPath", "(size_t)len > kTrackPath + 1", ("long", None)),
-            ("no-device-swap", "patch", "+\tfilename = PortCeMusicPlay(filename, mSelection);\n", "+\t(void)mSelection;\n", ("linear", None)),
-            ("end-unhandled", "patch", "+\tif (GetMusicStreamFinished() && PortCeMusicTrackEnded())\n+\t\treturn FALSE;\n",
-             "+\tif (GetMusicStreamFinished() && PortCeMusicTrackEnded())\n+\t\t;\n", ("single", None)),
+            ("no-device-swap", "patch", "\tfilename = PortCeMusicPlay(filename, mSelection);\n", "\t(void)mSelection;\n", ("linear", None)),
+            ("end-unhandled", "patch", "\tif (GetMusicStreamFinished() && PortCeMusicTrackEnded())\n\t\treturn FALSE;\n",
+             "\tif (GetMusicStreamFinished() && PortCeMusicTrackEnded())\n\t\t;\n", ("single", None)),
         ]
         scan = (ROOT / "port/platform/common/ce_music_scan.cpp").read_text()
         caught = []

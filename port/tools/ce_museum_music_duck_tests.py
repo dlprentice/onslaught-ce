@@ -18,7 +18,9 @@ ROOT = Path(__file__).resolve().parents[2]
 GAME = ROOT / "port/game"
 HEADER = GAME / "ce_museum_music_duck.h"
 CINEMA = GAME / "ce_museum_cinema.inc"
-PATCH = ROOT / "port/patches/0258-ce-museum-music-duck.patch"
+sys.path.insert(0, str(ROOT / "port"))
+import build as ce_build  # noqa: E402
+BLOCK_ID = "0258"
 
 DRIVER = r"""
 #include "ce_museum_music_duck.h"
@@ -138,7 +140,7 @@ def main():
     check("leaving the Museum drops the duck at once", bool(reset) and "Cinema::duck = CeMuseumMusicDuck::Off();" in reset.group(1))
     check("every CinemaClose caller is a film exit (no other path holds the duck)",
           set(re.findall(r"CinemaClose\((\w+(?:::\w+)?)\)", cinema)) <= {"Idle", "Finished", "Missing", "Cinema::Idle"})
-    patch = PATCH.read_text()
+    patch = ce_build.overlay_diff_text(BLOCK_ID)
     added = [line[1:] for line in patch.splitlines() if line.startswith("+") and not line.startswith("+++")]
     check("the patch only touches the music stream's volume", "--- a/PCMusicStream.cpp" in patch and patch.count("--- a/") == 1)
     check("the patch adds the duck to the stream's own volume, clamped at silence",

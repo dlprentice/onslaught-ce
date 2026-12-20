@@ -28,7 +28,7 @@ void CParticleSet::DestroyList()	// FUNCTION: 0x004cbff0
 // A new descriptor of that type, linked in name order; with append, straight after the last one when its name
 // sorts after it. Retail leaves the result unset for an unknown type.
 // Scalar CFloatRef assignments reproduce retail's constructor store/load order; original header wording is unknown.
-// STAND-IN: consumed snapshots of type, append and name, plus accessors
+// STAND-IN (inline-budget): consumed snapshots of type, append and name, plus accessors
 // for real name/next fields, reproduce the retail inline choices without unused padding. All three snapshots are used
 // and all five property sites compute values or addresses used by the original operations. Nothing emits extra code.
 // Stock-equivalent logging: own size 952, budget 1904; the first base-ctor share is 57 (<62), Timeline's 43 (<49),
@@ -331,7 +331,7 @@ void CParticleSet::UnlinkNode(SParticleSetNode *node)	// FUNCTION: 0x004cdbe0
 // FUNCTION: 0x004cce20 ??0CPDTimelineEntry@@QAE@XZ
 #define PARTICLESET_CPP
 //******************************************************************************************
-// STAND-IN (layout): the descriptors' per-particle steps, defined inline HERE rather than in their class bodies.
+// STAND-IN (control-flow): the descriptors' per-particle steps, defined inline HERE rather than in their class bodies.
 // Retail links them as INLINE functions (the inline survivor 0x004014c0; the out-of-line twin of the same `ret 4` body
 // is 0x00452b60): VC6's /OPT:ICF folds the two classes separately (stage-3 link research, link order notes
 // 3b/3c). An inline virtual is emitted where its class's table is, and only this object emits the descriptors' tables

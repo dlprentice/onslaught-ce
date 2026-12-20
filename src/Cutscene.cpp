@@ -410,7 +410,7 @@ void CCutscene::Update()	// FUNCTION: 0x0043f690
 	CRTCutscene	*rt = (CRTCutscene *)mRenderThing;
 	if (mChanged)
 	{
-		rt->Unknown12();
+		rt->Activate();
 		PrepareAnimations();
 		mChanged = FALSE;
 	}

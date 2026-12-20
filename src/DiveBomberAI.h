@@ -10,9 +10,9 @@ class CDiveBomberAI : public CUnitAI
 {
 public:
 	CDiveBomberAI(CUnit *unit, CInitThing *init) : CUnitAI(unit, init) { mMode = 0; mUnknown68 = 0; mUnknown64 = 0; mUnknown6C = 0; }
-	virtual float	Unknown3();						// 3 (00446480)
-	virtual void	Unknown8(CEvent *event);		// 8 (004457d0)
-	virtual void	Unknown9(CEvent *event);		// 9 (00445900)
+	virtual float	FireAtTarget();						// 3 (00446480)
+	virtual void	FollowWaypoints(CEvent *event);		// 8 (004457d0)
+	virtual void	Fight(CEvent *event);		// 9 (00445900)
 			float	Attack();						// 00445ad0: mode 0, a dive at the target
 			float	Unknown445f40();				// 00445f40: mode 1
 			float	Unknown446150();				// 00446150: mode 2

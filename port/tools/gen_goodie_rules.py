@@ -2,16 +2,17 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Writes port/game/ce_goodie_rules.h: how each Goodie is earned, in the words the Goodies pages of Onslaught CE show.
 
-The rules are the Onslaught Toolkit's (its Companion's Careers/GoodieUnlockRequirementService.cs, facts read from the developers' source,
-and Careers/GoodieFacts.cs, how far the evidence for each goes), both public and GPL-3.0 like this repository. This script reads those two
-files, puts each rule in the game's own wording (levels as the level select writes them, "2.11", Goodies by their kind and number as the
-Goodies wall counts them) and writes a table of 233 rows, one for each slot of the game's table, with the SHA-256 of both inputs in the
-header so that the table says what it was made from. Nothing of the original game is read.
+The rules come from the two GPL-3.0 tables in port/tools/goodie_rules/ (GoodieUnlockRequirementService.cs, facts read from the
+developers' source, and GoodieFacts.cs, how far the evidence for each goes, preserved verbatim from the retired Companion in
+onslaught-toolkit@51129bab). This script reads those two files, puts each rule in the game's own wording (levels as the level select
+writes them, "2.11", Goodies by their kind and number as the Goodies wall counts them) and writes a table of 233 rows, one for each slot
+of the game's table, with the SHA-256 of both inputs in the header so that the table says what it was made from. Nothing of the original
+game is read.
 
     python3 port/tools/gen_goodie_rules.py [--source DIR] [--check]
 
---source names the folder holding the two files (default: the Toolkit checkout beside this repository, found as ce_career_view_tests.py
-finds it). --check writes nothing and exits 1 when the committed table differs from what the inputs give.
+--source names the folder holding the two files (default: port/tools/goodie_rules in this repository). --check writes nothing and exits 1
+when the committed table differs from what the inputs give.
 """
 import argparse
 import hashlib
@@ -21,6 +22,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / "port/game/ce_goodie_rules.h"
+DEFAULT_SOURCE = ROOT / "port/tools/goodie_rules"
 FILES = ("GoodieUnlockRequirementService.cs", "GoodieFacts.cs")
 SLOTS = 233                      # the game's own table: slots 0 to 232
 # the wall's kinds: the first slot of each (the same table the Service Record's Goodies page uses)
@@ -28,10 +30,8 @@ KINDS = ((0, "Biography"), (8, "Unit"), (66, "Race Level"), (74, "Extra"), (78, 
 
 
 def find_source():
-    for base in (ROOT, *ROOT.parents):
-        candidate = base.parent / "Onslaught-Career-Editor/companion/OnslaughtToolkit.Godot/Careers"
-        if (candidate / FILES[0]).is_file():
-            return candidate
+    if all((DEFAULT_SOURCE / name).is_file() for name in FILES):
+        return DEFAULT_SOURCE
     return None
 
 
@@ -109,7 +109,7 @@ def main():
     args = ap.parse_args()
     source = Path(args.source) if args.source else find_source()
     if not source:
-        print("the Toolkit's Careers folder was not found: pass --source", file=sys.stderr)
+        print("port/tools/goodie_rules was not found: pass --source", file=sys.stderr)
         return 2
     text = build(source)
     if args.check:

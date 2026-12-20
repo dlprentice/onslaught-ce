@@ -508,7 +508,7 @@ class WorkerHttpTests(unittest.TestCase):
         def pending():
             try:
                 server.poll("guest")
-            except (OSError, http.client.HTTPException):
+            except (OSError, http.client.HTTPException):  # silent-ok: background poll interrupted on server close
                 pass
         thread = threading.Thread(target=pending, daemon=True)
         thread.start()

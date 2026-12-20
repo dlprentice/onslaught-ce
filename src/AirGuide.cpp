@@ -41,7 +41,7 @@ void CAirGuide::Unknown3()	// FUNCTION: 0x00402280
 	{
 		FVector	d = GetDestination() - GetUnit()->GetPos();
 		float	yaw = d.Azimuth();
-		// STAND-IN (ids): d.Z through a const reference, as in CDiveBomberGuide; written `atan2(d.Z, ...)` the function is 6 bytes off.
+		// STAND-IN (compiler-ids): d.Z through a const reference, as in CDiveBomberGuide; written `atan2(d.Z, ...)` the function is 6 bytes off.
 		const float &height = d.Z;
 		float	pitch = (float)atan2(height, d.MagnitudeXY());
 		float	course = GetUnit()->GetVelocity().Azimuth();

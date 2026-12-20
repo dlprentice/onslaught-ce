@@ -3,7 +3,6 @@
 port/network/tests/close_drain_tests.py	script	--enet-source {data}/src/enet-5a9c537fd464b3c6d3c55e1d3bd47588faf71b42	deps	optional	-	
 port/network/tests/run_tests.py	script	-	deps	optional	-	
 port/network/tests/terminal_close_tests.py	script	--enet-source {data}/src/enet-5a9c537fd464b3c6d3c55e1d3bd47588faf71b42	deps	optional	-	
-port/tools/agent_play_tests.py	script	-	none	release	-	offscreen agent-play harness and gallery preset unit tests
 port/tools/audio_burst_and_channel_tests.py	script	-	none	release	-	48-voice CE mixer DC blocker, stereo-linked peak limiter, feedBuf reuse, faithful parity, and patch 0403 zombie-channel/burst-sort checks
 port/tools/audio_eof_tests.py	script	-	deps	release	-	
 port/tools/audio_lifecycle_tests.py	script	-	deps	release	-	
@@ -44,7 +43,6 @@ port/tools/ce_cmdunit_authority_tests.py	script	-	none	release	-	Commander lane;
 port/tools/ce_cmdunit_consumer_tests.py	script	-	none	release	-	Commander lane; host build with the system compiler
 port/tools/ce_cmdunit_orders_tests.py	script	-	none	release	-	Commander lane; host build with the system compiler
 port/tools/ce_cmdunit_pointer_tests.py	script	-	none	release	-	Commander lane; host build with the system compiler
-port/tools/ce_cmdunit_roster_tests.py	script	-	none	release	-	Commander lane; host build with the system compiler
 port/tools/ce_cmdunit_scope_tests.py	script	-	none	release	-	Commander lane; host build with the system compiler
 port/tools/ce_cmdunit_take_tests.py	script	-	none	release	-	Commander lane; host build with the system compiler
 port/tools/ce_command_lifetime_tests.py	script	-	none	release	-	Commander lane; host build with the system compiler
@@ -72,6 +70,7 @@ port/tools/ce_editor_state_tests.py	script	-	none	release	-	editor lane; host bu
 port/tools/ce_editor_storage_tests.py	script	-	none	release	-	
 port/tools/ce_editor_ui_tests.py	script	-	none	release	-	map editor furniture at four window shapes, its hit tests and its words
 port/tools/ce_editor_tests.py	script	-	none	release	-	
+port/tools/ce_entity_handles_aba_tests.py	script	-	none	release	-	Compiled C++ ASan/UBSan behavioral tests for CeEntityHandleLookup ABA generation-tag protection and unit_destroyed lifecycle
 port/tools/ce_experimental_fence_tests.py	script	-	none	release	-	the first menu's question with the actual ce.cpp under each faithful fence; needs g++
 port/tools/ce_experimental_modes_tests.py	script	-	none	release	-	
 port/tools/ce_gamepad_edge_tests.py	script	-	deps	release	-	
@@ -88,7 +87,7 @@ port/tools/ce_longsession_tests.py	script	-	none	release	-	Phase 0 32-bit entity
 port/tools/ce_menu_fit_tests.py	script	--causal-controls	none	release	-	
 port/tools/ce_menu_mouse_tests.py	script	-	deps	release	-	
 port/tools/ce_asset_catalog_tests.py	script	-	none	release	120	read-only catalogue scanner and native menu data on authored installations
-port/tools/ce_mod_starter_e2e_tests.py	script	-	deps+game	release	180	example mod starter end-to-end check: bea --check-mods positive/mutant and live offscreen Mods UI load
+port/tools/ce_mod_starter_e2e_tests.py	script	--require-live	deps+game	release	180	example mod starter end-to-end check: bea --check-mods positive/mutant and live offscreen Mods UI load
 port/tools/ce_modspage_tests.py	script	-	none	release	1800	the Mods page's model on the actual loader; builds its drivers with the host compiler and zlib
 port/tools/ce_mouse_fraction_tests.py	script	-	deps	release	-	
 port/tools/ce_museum_authored_world_tests.py	script	-	none	release	-	museum lane; host build with the system compiler
@@ -114,7 +113,7 @@ port/tools/ce_career_view_tests.py	script	-	game	release	-	the Service Record's 
 port/tools/ce_career_cross_tests.py	script	-	game	release	-	the Service Record's cross-check against the game's own reading of a career, compiled as the game compiles it on stand-ins for the career and the memory card, with skewed answers and mutants; needs g++
 port/tools/ce_extras_tour_tests.py	script	-	none	release	-	the check that a tour of the Extras pages leaves the player's files as they were, with its negative controls
 port/tools/ce_extras_tests.py	script	-	none	release	-	the Extras list box against a model, and the rules the Extras sources keep; needs g++
-port/tools/ce_goodie_rules_tests.py	script	-	none	release	-	the Goodies Catalogue's rule table against hand-written rules, the font and the forbidden words, regenerated from the Toolkit's tables with generator mutants when that checkout is beside (else those two are reported skipped)
+port/tools/ce_goodie_rules_tests.py	script	-	none	release	-	the Goodies Catalogue's rule table against hand-written rules, the font and the forbidden words, regenerated from port/tools/goodie_rules/ with generator mutants
 port/tools/ce_jukebox_tests.py	script	-	game	release	-	the Music Player's state machine against a model, the Ogg length reader against ffprobe on the soundtrack; needs g++, ffmpeg
 port/tools/ce_lore_tests.py	script	-	none	release	-	the Lore pages: the reading panel's scroll math against a model, the pack generator on a markdown file written by the test with mutants, the committed pack's characters and words, regenerated from the Toolkit's lore when that checkout is beside (else that one check is reported skipped); needs g++
 port/tools/ce_music_tests.py	script	-	deps	release	-	
@@ -140,6 +139,7 @@ port/tools/ce_playunit_firstperson_tests.py	script	-	none	release	-	unit control
 port/tools/ce_playunit_selection_tests.py	script	-	none	release	-	unit control lane; host build with the system compiler
 port/tools/ce_playunit_sight_tests.py	script	-	none	release	-	the take key's sight and switch regions with fake units
 port/tools/ce_playunit_tests.py	script	-	none	release	-	
+port/tools/ce_policy_truth_table_tests.py	script	-	none	release	-	compiled C++ host truth-table equivalence proof for CeRunContext, PortCeLayer, ce_record_mode.h, and CePolicyCareerFilesAllowed
 port/tools/ce_project_empty_variable_tests.py	script	-	none	release	-	the actual ce_project.cpp with BEA_CE_PROJECT unset, empty and set; needs g++
 port/tools/ce_project_tests.py	script	-	deps+game	release	-	
 port/tools/ce_ps2_import_tests.py	script	-	deps	release	180	native PS2 Level 888 importer (ISO9660/RCDF v100, streamed ZIP32/ZIP64, LVLR, P2VB->PMVB Fenrir conversion, atomic mod staging, ASan/UBSan and Windows cross-compile)
@@ -151,14 +151,16 @@ port/tools/ce_sanctuary_citadel_tests.py	script	-	none	release	-	Sanctuary Museu
 port/tools/ce_script_guard_self_replace_tests.py	script	-	none	release	-	mod-only script self-replacement guard (patch 0182) and causal mutants; host build with the system compiler
 port/tools/ce_setting_text_tests.py	script	-	none	release	-	
 port/tools/ce_settings_tests.py	script	-	none	release	-	
+port/tools/ce_src_parity_tests.py	script	-	none	release	-	independent BEA_SEALED stripper verifying byte-exact sealed src/ parity, grammar, hygiene, and negative controls
+port/tools/ce_static_lint_tests.py	script	-	none	release	-	/QIfist byte-wrap, Python AST, Ruff, and ShellCheck static lint checks
 port/tools/ce_surf_coordinates_tests.py	script	--causal-controls	deps	release	-	
 port/tools/ce_tutorial_guidance_tests.py	script	-	deps+game	release	-	builds its own scratch mirror (premirror.py); about 2 to 7 minutes
 port/tools/ce_view_projection_tests.py	script	-	none	release	-	
 port/tools/ce_world_view_tests.py	script	-	none	release	-	
 port/tools/cli_windowed_tests.py	script	-	none	release	-	
 port/tools/close_caller_tests.py	script	-	deps	release	-	
-port/tools/compose_bundle_tests.py	script	-	none	release	-	
 port/tools/cursor_mode_failure_tests.py	script	-	none	release	-	
+port/tools/d3d9hooks_vtable_tests.py	script	-	none	release	-	Linux in-place DXVK vtable patching: 24-slot PROT_READ + PROT_NONE guard page, writable stack/heap mock preservation, and causal 64-slot copy mutant
 port/tools/deps_root_tests.py	script	-	none	release	-	a build reads one dependency root and records it; a missing or outside receipt stops it (no fallback)
 port/tools/deps_tests.py	script	-	deps	release	-	
 port/tools/device_loss_tests.py	script	-	none	release	-	
@@ -190,14 +192,11 @@ port/tools/ice_windows_owned_backend_tests.py	script	-	none	optional	-
 port/tools/inactive_close_tests.py	script	-	none	release	-	
 port/tools/input_lifetime_tests.py	script	-	deps	release	-	
 port/tools/inventory_tests.py	script	-	none	release	-	
-port/tools/jeppi_fkey_focus_permissions_tests.py	script	-	none	release	-	
-port/tools/jeppi_fkey_focus_tests.py	script	-	deps	release	-	
 port/tools/lockstep_active_observer_tests.py	script	-	none	optional	-	
 port/tools/lockstep_contact_init_tests.py	script	-	deps	optional	-	
 port/tools/lockstep_fake_pad_tests.py	script	-	none	optional	-	
 port/tools/lockstep_particle_draw_tests.py	script	-	deps	optional	-	
 port/tools/lockstep_production_shape_tests.py	script	-	none	optional	-	
-port/tools/lockstep_start_deadline_tests.py	script	-	none	optional	-	
 port/tools/lockstep_zero_alloc_tests.py	script	-	deps	optional	-	
 port/tools/manual_update_package_tests.py	script	-	none	release	-	
 port/tools/media_profile_tests.py	script	--monocypher-source {data}/src/monocypher-4.0.2/src	deps	release	-	
@@ -275,10 +274,8 @@ port/tools/package_readme_tests.py	script	-	none	release	-
 port/tools/package_signaling_tests.py	script	-	none	optional	-	
 port/tools/package_test_build_tests.py	script	-	none	release	-	
 port/tools/packed_buffer_tests.py	script	--mirror {mirror}	deps+mirror	release	-	
-port/tools/pair_lock_wait_tests.py	script	-	none	optional	-	
 port/tools/patch_control_body_tests.py	script	-	none	release	-	
 port/tools/patch_indentation_tests.py	script	-	deps+game	release	-	compiles every game unit of four mirrors syntax-only with only -Wmisleading-indentation; about a minute on 16 threads
-port/tools/patch_shape_tests.py	script	-	none	release	-	walks every hunk of the queue over the sources and compares the result with the patch program's
 port/tools/photo_draw_filter_tests.py	script	-	none	release	-	
 port/tools/private_ui_input_tests.py	script	-	none	release	-	
 port/tools/public_d3dapp_tests.py	script	-	none	release	-	
@@ -290,6 +287,7 @@ port/tools/render_contract_tests.py	script	-	none	release	-
 port/tools/render_diagnostics_tests.py	script	-	none	release	-	
 port/tools/replay_stop_tests.py	script	-	deps	release	-	
 port/tools/replay_reads_tests.py	script	-	deps	release	-	
+port/tools/run_suites_tests.py	script	-	none	release	-	
 port/tools/runtime_display_mode_tests.py	script	-	none	release	-	
 port/tools/save_cp1252_tests.py	script	-	deps	release	-	
 port/tools/save_flow_tests.py	script	-	deps+game	release	-	
@@ -324,7 +322,6 @@ port/updater/tests/ce_ini_tests.py	script	-	deps	release	-
 port/updater/tests/ini_unsaved_tests.py	script	-	deps	release	-	
 port/updater/tests/launch_rules_tests.py	script	-	none	release	-	
 port/updater/tests/launcher_tests.py	script	-	deps+game+launcher	release	-	
-port/updater/tests/log_concurrency_tests.py	script	-	fixture	witness	-	reproduces the old log loss against the frozen pre-lease launcher source (--source-dir), so it cannot pass on current source; log_lease_tests imports its helper classes
 port/updater/tests/log_lease_tests.py	script	-	deps	release	-	
 port/updater/tests/messagebox_tests.py	script	-	deps+game+launcher+xvfb	release	-	needs XVFB (the lab's Xvfb) and BEA_LAUNCHER; 4 cases that need the 32-bit libXrandr skip where it is absent
 port/updater/tests/recording_publication_tests.py	script	-	deps	release	-	

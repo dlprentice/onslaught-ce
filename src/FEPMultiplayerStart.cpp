@@ -222,7 +222,7 @@ void	CFEPMultiplayerStart::RenderPreCommon(float transition, EFrontEndPage dest)
 // - The column x is a float kept on the FPU (both constants loaded as floats, fst to esp+0x3c at the join, 0051ed29)
 //   that each region stores into a float of its own at its first use (fstp esp+0x10 in the up arrows' block, 0051ed6b;
 //   fst at the merge, 0051ee3a); the pushes and x - 32 read that float (0051ed74, 0051ee4d). Below, that float is the
-//   `(float)dx` conversion temporary (see dx's STAND-IN note); every float spelling tried folds it into x.
+//   `(float)dx` conversion temporary (see dx's STAND-IN (operand-order) note); every float spelling tried folds it into x.
 // - Both arrows' flash scales are one variable, scale. C2's stack-slot packer (0x1074b617) then sees one symbol with
 //   both blocks' four references, packed before x - 32's temporary into the slot of i, total0 and the fistp QWORD
 //   temporaries; its down-arrow part overlaps that temporary, which therefore shares esp+0x14 with cr and float(count)
@@ -358,7 +358,7 @@ void	CFEPMultiplayerStart::Render(float transition, EFrontEndPage dest)
 			continue;
 
 		float	x = (i == 0) ? 162.f : 462.f;
-		// STAND-IN: dx is a double only to steer VC6 into retail's per-region float: retail stores x into a separate float
+		// STAND-IN (operand-order): dx is a double only to steer VC6 into retail's per-region float: retail stores x into a separate float
 		// at its first use in each region (0051ed6b, 0051ee3a) and the pushes and x - 32 read it, which is what `(float)dx`
 		// gives; every float spelling folds that value back into x, and `double x` spills a QWORD where retail's join
 		// spill is a DWORD (0051ed29). Stuart's GPL text never uses double, so the type is compiler-specific; dx's value is

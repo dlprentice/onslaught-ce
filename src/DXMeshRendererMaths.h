@@ -1,4 +1,4 @@
-// STAND-IN: private inline snapshot used only by DXMeshRenderer.cpp.
+// STAND-IN (inline-budget): private inline snapshot used only by DXMeshRenderer.cpp.
 // Derived from src/maths.h at f2fd1503, preserving the original class layouts and ABI names.
 // NormaliseXYZ/YZX, the determinant spelling and the scalar-divide groups are compiler-sensitive here.
 // The shared current header stays untouched; remove this copy only after a full RMC/sibling/FP reproduction.
@@ -65,7 +65,7 @@ public:
 	// Unbracketed. Brackets are IL tuples that move scheduling regions (see MakeRotationF): on the first two terms they
 	// matched MakeFromDirection 0049e4b0 until Normalise's terms were bracketed, after which they cost CFallingTree's
 	// constructor 004f5f60; a bracket on the third term changes the out-of-line copy 00411a60.
-// STAND-IN for DropshipGuide 00448930 only: its actual forward receiver is const,
+// STAND-IN (scheduling) for DropshipGuide 00448930 only: its actual forward receiver is const,
 // while its side receiver is mutable. These copied cross operations and scalar-field
 // groups reproduce the different retail operand load orders without reassociation,
 // added emitted operations or layout changes. Original overload ownership and spelling
@@ -104,12 +104,12 @@ public:
 	// SetLightEnable(2) as retail does.
 	void	Normalise() { float m = sqrtf((X * X) + (Y * Y) + (Z * Z)); if (m) { m = 1.0f / m; X *= m; Y *= m; Z *= m; } }
 #ifdef DXMESHRENDERER_CPP	// CMeshRenderer::RenderMeshCore only; the other objects keep their declaration counts
-	// STAND-IN: measured hand-normal Y/Z/X normalization through the actual FVector owner.
+	// STAND-IN (operand-order): measured hand-normal Y/Z/X normalization through the actual FVector owner.
 	// Original spelling unknown; no fields, virtual slots, constructors or shared production change.
 	void NormaliseYZX() { float m = sqrtf((Y * Y + Z * Z) + X * X); if (m) { m = 1.0f / m; X *= m; Y *= m; Z *= m; } }
-	// STAND-IN: measured direction and skin XYZ sum; ordinary skin Normalise changes 23 native bytes in the control.
+	// STAND-IN (operand-order): measured direction and skin XYZ sum; ordinary skin Normalise changes 23 native bytes in the control.
 	// Original spelling unknown; additive method only, no layout or other implementation change.
-	void NormaliseXYZ() { double z = Z; double y = Y; float m = (float)sqrt(((X * X) + y * y) + z * z); if (m) { m = 1.f / m; X *= m; Y *= m; Z *= m; } } // STAND-IN: double local ownership is a compiler fit; original typing is unknown.
+	void NormaliseXYZ() { double z = Z; double y = Y; float m = (float)sqrt(((X * X) + y * y) + z * z); if (m) { m = 1.f / m; X *= m; Y *= m; Z *= m; } } // STAND-IN (operand-order): double local ownership is a compiler fit; original typing is unknown.
 #endif
 	// Stuart's names; decoded from the inline copies in CGame::ToggleFreeCameraOn (0047046d..004704d8).
 	// VC6's float wrapper preserves the operand setup in CInfantryUnit::Init (00488c3d..00488c43) and
@@ -168,7 +168,7 @@ public:
 	// trig values: when two angles are the same constant (CFEPGoodies::Render's MakeRotationF(0, 0, 0) and
 	// (0, 0.5f, 0), 0045ee05 and 0045ef36) the optimizer merges the equal cosf/sinf values and drops their brackets
 	// with them, while the rows' brackets stay. The spelling is a reproduction of retail's tuple count, not retail's
-	// text. Stand-in by a ruling of October 2: Stuart's GPL release has no maths.h,
+	// text. STAND-IN (operand-order): tuple-count brackets (Stuart's GPL release has no maths.h,
 	// so this body's text is lost, and bracket fitting stays confined to it. Without the brackets 13 matches go
 	// (README, "MakeRotationF's tuple-count stand-in").
 	void	MakeRotationF(float yaw, float pitch, float roll)

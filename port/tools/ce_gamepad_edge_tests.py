@@ -70,7 +70,7 @@ class OrderedButtonsTests(unittest.TestCase):
                 root = Path(tempfile.mkdtemp(prefix=name + "-", dir=parent))
                 (root / "src").symlink_to(ROOT / "src")
                 (root / "port").mkdir()
-                (root / "port/patches").symlink_to(ROOT / "port/patches")
+                (root / "port/ce-src").symlink_to(ROOT / "port/ce-src")
                 (root / "port/platform").mkdir()
                 shutil.copytree(ROOT / "port/platform/common", root / "port/platform/common")
                 shutil.copytree(ROOT / "port/game", root / "port/game")

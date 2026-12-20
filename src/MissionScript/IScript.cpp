@@ -456,7 +456,7 @@ static inline FMatrix &OrientationOf(CThing *thing)
 }
 
 //******************************************************************************************
-// STAND-IN (spelling, consumed values only): the points read the thing's orientation three
+// STAND-IN (operand-order): the points read the thing's orientation three
 // ways. That numbers each inlined FMatrix * FVector's symbols as retail's, which gives retail's term order per point
 // (rows X,Z,Y / Z,Y,X / X,Z,Y / Z,Y,X; the vector loaded first only in point 1's last product; README "Pan cameras"):
 // point 1 through a const reference to the thing pointer (GetOrientation keeps its `this` alive), point 2 directly,

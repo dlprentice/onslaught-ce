@@ -1,7 +1,7 @@
 // rtmesh.cpp: reconstructed from rtmesh.obj (004dc280..004dd5bf); Stuart's release has no copy. The allocations'
 // __LINE__ values are the retail ones; the #line directives place them, because the retail file's layout is unknown.
 #include "common.h"
-class CRTMesh;class CRenderThing;	// STAND-IN (end-stage RTTI order): retail's ??_R4 order implies these type records were created in this order (an unidentified header mention); found by an RTTI-order search
+class CRTMesh;class CRenderThing;	// STAND-IN (rtti-order): retail's ??_R4 order implies these type records were created in this order (an unidentified header mention); found by an RTTI-order search
 #include "rtmesh.h"
 #include "meshrenderer.h"
 #include "mesh.h"
@@ -26,12 +26,12 @@ inline void CRenderThing::CreatePolyBuckets()
 }
 
 // FUNCTION: 0x00459990
-inline void CRenderThing::Unknown12()
+inline void CRenderThing::Activate()
 {
 }
 
 // FUNCTION: 0x00459990
-inline void CRenderThing::Unknown13()
+inline void CRenderThing::Reset()
 {
 }
 
@@ -277,7 +277,7 @@ void CRTMesh::Render(DWORD flags)	// FUNCTION: 0x004dcba0
 	float	lod = (dist = (float)sqrt(dist)) / radius * mThing->GetRenderImposterBias() * MESH_LOD_BIAS * zoom;
 
 	BOOL	near_enough = ((!FORCE_OBJECT_IMPOSTERS) && (lod < IMPOSTER_FADE_END));
-	if ((!mImposter) | near_enough)	// STAND-IN (layout; review F 2026-10-15): bitwise or; `||` loses 004dcba0
+	if ((!mImposter) | near_enough)	// STAND-IN (control-flow): bitwise or; `||` loses 004dcba0
 	{
 		FVector	offset = ZERO_FVECTOR;
 		FMatrix	ori = ID_FMATRIX;
@@ -463,7 +463,7 @@ SINT CRTMesh::GetMovieCameraNumber(IRenderableThing *thing)	// FUNCTION: 0x004dd
 }
 
 //******************************************************************************************
-// STAND-IN (layout; review F 2026-10-15): two zero returns (the early one on part and the last) are what give retail its zero register (xor edi,edi);
+// STAND-IN (control-flow): two zero returns (the early one on part and the last) are what give retail its zero register (xor edi,edi);
 // one shared return loses 004dd400. The
 // blocks now match, and the float sums of ori * vertex and the pop of esi still schedule a few instructions apart.
 FVector CRTMesh::GetRandomSurfacePoint(SINT frame)	// FUNCTION: 0x004dd400

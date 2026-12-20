@@ -462,7 +462,7 @@ static void RemapFixedKey(void *context, int button, int type)
 // retail does (00454497). Through BindCapturedInput the type takes the previous copy's pad (id 0x2c9 in a variant
 // that keeps the pattern, 4/6 shape/instructions), whose hash ranks the captured type's call first (it would rank
 // lower only at ids up to 0x200 or 0x37f..0x600).
-// STAND-IN (code-neutral size fit): the (DWORD) in `(void *)(DWORD)pad`, here and in BindCapturedInput, and the
+// STAND-IN (scheduling): the (DWORD) in `(void *)(DWORD)pad`, here and in BindCapturedInput, and the
 // `for (int x ...)` declaration emit no code. Why: retail's pattern of inlined clears needs BindCapturedInput's size
 // and this function's own size (VC6 units) at 50 and 1597..1598, 51 and exactly 1612, or 49 and 1582..1585; with
 // the default written out, plain `(void *)pad` gives 50 and 1611 (395/447 shape/instructions), the cast in only
@@ -874,7 +874,7 @@ void CControllerDefinition::RenderBindingsList(int column, float x, float y, BOO
 						dips.diph.dwObj = 0;
 						dips.diph.dwHow = DIPH_DEVICE;
 						if (0)
-							UseProperty(&dips.diph);	// STAND-IN (unreachable address escape): keeps the stores (004557c3): retail made them and never read them; the original reader is unknown
+							UseProperty(&dips.diph);	// STAND-IN (frame-layout): keeps the stores (004557c3): retail made them and never read them; the original reader is unknown
 						wcscat(text, Localization_GetStringById(in->mPad + 0x58));
 					}
 					else
@@ -900,7 +900,7 @@ void CControllerDefinition::RenderBindingsList(int column, float x, float y, BOO
 						dips.diph.dwObj = 0;
 						dips.diph.dwHow = DIPH_DEVICE;
 						if (0)
-							UseProperty(&dips.diph);	// STAND-IN (unreachable address escape, as above)
+							UseProperty(&dips.diph);	// STAND-IN (frame-layout)
 						wcscat(text, Localization_GetStringById(in->mPad + 0x5e));
 					}
 					else
@@ -951,7 +951,7 @@ void CControllerDefinition::RenderBindingsList(int column, float x, float y, BOO
 		{
 			if (selected)
 			{
-				// STAND-IN (volatile view): retail tests the flag again before the click (00455b43..00455b4e); a plain read lets VC6
+				// STAND-IN (frame-layout): retail tests the flag again before the click (00455b43..00455b4e); a plain read lets VC6
 				// jump past the second test when the first fails, so this volatile read stands in for whatever kept the two apart.
 				if ((*(volatile bool *)&gKeytrapReleased) && (MouseInRect(tx, ry, size.cx + tx, size.cy + ry)))
 				{
@@ -1037,7 +1037,7 @@ void CControllerDefinition::BeginRemapCapture()
 // Retail expands SetControlBindingInput (004565d0) at 5 of its 16 mouse sites: the 4th of 59-62 (0x1e), the 2nd of
 // 64-67 (0x1c), the 1st of 69/key 3 (0x10), the 2nd of 69/key 4 (0x11) and the 2nd of 70/key 4 (0x11). VC6's rule gives
 // exactly those with this wrapper (size 53) at an own size of 725 or 726.
-// STAND-IN (code-neutral fit): eight spellings that emit no code raise the own size from 701 to 726: `int type = 0;`,
+// STAND-IN (operand-order): eight spellings that emit no code raise the own size from 701 to 726: `int type = 0;`,
 // `sKeyDown == false` in the three key tests, `else if` for the second key test of cases 69 and 70, `default: break;`
 // and braces on the final else. Why: the own size sets the budget (twice the own size) and so those five decisions;
 // with 701 every site expands differently (shape 206). How: none of them changes an instruction; throwaway dead stores

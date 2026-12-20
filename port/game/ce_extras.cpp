@@ -359,7 +359,8 @@ float	Lines(const WCHAR *text, float y, DWORD colour)
 				fprintf(stderr, PORT_LOG_PREFIX "extras: a line of text is %d px, wider than the %d of the hint area\n", int(size.cx), int(kLinesWidth));
 			}
 		}
-		font->DrawTextWithShadow(320.f - float(size.cx / 2), y + line * l, colour, fill.c[l], 0, 0, 1.f, 1.f);
+		const long half = size.cx / 2;
+		font->DrawTextWithShadow(320.f - float(half), y + line * l, colour, fill.c[l], 0, 0, 1.f, 1.f);
 	}
 	return y + line * count;
 }
@@ -421,7 +422,8 @@ float	LinesMax(const WCHAR *text, float y, DWORD colour, int maxLines)
 	{
 		SIZE size;
 		font->GetTextExtent(fill.c[l], &size);
-		font->DrawTextWithShadow(320.f - float(size.cx / 2), y + line * l, colour, fill.c[l], 0, 0, 1.f, 1.f);
+		const long half = size.cx / 2;
+		font->DrawTextWithShadow(320.f - float(half), y + line * l, colour, fill.c[l], 0, 0, 1.f, 1.f);
 	}
 	return y + line * count;
 }

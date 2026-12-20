@@ -275,7 +275,7 @@ def main():
             raise AssertionError("the two-start control did not lose the new profile's extra features")
         controls["fresh-extras-not-kept"] = first
     receipt = {"policy_sha256": hashlib.sha256(policy.read_bytes()).hexdigest(), "stand_in_tweaks": stand_ins,
-               "patch_sha256": hashlib.sha256((PORT / "patches/0204-ce-graphics-policy.patch").read_bytes()).hexdigest(),
+               "overlay_sha256": build.overlay_sha256("0204"),
                "actual_sha256": hashlib.sha256(actual.encode()).hexdigest(), "observations": observations, "controls": controls,
                "limits": "Actual native startup-open fragment, getters and setters with authored file/device/tweak boundaries; not a GPU or full startup run."}
     (out / "receipt.private.json").write_text(json.dumps(receipt, indent=2) + "\n")

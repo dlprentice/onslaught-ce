@@ -21,7 +21,7 @@ CCylinder::CCylinder(CBoundingBox *box)
 	mRadius = sqrtf(mRadiusSquared);
 }
 
-// STAND-IN: FOrderVector, file-local copies of FVector::MagnitudeXYSq, operator*(const FVector &)
+// STAND-IN (operand-order): FOrderVector, file-local copies of FVector::MagnitudeXYSq, operator*(const FVector &)
 // and operator+=, used at four sites of CollideWithCylinder below; it adds no members. The brackets emit no code: each
 // is an x87 tuple that raises the bracketed term in VC6's ranking of a sum (height first, then field or temporary
 // ids) and takes one optimizer temporary. Retail's orders that maths.h's bodies do not give here: the relative speed
@@ -81,7 +81,7 @@ BOOL CCylinder::CollideWithCylinder(void *a, CCollisionMove *move, CCylinder *ot
 			distance = radialDistance;
 			FVector relative = move->mMove - ownMove->mMove;
 			relative.Z = 0;
-			approach = static_cast<const FOrderVector &>(relative).Dot(initialSeparation);	// STAND-IN for relative * initialSeparation
+			approach = static_cast<const FOrderVector &>(relative).Dot(initialSeparation);	// STAND-IN (operand-order) for relative * initialSeparation
 		}
 		if (approach > 0)
 			return FALSE;
@@ -100,7 +100,7 @@ BOOL CCylinder::CollideWithCylinder(void *a, CCollisionMove *move, CCylinder *ot
 				initialDistance = -radialLength;
 				cc = initialDistance * initialDistance - radius * radius;
 			}
-			float speed = sqrtf(static_cast<const FOrderVector &>(relativeMove).MagnitudeXYSq());	// STAND-IN for relativeMove.MagnitudeXYSq()
+			float speed = sqrtf(static_cast<const FOrderVector &>(relativeMove).MagnitudeXYSq());	// STAND-IN (operand-order) for relativeMove.MagnitudeXYSq()
 			float aa = speed * speed;
 			float bb = 2 * speed * initialDistance;
 			float fraction;
@@ -126,12 +126,12 @@ BOOL CCylinder::CollideWithCylinder(void *a, CCollisionMove *move, CCylinder *ot
 				normal.Y = 0;
 			}
 			normal.Normalise();
-			float dot = (normal * move->mMove);	// STAND-IN bracket: its tuple schedules the last faddp before the copy's first store (0044027b)
+			float dot = (normal * move->mMove);	// STAND-IN (scheduling) bracket: its tuple schedules the last faddp before the copy's first store (0044027b)
 			report->mNormals[0] = normal;
 			if (dot > 0)
 				move->mMove = move->mMove + normal * -dot;
-			static_cast<FOrderVector &>(move->mPos).Add(move->mMove);	// STAND-IN for move->mPos += move->mMove
-			dot = static_cast<const FOrderVector &>(normal).Dot(ownMove->mMove);	// STAND-IN for normal * ownMove->mMove
+			static_cast<FOrderVector &>(move->mPos).Add(move->mMove);	// STAND-IN (operand-order) for move->mPos += move->mMove
+			dot = static_cast<const FOrderVector &>(normal).Dot(ownMove->mMove);	// STAND-IN (operand-order) for normal * ownMove->mMove
 			if (dot < 0)
 				ownMove->mMove = ownMove->mMove + normal * -dot;
 			ownMove->mPos += ownMove->mMove;

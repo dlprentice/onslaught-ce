@@ -9,7 +9,7 @@
 #include	<stdio.h>
 #include	<string.h>
 
-// What the retail GetParams reaches outside this file, declared here with just what it calls (STAND-INS for the real
+// What the retail GetParams reaches outside this file, declared here with just what it calls (stand-ins for the real
 // headers, which change this object: ltshell.h includes <vfw.h>, whose `static DWORD dwICValue` adds 4 bytes to .bss
 // where retail's CLIParams.obj ends at 006630d8 with the next object's data; tweak.h moves the init and exit functions'
 // static counters; DebugLog.h includes mathsconst.h, whose initializers retail's object lacks). The evidence for each
@@ -339,6 +339,6 @@ void	CCLIParams::GetParams(int num_parms, char**parms)
 
 	GetParams(cli);
 }
-// STAND-IN (link layout): retail's 8 unreferenced .bss bytes at the end of this object; no code in the specimen addresses them (an
+// STAND-IN (link-layout): retail's 8 unreferenced .bss bytes at the end of this object; no code in the specimen addresses them (an
 // end-stage concession, applied 2026-10-16; sized from the data-event alignment measurement).
 char gLinkBss_CLIParams[8] = { 0 };

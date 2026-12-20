@@ -106,7 +106,6 @@ ALLOWED_PUBLIC_BEA: dict[str, str] = {
     "BEA_PORT_FEEL_SCRIPT": "frame-feel scripted input timeline",
     "BEA_PORT_FEEL_SHOTS": "frame-feel consecutive frame capture",
     # Existing CE proof/diagnostic switches and experimental selectors.
-    "BEA_PORT_COMMANDER_TERRAIN": "commander terrain renderer fallback mode",
     "BEA_PORT_COMMANDER_VIEW": "commander view diagnostic trap mode",
     "BEA_PORT_DEBRIEF_PROOF": "debrief overlay proof switch (requires BEA_PORT_CE_LAYER)",
     "BEA_PORT_DEVSTATS_PROOF": "devstats overlay proof switch (requires BEA_PORT_CE_LAYER)",
@@ -157,6 +156,7 @@ FORBIDDEN_EXACT = frozenset({
     "BEA_LOCKSTEP_POISON_STACK",
     "BEA_PORT_FAKE_KEYS_GAME",
     "BEA_PORT_FAKE_KEYS_RETURN",
+    "BEA_UPDATE_V2_CANARY_FEED",
 })
 FORBIDDEN_PREFIXES = (
     "BEA_PORT_VERB_",

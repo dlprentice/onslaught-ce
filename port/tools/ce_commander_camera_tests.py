@@ -104,9 +104,67 @@ def native_scene_owner_token(text):
 
 
 def integration_fragment(source: str) -> str:
-    block = marked(source, "// CE_STRATEGIC_CAMERA_BEGIN:", "// CE_STRATEGIC_CAMERA_END")
-    # The marker's description is a comment, not part of the translation unit.
-    block = block.split("\n", 1)[1]
+    # Reconstruct the full strategic camera block across the split ce_cmdmap*.cpp modules in original declaration order.
+    shared_decls = """
+const float kLivePitch = 0.85f, kLiveOpenSpan = 30.f, kLiveWideSpan = 120.f, kMaxDrySnapDist = 250.f;
+const float kBoxSlack = 6.f;
+namespace UnitPanel = ce_command_panel;
+namespace UnitControl = ce_command_selection;
+constexpr int kUnitFocus = 0x3ffffffe;
+static constexpr int kMaxHostiles = 256;
+const float kCardW = 440.f, kCardH = 46.f, kRowH = 20.f;
+const float kButtonW[4] = {60.f, 82.f, 60.f, 98.f}, kButtonGap = 18.f;
+constexpr int kFactoryFocus = 0x3fffffff;
+constexpr int kStructureFocus = 0x3ffffffd;
+struct StrategicZoomTrip { bool on = false; float from = 0, to = 0; std::uint64_t start = 0; };
+struct StrategicFocusTrip {
+    int squad = -1;
+    CeEntityHandle squadHandle = kCeEntityHandleInvalid;
+    float fromX = 0, fromY = 0, fromZ = 0;
+    std::uint64_t start = 0;
+};
+struct StrategicUiFrame {
+    bool valid = false;
+    bool hasDialogue = false;
+    unsigned present = 0;
+    std::uint64_t session = 0;
+    int width = 0, height = 0;
+    float bottom = 0;
+    CeHudReservation dialogue{};
+};
+struct StrategicHudRect { float x0, y0, x1, y1; };
+struct StrategicBoxPoint { float x, y; };
+struct UnitTakeContext { const char* reason; };
+const DWORD kRingPicked = 0xffffffff, kRingSquad = 0xc0ffffff, kGoalDim = 0x60ffffff;
+extern "C" bool PortCeLivingSandboxNodeInfo(int idx, float *x, float *y, float *control, int *owner, const char **name) __attribute__((weak));
+void StrategicBoxMembers(const CeWorldViewSample& view, float x0, float y0, float x1, float y1, CeCmdSel& result, StrategicBoxPoint* hits = nullptr);
+void Close();
+void Open(bool strategic = false);
+bool StrategicTrap(WORD key, KeyEventType event);
+void RefreshUnitFrame();
+bool UnitPanelAt(float, float);
+bool UnitFocusPosition(float*, float*);
+void UnitPointerObserve();
+void StrategicEntered();
+void StrategicLeft();
+bool StrategicCanAct();
+int PilotAllegiance(const void** pilot);
+bool UnitWholeSquad(int ordinal, const UnitControl::Request* request = NULL);
+"""
+    slices = [
+        marked(source, "// CE_STRATEGIC_SLICE_1_BEGIN", "// CE_STRATEGIC_SLICE_1_END"),
+        marked(source, "// CE_STRATEGIC_SLICE_2_BEGIN", "// CE_STRATEGIC_SLICE_2_END"),
+        marked(source, "// CE_STRATEGIC_SLICE_2B_BEGIN", "// CE_STRATEGIC_SLICE_2B_END"),
+        marked(source, "// CE_STRATEGIC_SLICE_3_BEGIN", "// CE_STRATEGIC_SLICE_3_END"),
+        marked(source, "// CE_STRATEGIC_SLICE_4_BEGIN", "// CE_STRATEGIC_SLICE_4_END"),
+        marked(source, "// CE_STRATEGIC_SLICE_5A_BEGIN", "// CE_STRATEGIC_SLICE_5A_END"),
+        marked(source, "// CE_STRATEGIC_SLICE_5B_BEGIN", "// CE_STRATEGIC_SLICE_5B_END"),
+        marked(source, "// CE_STRATEGIC_SLICE_6_BEGIN", "// CE_STRATEGIC_SLICE_6_END"),
+        marked(source, "// CE_STRATEGIC_SLICE_7_BEGIN", "// CE_STRATEGIC_SLICE_7_END"),
+        marked(source, "// CE_STRATEGIC_SLICE_8_BEGIN", "// CE_STRATEGIC_SLICE_8_END"),
+        marked(source, "// CE_STRATEGIC_SLICE_9_BEGIN", "// CE_STRATEGIC_SLICE_9_END"),
+    ]
+    block = shared_decls + "\n" + "\n".join(slices)
     trap = marked(source, "// CE_STRATEGIC_TRAP_BEGIN", "// CE_STRATEGIC_TRAP_END")
     release = re.findall(r"(?m)^\tif \(event == KEY_EVENT_UP\).*return true; \}$",
                          definition(source, "Trap"))
@@ -119,12 +177,12 @@ def integration_fragment(source: str) -> str:
         definition(source, "OpenKey"), definition(source, "Ns"), definition(source, "SecondsBetween"),
         definition(source, "Note"), definition(source, "ByOrdinal"),
         definition(source, "Refresh"), definition(source, "CommandableCount"),
-        definition(source, "Cycle"), definition(source, "WhyText"), definition(source, "OrderName"), definition(source, "SpreadRound"), definition(source, "Order"),
+        definition(source, "Cycle"), definition(source, "WhyText"), definition(source, "OrderName"), definition(source, "SpreadRound"), "bool Order(int verb, float wx, float wy, CeCmdVoiceCue voiceOverride = CE_VOICE_NONE);\n" + definition(source, "Order"),
         definition(source, "SelectOnly"), definition(source, "SelectToggle"), definition(source, "SelectAll"), definition(source, "GroupKey"),
         definition(source, "FullSpan"), definition(source, "SetView"),
         definition(source, "FitView"), definition(source, "Pan"), block,
         definition(source, "PanMapFrame"), definition(source, "Close"), definition(source, "Open"),
-        "bool Trap(WORD key, int event) {\n" + trap + "\n" + release[0] + paused_keys + "\nreturn false;\n}",
+        "bool Trap(WORD key, KeyEventType event) {\n" + trap + "\n" + release[0] + paused_keys + "\nreturn false;\n}",
         definition(source, "PortCeCmdFrame"), definition(source, "PortCeCmdLevelEnd"),
         definition(source, "PortCeCmdKey"),
         definition(source, "PortCeCmdRenderCamera"),
@@ -156,7 +214,7 @@ def x87_flags(compiler: str, logs: Path) -> list:
 def integration_controls(repo: Path, compiler: str, logs: Path, jobs: int) -> bool:
     public_flag = public_ce_define(repo)
     public_macro = public_flag[2:].split("=", 1)[0]
-    source = (repo / "port" / "game" / "ce_cmdmap.cpp").read_text()
+    source = "\n".join((repo / "port" / "game" / n).read_text() for n in ("ce_cmdmap.cpp", "ce_cmdmap_terrain.cpp", "ce_cmdmap_orders.cpp", "ce_cmdmap_ui.cpp"))
     # The key store and the whole factory owner are compiled below. Only the stock
     # settings, engine objects and physical input table are supplied by the host fixture.
     support = logs / "authored-engine"
@@ -168,7 +226,7 @@ def integration_controls(repo: Path, compiler: str, logs: Path, jobs: int) -> bo
     policy_part = "\n".join(definition(policy, name) for name in
                             ("KeyBound", "PortCeActionEnabled", "PortCeActionConflict"))
     (support / "camera_binding_conflicts.inc").write_text(policy_part + "\n")
-    driver = (repo / "port/tools/ce_commander_camera_tests.cpp").read_text()
+    driver = (repo / "port/tools/tests/ce_commander_camera_tests.cpp").read_text()
     scancodes = (repo / "port/include/linux/dinput.h").read_text()
     used = sorted(set(re.findall(r"\bDIK_[A-Z0-9_]+\b", source + policy_part + driver)))
     labels = []
@@ -189,7 +247,10 @@ def integration_controls(repo: Path, compiler: str, logs: Path, jobs: int) -> bo
            for header in ("algorithm", "cmath")):
         raise ValueError("standard headers follow project macros")
     (logs / "ce_commander_strategic_actual.inc").write_text(integration_fragment(source))
-    patch = (repo / "port" / "patches" / "0315-ce-hook-render-camera.patch").read_text()
+    import sys
+    sys.path.insert(0, str(repo / "port"))
+    import build as ce_build
+    patch = ce_build.overlay_blocks_text("0315", root=repo)
     hooks_text = (repo / "port" / "game" / "ce_hooks.cpp").read_text()
     if "ce_hook_render_camera(viewpoint, camera, player)" not in patch:
         raise ValueError("render_camera site patch unavailable")
@@ -220,7 +281,7 @@ def integration_controls(repo: Path, compiler: str, logs: Path, jobs: int) -> bo
         repo / "port" / "game" / "ce_cmd_hud.cpp",
         repo / "port" / "tools" / "tests" / "ce_commander_camera_factory.cpp",
     ]
-    driver_source = repo / "port" / "tools" / "ce_commander_camera_tests.cpp"
+    driver_source = repo / "port" / "tools" / "tests" / "ce_commander_camera_tests.cpp"
     x87 = x87_flags(compiler, logs)
     (logs / "x87-single-precision.json").write_text(json.dumps({"single_precision_x87_build": bool(x87), "flags": x87}) + "\n")
     common_flags = [
@@ -618,7 +679,7 @@ def main() -> int:
         compiler, "-std=c++17", "-Wall", "-Wextra", "-Werror", "-pedantic",
         "-I", str(repo / "port" / "game"),
         str(repo / "port" / "game" / "ce_commander_camera.cpp"), str(repo / "port" / "game" / "ce_hud_reservation.cpp"),
-        str(repo / "port" / "tools" / "ce_commander_camera_tests.cpp"),
+        str(repo / "port" / "tools" / "tests" / "ce_commander_camera_tests.cpp"),
         "-o", str(executable),
     ]
     compiled = run_command(command, logs, "compile")

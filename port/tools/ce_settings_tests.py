@@ -113,7 +113,7 @@ def build_launcher(folder, texts, reads):
     binary = folder / "launcher"
     command = ["gcc", "-std=gnu11", "-D_GNU_SOURCE", "-O0", "-g", "-Wall", "-Wextra", "-Wno-unused-function", "-Wno-unused-parameter",
                "-I", str(folder / "c-sdl"), "-I", str(folder), "-I", str(PORT / "updater"),
-               str(PORT / "tools/launcher_ini_driver.c"), "-o", str(binary)]
+               str(PORT / "tools/tests/launcher_ini_driver.c"), "-o", str(binary)]
     done = subprocess.run(command, capture_output=True, text=True, timeout=120)
     if done.returncode:
         raise Fail("the launcher's reader did not compile:\n" + done.stdout + done.stderr)
@@ -139,7 +139,7 @@ def build(out, texts, reads, name):
     binary = folder / "driver"
     command = ["g++", "-std=c++17", "-O0", "-g", "-Wall", "-Wextra", "-Wno-unused-variable", "-Wno-unused-parameter",
                '-DCE_VERSION="test"', "-I", str(folder), "-I", str(PORT / "updater"), "-I", str(PORT / "platform/common"),
-               str(PORT / "tools/ce_settings_driver.cpp"), str(folder / "ce.cpp"), "-o", str(binary)]
+               str(PORT / "tools/tests/ce_settings_driver.cpp"), str(folder / "ce.cpp"), "-o", str(binary)]
     done = subprocess.run(command, capture_output=True, text=True, timeout=120)
     if done.returncode:
         raise Fail("the driver did not compile:\n" + done.stdout + done.stderr)

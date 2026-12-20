@@ -12,12 +12,12 @@
 // FUNCTION: 0x00504d80 init:ID_FMATRIX
 
 //******************************************************************************************
-CUnit *CWarspiteDomeAI::Unknown11()	// FUNCTION: 0x00504e50
+CUnit *CWarspiteDomeAI::ChooseTarget()	// FUNCTION: 0x00504e50
 {
 	if ((mTarget.ToRead()) && (mForUnit->IsLiveUnit(mTarget.ToRead())))
 	{
-		mForUnit->Unknown4fb840(mTarget.ToRead());
-		mTargetInReach = mForUnit->Unknown4fb5a0(mTarget.ToRead());
+		mForUnit->SelectWeaponForTarget(mTarget.ToRead());
+		mTargetInReach = mForUnit->IsTargetInReach(mTarget.ToRead());
 		if (mTargetInReach)
 			mCanFireAtTarget = mForUnit->CanFireAt(mTarget.ToRead(), FALSE);
 		else
@@ -48,7 +48,7 @@ CUnit *CWarspiteDomeAI::Unknown11()	// FUNCTION: 0x00504e50
 			unit = (CUnit *)thing;
 		else
 			continue;
-		if ((!unit) || (!mForUnit->IsTargetAlligence(unit->GetAllegiance())) || (!mForUnit->Unknown4fb3d0(unit)))
+		if ((!unit) || (!mForUnit->IsTargetAlligence(unit->GetAllegiance())) || (!mForUnit->CanTargetUnit(unit)))
 			continue;
 		CUnitData	*data = mForUnit->mUnitData;
 		if (!((1.0f - unit->GetStealth() / 100.0f) * data->mMaxTargetRange > distance))
@@ -83,7 +83,7 @@ CUnit *CWarspiteDomeAI::Unknown11()	// FUNCTION: 0x00504e50
 			continue;
 
 		float	score = 1000.0f - distance;
-		mForUnit->Unknown4fb840(unit);
+		mForUnit->SelectWeaponForTarget(unit);
 		if (mForUnit->GetMinRange(unit->GetPos()) <= distance)
 		{
 			if (mForUnit->GetMaxRange(unit->GetPos()) < distance)
@@ -101,10 +101,10 @@ CUnit *CWarspiteDomeAI::Unknown11()	// FUNCTION: 0x00504e50
 	if (best)
 	{
 		Unknown4ffdd0(best, FALSE);
-		mForUnit->Unknown4fb840(mTarget.ToRead());
+		mForUnit->SelectWeaponForTarget(mTarget.ToRead());
 		if (mForUnit->IsLiveUnit(mTarget.ToRead()))
 		{
-			mTargetInReach = mForUnit->Unknown4fb5a0(mTarget.ToRead());
+			mTargetInReach = mForUnit->IsTargetInReach(mTarget.ToRead());
 			if (mTargetInReach)
 				mCanFireAtTarget = mForUnit->CanFireAt(mTarget.ToRead(), FALSE);
 		}

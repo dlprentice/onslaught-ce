@@ -42,7 +42,7 @@ void	CDebugMarkers::Shutdown()	// FUNCTION: 0x00441e50
 }
 
 //*********************************************************************************
-// STAND-IN (ids; review F 2026-10-15): this helper and the orientation snapshot class below; maths.h's GetColumnY called
+// STAND-IN (compiler-ids): this helper and the orientation snapshot class below; maths.h's GetColumnY called
 // directly, with or without a matrix local, loses 00441ea0 and the object's Vec3 copy (12 -> 10).
 // The matrix's Y column through three named floats, loaded z, y, x as retail's (00441ea0); maths.h's GetColumnY is
 // the plain body that CMesh::Load and Read203 inline (004a915c, 004af665).
@@ -133,6 +133,6 @@ CDebugMarker::~CDebugMarker()	// FUNCTION: 0x00442380
 		m->mNext = mNext;
 	}
 }
-// STAND-IN (link layout): retail's 4 unreferenced .bss bytes at the end of this object; no code in the specimen addresses them (an
+// STAND-IN (link-layout): retail's 4 unreferenced .bss bytes at the end of this object; no code in the specimen addresses them (an
 // end-stage concession, applied 2026-10-16; sized from the data-event alignment measurement).
 char gLinkBss_debugmarker[4] = { 0 };

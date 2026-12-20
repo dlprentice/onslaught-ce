@@ -124,8 +124,8 @@ void Play()
 // Adds dir's tracks (a leading ~/ is the home folder on Linux); the tracks added, or -1 when dir cannot be listed.
 int Scan(const char *dir, int *skipped, int *truncated)
 {
-	char path[kPath];
 #ifndef _WIN32
+	char path[kPath];
 	const char *home = getenv("HOME");
 	if (dir[0] == '~' && dir[1] == '/' && home && *home)
 	{

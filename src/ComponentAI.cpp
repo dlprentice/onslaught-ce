@@ -13,15 +13,15 @@
 // FUNCTION: 0x00428db0 init:ID_FMATRIX
 
 //******************************************************************************************
-void CComponentBomberAI::Unknown4()	// FUNCTION: 0x00428e80
+void CComponentBomberAI::UpdateTarget()	// FUNCTION: 0x00428e80
 {
 	if ((mTarget.ToRead()) && (mTarget->IsDying()))
 		mTarget = NULL;
-	Unknown11();
+	ChooseTarget();
 }
 
 //******************************************************************************************
-CUnit *CComponentBomberAI::Unknown11()	// FUNCTION: 0x00428eb0
+CUnit *CComponentBomberAI::ChooseTarget()	// FUNCTION: 0x00428eb0
 {
 	mTargetInReach = 0;
 	mCanFireAtTarget = 0;
@@ -46,7 +46,7 @@ CUnit *CComponentBomberAI::Unknown11()	// FUNCTION: 0x00428eb0
 			unit = (CUnit *)thing;
 		else
 			continue;
-		if ((!unit) || (!mForUnit->IsTargetAlligence(unit->GetAllegiance())) || (!mForUnit->Unknown4fb3d0(unit)))
+		if ((!unit) || (!mForUnit->IsTargetAlligence(unit->GetAllegiance())) || (!mForUnit->CanTargetUnit(unit)))
 			continue;
 		CUnitData	*data = mForUnit->mUnitData;
 		if (!((1.0f - unit->GetStealth() / 100.0f) * data->mMaxTargetRange > distance))

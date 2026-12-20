@@ -342,7 +342,7 @@ static inline BOOL AdvancePath(CNormalSquadUnknownD4 &path)
 	return TRUE;
 }
 
-// STAND-IN (spelling, budget) for CNormalSquad::Unknown4e7110 below: the path end reads the path's last point through
+// STAND-IN (inline-budget) for CNormalSquad::Unknown4e7110 below: the path end reads the path's last point through
 // PathEnd (name ours), a forced-inline BOOL helper that tests the point count and writes the point through references:
 // squad.h's GetCurrent with its test as the result. Retail computes both coordinates before storing either: X's integer
 // goes to [esp+0x28], Y's byte is read before mPos.X is stored, and Y's integer has a slot of its own, [esp+0x10]
@@ -363,7 +363,7 @@ static __forceinline BOOL PathEnd(CNormalSquadUnknownD4 &path, SINT &x, SINT &y)
 	return TRUE;
 }
 
-// STAND-IN (spelling) for CNormalSquad::Unknown4e7110 below: the advance step scales the movement orientation's Y
+// STAND-IN (operand-order) for CNormalSquad::Unknown4e7110 below: the advance step scales the movement orientation's Y
 // column through ScaledColumn (name ours), which takes the column's three elements as float arguments. Retail loads
 // each element at its product with the scale held on the FPU, and issues the X product right after its load, before
 // the grid pointer's load (004e78a2..004e78cd). How: arguments bound to the loads are forward-substituted into the
@@ -377,7 +377,7 @@ static inline FVector ScaledColumn(float x, float y, float z, float scale)
 	return FVector(x * scale, y * scale, z * scale);
 }
 
-// STAND-IN (budget) for CNormalSquad::Unknown4e7110 below: the position in `UnknownCell(GetPos() + delta)` goes
+// STAND-IN (inline-budget) for CNormalSquad::Unknown4e7110 below: the position in `UnknownCell(GetPos() + delta)` goes
 // through CellOrigin, a plain inline helper of sixty-one chained references to it, each consumed by the next and the
 // last returned (a measured form; it takes the position, so the GetPos read stays a top-level site). Retail calls
 // that op+'s FVector constructor (004e78fe) and GenericListIterator::First in the squad loop (004e79fc) while expanding
@@ -455,15 +455,15 @@ static inline FVector &CellOrigin(FVector &p0)
 // MATCHED (plain source 117/163, with the two stand-ins 18/118). Retail's inline decisions,
 // as measured: it expands the FVector constructors of the three op- in the mode-2 branch, and
 // calls the one in `UnknownCell(GetPos() + delta)` (004e78fe) and GenericListIterator::First in the squad loop
-// (004e79fc) while expanding Next's walker. Five labelled code-neutral STAND-INs (own size 2242, 99 sites):
-// - STAND-IN (budget): eight of the eighteen bare `GetPos()` reads after the mode-2 block are written `mPos` (candidate
+// (004e79fc) while expanding Next's walker. Five labelled code-neutral stand-ins (own size 2242, 99 sites):
+// - STAND-IN (inline-budget): eight of the eighteen bare `GetPos()` reads after the mode-2 block are written `mPos` (candidate
 //   rw8: the mode-1 and default deltas, the default destination, mUnknownF4, the outer delta, the movement
 //   orientation and the fear test's two reads). Eight fewer free sites leave the mode-2 constructors their nested
 //   budgets. All eight written `GetPos()`: 115/287 with the other stand-ins in place (six of them `mPos`: 39/115).
-// - STAND-IN (budget): CellOrigin above, around the GetPos before that op+ (see there).
-// - STAND-IN (spelling, budget): PathEnd above, for the path end (see there).
-// - STAND-IN (spelling): ScaledColumn above, for the advance step (see there).
-// - STAND-IN (ids): `float zero = 0;` before the advance step's scale, which ScaledColumn gets as `scale + zero` (the
+// - STAND-IN (inline-budget): CellOrigin above, around the GetPos before that op+ (see there).
+// - STAND-IN (inline-budget): PathEnd above, for the path end (see there).
+// - STAND-IN (operand-order): ScaledColumn above, for the advance step (see there).
+// - STAND-IN (compiler-ids): `float zero = 0;` before the advance step's scale, which ScaledColumn gets as `scale + zero` (the
 //   the late-zero lever, Hud RenderTargetMarkers 00484340). Retail squares the separation's X first and keeps Y on
 //   the FPU (004e7a5c..004e7a6c), and calls the other squad's GetRadius before this one's (004e7a4a..004e7a7d). How:
 //   the zero folds after C2's global optimizer and moves the CSE temporary numbers after it by 0x21, so the
@@ -673,7 +673,7 @@ BOOL CNormalSquad::Unknown4e7110(CScheduledEvent *event)	// FUNCTION: 0x004e7110
 	return result;
 }
 
-// STAND-IN (two concessions; the rest is natural source). What Stuart wrote at either place is unknown.
+// STAND-IN (inline-budget). What Stuart wrote at either place is unknown.
 // 1. The loop reads the member's position through GetFormationPos, a forwarding member (name ours). Why: retail calls
 //    FVector's constructor (00401ec0) and FMatrix * FVector out of line in the loop's first position expansion
 //    (004e7d7f) and expands the second (inside IsPositionOpen). Called directly, that site has budget 900 with 9 sites
@@ -822,12 +822,12 @@ SINT CNormalSquad::Unknown4e81d0()	// FUNCTION: 0x004e81d0
 				target = (CUnit *)mUnknownC4.ToRead();
 			if (!target)
 				return 0;
-			unit->Unknown4fb840(target);
+			unit->SelectWeaponForTarget(target);
 			FVector delta = mUnknownC4->GetPos() - Unknown72();
 			float distance = delta.Magnitude();
 			if (unit->GetMinRange(target->GetPos()) * 1.05f > distance)
 				return 2;
-			if (unit->GetMaxRange(target->GetPos()) * 0.95f >= distance && unit->Unknown4fb5a0(target))
+			if (unit->GetMaxRange(target->GetPos()) * 0.95f >= distance && unit->IsTargetInReach(target))
 				return 0;
 		}
 	}
@@ -924,7 +924,7 @@ void CNormalSquad::Unknown4e8730()	// FUNCTION: 0x004e8730
 		member->MoveToPosition();
 }
 
-// STAND-IN (concession): SetTarget's two steps go through two CNormalSquadMember wrappers, GuideTo and TargetAI (names
+// STAND-IN (inline-budget): SetTarget's two steps go through two CNormalSquadMember wrappers, GuideTo and TargetAI (names
 // and structure ours; the form found and reproduced). Why: retail calls FVector's constructor (00401ec0)
 // out of line inside the final member->MoveToPosition() expansion (004e8c54), where SetTarget written as one function
 // expands it: that last site has budget 335 with 1 left, so MoveToPosition's body gets 271 and GetPos's nested 94
@@ -1409,7 +1409,7 @@ void CNormalSquad::DrawDebugStuff3d()	// FUNCTION: 0x004e9f00
 // linker folds it into that one (/OPT:ICF): the retail table's slot points at the survivor, whose address each
 // annotation names (the class header notes the slots' survivors too).
 
-// STAND-IN (layout): Unknown83 and Unknown84 are retail INLINE functions (inline survivors 0x00405930, 0x004bfc60;
+// STAND-IN (control-flow): Unknown83 and Unknown84 are retail INLINE functions (inline survivors 0x00405930, 0x004bfc60;
 // link order notes 3b/3c), defined inline here rather than in the class body (squad.h). This object emits
 // CNormalSquad's table either way, but the class-body form loses CGame::DrawDebugStuff 00470650 (1 byte) (measured
 // 2026-10-15 on bdebcc70 + this batch).

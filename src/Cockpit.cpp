@@ -2,7 +2,7 @@
 // walker/jet morphs. Not in Stuart's release: reconstructed from retail (004243c0..0042590f).
 
 #include "common.h"
-class CCockpit;class IRenderableThing;	// STAND-IN (end-stage RTTI order): retail's ??_R4 order implies these type records were created in this order (an unidentified header mention); found by an RTTI-order search
+class CCockpit;class IRenderableThing;	// STAND-IN (rtti-order): retail's ??_R4 order implies these type records were created in this order (an unidentified header mention); found by an RTTI-order search
 #include "DebugLog.h"		// init:ZERO_FVECTOR, init:ID_FMATRIX
 #include "Cockpit.h"
 #include "BattleEngine.h"
@@ -343,7 +343,7 @@ void CCockpit::AccumulateResources(CResourceAccumulator *accumulator)
 // the survivor (CFrontEndThing::GetRenderPos 0044fd70) copies the vector at +4 of the IRenderableThing subobject (+8),
 // which is CCockpit +0x0c.
 
-// STAND-IN (layout): the inline-class answers below (marked `inline`) are retail's INLINE functions (their survivors
+// STAND-IN (control-flow): the inline-class answers below (marked `inline`) are retail's INLINE functions (their survivors
 // are the inline twins 0x004014a0, 0x00405930, 0x00405920, 0x00405940, 0x00453a80, 0x004bfc60, 0x004de700;
 // link order notes 3b/3c), defined inline here rather than in the class body; the class-body form
 // (Cockpit.h) loses CFEPGoodies::Render 0045e0d0 and CPDTimeline 004c2640 (measured 2026-10-15). GetRenderMesh,

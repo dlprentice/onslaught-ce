@@ -15,6 +15,7 @@ whose usr/lib32 holds the i686 libraries), prefix/ (Linux i686: lib, include, li
 (Windows i686: bin with the DLLs, lib with import libraries, include). Linux builds use llvm/'s clang -m32; Windows builds use
 llvm-mingw's i686-w64-mingw32-clang. Nothing here touches the system.
 """
+import ast
 import hashlib
 import fcntl
 import json
@@ -463,12 +464,32 @@ def sdl_config_sha256(target):
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
 
 
+def python_ast_sha256(source):
+    """Hash a Python script's normalized AST with comments and docstrings stripped."""
+    if isinstance(source, Path):
+        text = source.read_text(encoding="utf-8")
+    elif isinstance(source, bytes):
+        text = source.decode("utf-8")
+    else:
+        text = source
+    tree = ast.parse(text)
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            if (node.body and isinstance(node.body[0], ast.Expr)
+                    and isinstance(node.body[0].value, ast.Constant)
+                    and isinstance(node.body[0].value.value, str)):
+                node.body.pop(0)
+                if not node.body and not isinstance(node, ast.Module):
+                    node.body.append(ast.Pass())
+    return hashlib.sha256(ast.unparse(tree).encode("utf-8")).hexdigest()
+
+
 def sdl_expected(target):
     """Pin the build/configuration recipe, lockfile, patched source and inputs without reading cached archives."""
     row = lock()["SDL3"]
     identity, _ = patch_identity(row)
     _, source_hash = checked_stamp(row, SRC, identity)
-    recipe = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+    recipe = python_ast_sha256(Path(__file__))
     locked = hashlib.sha256((PORT / "deps.lock").read_bytes()).hexdigest()
     return {"input": identity, "source_tree_sha256": source_hash, "recipe_sha256": recipe, "lock_sha256": locked,
             "configure_sha256": sdl_config_sha256(target)}

@@ -294,7 +294,7 @@ void CRound::Shutdown()	// FUNCTION: 0x004d8dc0
 // memory variable: the seek product is written straight into it while pos - mPos stays on the x87 stack, and the
 // frame is retail's 0x118 (written as a temporary, d goes to registers, the difference to memory and the frame is
 // 16 bytes short).
-// STAND-IN (budget): Stopped() nests the first ReleaseTarget so that it is denied there and called out of line as
+// STAND-IN (inline-budget): Stopped() nests the first ReleaseTarget so that it is denied there and called out of line as
 // retail's (004d8e63). The beam test, ground hugging, the ground-hit flag, the second wiggle test and the seek block's
 // reads (all but mUnknown28 and the release test's mUnknown6C) go through file-local by-value accessors: free inline
 // sites that put retail's budget on the late products. They take the round, two own-size nodes cheaper than taking
@@ -303,7 +303,7 @@ void CRound::Shutdown()	// FUNCTION: 0x004d8dc0
 // (mUnknown128) is read through Data_m128: each accessor's return value takes one inline symbol id, and this placement
 // gives the first wiggle product's vector parameter and row field the ids whose keys put its last row in retail's
 // X, Y, Z order (004d913d).
-// STAND-IN (ids): the seek vector is normalised through FSeekVector, a member copy of FVector::Normalise whose
+// STAND-IN (compiler-ids): the seek vector is normalised through FSeekVector, a member copy of FVector::Normalise whose
 // scaling is a forced-inline helper (a forced inline spends no budget). Retail multiplies the reciprocal first
 // (m * d.X, 004d9549), so the multiplier's id must be above d.X's. d.X is created by the seek product's inlined FVector
 // constructor (0x331), after the product's parameters, and Normalise's own m takes one of the ids those parameters
@@ -331,7 +331,7 @@ static inline float Data_mUnknown1C(CRound *r) { return r->mData->mUnknown1C; }
 static inline BOOL Data_mUnknown6C(CRound *r) { return r->mData->mUnknown6C; }
 static inline BOOL Data_mWeirdoSeek(CRound *r) { return r->mData->mWeirdoSeek; }
 static inline float Data_mWiggle(CRound *r) { return r->mData->mWiggle; }
-// STAND-IN (ids): Normalise scaling through a forced-inline helper whose parameter takes an id above d.X (Move).
+// STAND-IN (compiler-ids): Normalise scaling through a forced-inline helper whose parameter takes an id above d.X (Move).
 struct FSeekVector : public FVector
 {
 	__forceinline void	Scale(float f) { X *= f; Y *= f; Z *= f; }
@@ -418,7 +418,7 @@ void CRound::Move()	// FUNCTION: 0x004d8e40
 			if (Data_mUnknown6C(this))
 				pos.Z = MAP.GetWaterLevel();
 			FVector	d = ori * (pos - mPos);
-			static_cast<FSeekVector &>(d).Normalise();	// STAND-IN (ids): FSeekVector
+			static_cast<FSeekVector &>(d).Normalise();	// STAND-IN (compiler-ids): FSeekVector
 
 			if ((!Data_mWeirdoSeek(this)) && ((float)cos(Data_mSeekAngle(this)) > d.Y) && (!mData->mUnknown6C))
 				ReleaseTarget();
@@ -593,7 +593,7 @@ static inline FMatrix MulMM(const FMatrix &a, const FMatrix &m)
 // again for the descriptor after the ZERO_FVECTOR copy (004da8f8): the store through the inline's this may alias it.
 // The thing case's matrix is a named local: VC6 ranks a product's terms by keys from its operands' ids, and the
 // unnamed temporary gave two of that product's row sums the other order (004da199, 004da203).
-// STAND-IN (spelling, no code): the air case multiplies through MulMM above, a file-local copy of
+// STAND-IN (operand-order): the air case multiplies through MulMM above, a file-local copy of
 // maths.h's FMatrix * FMatrix whose row 0 middle sum is written Y, X, Z. VC6 ranks a sum's terms by keys from its
 // operands' ids and keeps the written order on ties: retail adds the Z, X and Y terms (004da43d..004da455), ours with
 // maths.h's body Z, Y, X. The matrix's column-Y element symbols are consecutive and share their IND bases with columns

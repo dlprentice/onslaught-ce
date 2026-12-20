@@ -42,10 +42,29 @@ typedef int D3DPRIMITIVETYPE;
 typedef int D3DFORMAT;
 #define STDMETHODCALLTYPE
 #define D3D_OK 0
-struct IDirect3DDevice9 { int id; };
+struct IDirect3DDevice9 { void **vptr; int id; };
+static void **HookTable(void *object) { return *(void ***)object; }
 @TYPEDEFS@
 static int slotWrites;
-static void SetSlot(void **table, int slot, void *fn) { ++slotWrites; table[slot] = fn; }
+static int failSlotWriteAt = -1;
+static bool failAfterWrite = false;
+static bool SetSlot(void **table, int slot, void *fn)
+{
+    if (failSlotWriteAt >= 0 && slotWrites == failSlotWriteAt)
+    {
+        failSlotWriteAt = -1;
+        if (failAfterWrite)
+        {
+            failAfterWrite = false;
+            ++slotWrites;
+            table[slot] = fn;
+        }
+        return false;
+    }
+    ++slotWrites;
+    table[slot] = fn;
+    return true;
+}
 @FILTER@
 @ENTRIES@
 
@@ -82,11 +101,12 @@ static void fill(void **table, int set)
     table[84] = set ? (void *)&realIdxUP1 : (void *)&realIdxUP0;
 }
 
-static IDirect3DDevice9 device = {1};
+static IDirect3DDevice9 device = {nullptr, 1};
 static int vertices[4];
 // Calls entry `k` of `table` as the game would, returns what it returned.
 static HRESULT call(void **table, int k)
 {
+    device.vptr = table;
     switch (k)
     {
     case 0: return ((DrawFn)table[81])(&device, 4, 11, 22);
@@ -154,9 +174,10 @@ int main()
     PortCeDrawsDropped(-1);
     CHECK(call(tableA, 0) == 7, "and one close ends it");
 
-    // Asking again keeps the real entries.
+    // Asking again keeps the real entries and does no extra slot writes.
+    const int writesBeforeRepeat = slotWrites;
     PortCeDrawHooks(true);
-    CHECK(isFilter(tableA[81], 0) && gDrawsReal[0] == (void *)&realDraw0, "on twice keeps the device's entry, not the filter");
+    CHECK(slotWrites == writesBeforeRepeat && isFilter(tableA[81], 0) && gDrawsReal[0] == (void *)&realDraw0, "on twice keeps the device's entry, not the filter");
     CHECK(call(tableA, 0) == 7, "and still reaches it");
 
     // Off puts back what was there and clears the count.
@@ -191,6 +212,64 @@ int main()
     PortCeDrawHooks(false);
     CHECK(tableB[81] == (void *)&realDraw1 && tableB[84] == (void *)&realIdxUP1, "off restores that table");
     CHECK(isFilter(tableA[81], 0), "the earlier table, no longer the device's, is not touched");
+    // Even while tableB's originals are in gDrawsReal, a draw on tableA (whose filter is still installed)
+    // must resolve tableA's own real draw functions, never tableB's.
+    for (int k = 0; k < 4; ++k) CHECK(call(tableA, k) == 7 + k, "filter on earlier tableA dispatches tableA's real entries, not tableB's");
+
+    // Returning to an earlier shared table (A -> B -> A) with photo mode OFF must restore tableA's real entries
+    // immediately so calls on tableA hit tableA's own reals directly, and subsequent on/off still works.
+    NoteDeviceTable(tableA);
+    CHECK(!gDrawsFiltered, "returning to tableA resets filtered flag before re-enabling");
+    CHECK(tableA[81] == (void *)&realDraw0 && tableA[82] == (void *)&realIdx0 && tableA[83] == (void *)&realUP0 &&
+          tableA[84] == (void *)&realIdxUP0, "returning to tableA restores tableA's own real draw entries while unfiltered");
+    for (int k = 0; k < 4; ++k) CHECK(call(tableA, k) == 7 + k, "A->B(on)->B(off)->A(off) draws hit tableA's real entries");
+    PortCeDrawHooks(true);
+    CHECK(gDrawsFiltered && gDrawsReal[0] == (void *)&realDraw0, "A->B->A recovers tableA's real original, never the filter");
+    for (int k = 0; k < 4; ++k) CHECK(call(tableA, k) == 7 + k, "A->B->A forwards to tableA's real draw entries");
+    PortCeDrawHooks(false);
+    CHECK(!gDrawsFiltered && tableA[81] == (void *)&realDraw0 && tableA[84] == (void *)&realIdxUP0, "off after A->B->A restores tableA");
+
+    // SetSlot failure during enable rolls back already-patched slots and never claims gDrawsFiltered == true.
+    failSlotWriteAt = slotWrites + 2;
+    failAfterWrite = false;
+    PortCeDrawHooks(true);
+    CHECK(!gDrawsFiltered, "SetSlot failure during enable leaves gDrawsFiltered false");
+    CHECK(tableA[81] == (void *)&realDraw0 && tableA[82] == (void *)&realIdx0 && tableA[83] == (void *)&realUP0 &&
+          tableA[84] == (void *)&realIdxUP0, "SetSlot failure rolls back already-patched slots");
+
+    // SetSlot post-write protection-restore failure (writes kDrawFilters[i] then returns false) on a brand new table:
+    // rollback must also undo slot i and reclaim the newly allocated SavedDrawOriginals slot.
+    static void *tableFailRestore[160];
+    fill(tableFailRestore, 1);
+    const int savedBeforeFail = gSavedDrawTableCount;
+    NoteDeviceTable(tableFailRestore);
+    failSlotWriteAt = slotWrites + 2;
+    failAfterWrite = true;
+    PortCeDrawHooks(true);
+    CHECK(!gDrawsFiltered, "post-write restore failure leaves gDrawsFiltered false");
+    CHECK(tableFailRestore[81] == (void *)&realDraw1 && tableFailRestore[82] == (void *)&realIdx1 &&
+          tableFailRestore[83] == (void *)&realUP1 && tableFailRestore[84] == (void *)&realIdxUP1,
+          "post-write restore failure rolls back failing slot i as well as 0..i-1");
+    CHECK(gSavedDrawTableCount == savedBeforeFail, "failed new-table install reclaims SavedDrawOriginals capacity");
+
+    // Capacity exhaustion: fill all remaining SavedDrawOriginals slots without evicting tableA (slot 0),
+    // then confirm a (kMaxSavedDrawTables + 1)th distinct table refuses hook installation cleanly.
+    static void *extraTables[kMaxSavedDrawTables][160];
+    int extraCount = kMaxSavedDrawTables - gSavedDrawTableCount;
+    for (int t = 0; t < extraCount; ++t)
+    {
+        fill(extraTables[t], 1);
+        NoteDeviceTable(extraTables[t]);
+        PortCeDrawHooks(true);
+        CHECK(gDrawsFiltered && isFilter(extraTables[t][81], 0), "distinct table within capacity installs hooks");
+    }
+    static void *overflowTable[160];
+    fill(overflowTable, 1);
+    NoteDeviceTable(overflowTable);
+    PortCeDrawHooks(true);
+    CHECK(!gDrawsFiltered && overflowTable[81] == (void *)&realDraw1, "table past capacity refuses installation cleanly");
+    CHECK(gSavedDrawTables[0].table == tableA && gSavedDrawTables[0].real[0] == (void *)&realDraw0,
+          "capacity exhaustion never evicts tableA's saved originals");
     std::puts("draw filter passed");
     return 0;
 }
@@ -258,24 +337,34 @@ class DrawFilterTests(unittest.TestCase):
     def test_mutants_are_caught(self):
         source = SOURCE.read_text()
         mutants = [
-            ("draw-never-dropped", "return gDrawsDropped > 0 ? D3D_OK : ((DrawFn)gDrawsReal[0])", "return ((DrawFn)gDrawsReal[0])"),
-            ("idx-never-dropped", "return gDrawsDropped > 0 ? D3D_OK : ((DrawIdxFn)gDrawsReal[1])", "return ((DrawIdxFn)gDrawsReal[1])"),
-            ("up-never-dropped", "return gDrawsDropped > 0 ? D3D_OK : ((DrawUPFn)gDrawsReal[2])", "return ((DrawUPFn)gDrawsReal[2])"),
-            ("idxup-never-dropped", "return gDrawsDropped > 0 ? D3D_OK : ((DrawIdxUPFn)gDrawsReal[3])", "return ((DrawIdxUPFn)gDrawsReal[3])"),
-            ("draw-always-dropped", "return gDrawsDropped > 0 ? D3D_OK : ((DrawFn)gDrawsReal[0])(d, t, start, count);", "return D3D_OK;"),
-            ("up-always-dropped", "return gDrawsDropped > 0 ? D3D_OK : ((DrawUPFn)gDrawsReal[2])(d, t, count, data, stride);", "return D3D_OK;"),
-            ("draw-arguments-swapped", "((DrawFn)gDrawsReal[0])(d, t, start, count)", "((DrawFn)gDrawsReal[0])(d, t, count, start)"),
+            ("draw-never-dropped", "return gDrawsDropped > 0 ? D3D_OK : ((DrawFn)ResolveDrawOriginal(d, 0))", "return ((DrawFn)ResolveDrawOriginal(d, 0))"),
+            ("idx-never-dropped", "return gDrawsDropped > 0 ? D3D_OK : ((DrawIdxFn)ResolveDrawOriginal(d, 1))", "return ((DrawIdxFn)ResolveDrawOriginal(d, 1))"),
+            ("up-never-dropped", "return gDrawsDropped > 0 ? D3D_OK : ((DrawUPFn)ResolveDrawOriginal(d, 2))", "return ((DrawUPFn)ResolveDrawOriginal(d, 2))"),
+            ("idxup-never-dropped", "return gDrawsDropped > 0 ? D3D_OK : ((DrawIdxUPFn)ResolveDrawOriginal(d, 3))", "return ((DrawIdxUPFn)ResolveDrawOriginal(d, 3))"),
+            ("draw-always-dropped", "return gDrawsDropped > 0 ? D3D_OK : ((DrawFn)ResolveDrawOriginal(d, 0))(d, t, start, count);", "return D3D_OK;"),
+            ("up-always-dropped", "return gDrawsDropped > 0 ? D3D_OK : ((DrawUPFn)ResolveDrawOriginal(d, 2))(d, t, count, data, stride);", "return D3D_OK;"),
+            ("draw-arguments-swapped", "((DrawFn)ResolveDrawOriginal(d, 0))(d, t, start, count)", "((DrawFn)ResolveDrawOriginal(d, 0))(d, t, count, start)"),
             ("idxup-stride-lost", "(d, t, minv, nv, count, index, format, data, stride)", "(d, t, minv, nv, count, index, format, data, 0)"),
             ("slots-shifted", "const int kDrawSlots[4] = {81, 82, 83, 84};", "const int kDrawSlots[4] = {80, 81, 82, 83};"),
             ("no-up-slots", "const int kDrawSlots[4] = {81, 82, 83, 84};", "const int kDrawSlots[4] = {81, 82, 82, 82};"),
             ("on-twice-recaptures", "if (on == gDrawsFiltered || !gDeviceTable)", "if (!gDeviceTable)"),
             ("no-device-guard", "if (on == gDrawsFiltered || !gDeviceTable)", "if (on == gDrawsFiltered)"),
-            ("off-keeps-filter", "SetSlot(gDeviceTable, kDrawSlots[i], on ? kDrawFilters[i] : gDrawsReal[i]);",
-             "SetSlot(gDeviceTable, kDrawSlots[i], kDrawFilters[i]);"),
-            ("capture-on-off", "\t\tif (on)\n\t\t\tgDrawsReal[i] = gDeviceTable[kDrawSlots[i]];\n", "\t\tgDrawsReal[i] = gDeviceTable[kDrawSlots[i]];\n"),
+            ("off-keeps-filter", "if (!SetSlot(gDeviceTable, kDrawSlots[i], on ? kDrawFilters[i] : gDrawsReal[i]))",
+             "if (!SetSlot(gDeviceTable, kDrawSlots[i], kDrawFilters[i]))"),
+            ("capture-on-off", "\tif (on)\n\t{\n\t\tfor (int i = 0; i < 4; i++)\n\t\t\tif (!LookupDrawOriginal(gDeviceTable, i, &captured[i]))\n\t\t\t\treturn;\n\t\tfor (int i = 0; i < 4; i++)\n\t\t\tif (!RecordDrawOriginal(gDeviceTable, i, captured[i]))\n\t\t\t\treturn;\n\t\tfor (int i = 0; i < 4; i++)\n\t\t\tgDrawsReal[i] = captured[i];\n\t}\n",
+             "\t(void)captured;\n\tfor (int i = 0; i < 4; i++)\n\t\tgDrawsReal[i] = gDeviceTable[kDrawSlots[i]];\n"),
+            ("resolve-uses-global", "\t\tif (saved && saved->real[slotIndex])\n\t\t\treturn saved->real[slotIndex];\n", "\t\t(void)saved;\n"),
+            ("note-skips-restore", "\t\t\t\tfor (int i = 0; i < 4; ++i)\n\t\t\t\t\tif (table[kDrawSlots[i]] == kDrawFilters[i] && saved->real[i])\n\t\t\t\t\t\tSetSlot(table, kDrawSlots[i], saved->real[i]);\n", ""),
+            ("evict-slot-zero", "\t\tif (gSavedDrawTableCount >= kMaxSavedDrawTables)\n\t\t\treturn false;\n\t\tsaved = &gSavedDrawTables[gSavedDrawTableCount++];\n",
+             "\t\tsaved = gSavedDrawTableCount < kMaxSavedDrawTables ? &gSavedDrawTables[gSavedDrawTableCount++] : &gSavedDrawTables[0];\n"),
+            ("setslot-failure-ignored", "\t\t\tif (on)\n\t\t\t{\n\t\t\t\tfor (int j = 0; j <= i; j++)\n\t\t\t\t\tif (gDeviceTable[kDrawSlots[j]] == kDrawFilters[j])\n\t\t\t\t\t\tSetSlot(gDeviceTable, kDrawSlots[j], gDrawsReal[j]);\n\t\t\t\tbool anyFilterLeft = false;\n\t\t\t\tfor (int j = 0; j < 4; j++)\n\t\t\t\t\tanyFilterLeft = anyFilterLeft || gDeviceTable[kDrawSlots[j]] == kDrawFilters[j];\n\t\t\t\tif (!hadSaved && !anyFilterLeft && gSavedDrawTableCount == savedCountBefore + 1)\n\t\t\t\t\t--gSavedDrawTableCount;\n\t\t\t}\n\t\t\treturn;\n",
+             "\t\t\t(void)hadSaved; (void)savedCountBefore;\n\t\t\tcontinue;\n"),
+            ("rollback-misses-failing-slot", "\t\t\t\tfor (int j = 0; j <= i; j++)\n", "\t\t\t\tfor (int j = 0; j < i; j++)\n"),
+            ("failed-install-leaks-slot", "\t\t\t\tif (!hadSaved && !anyFilterLeft && gSavedDrawTableCount == savedCountBefore + 1)\n\t\t\t\t\t--gSavedDrawTableCount;\n",
+             "\t\t\t\t(void)hadSaved; (void)anyFilterLeft; (void)savedCountBefore;\n"),
             ("off-keeps-count", "\tgDrawsFiltered = on;\n\tif (!on)\n\t\tgDrawsDropped = 0;\n", "\tgDrawsFiltered = on;\n"),
             ("count-below-zero", "\tif (gDrawsDropped < 0)\n\t\tgDrawsDropped = 0;\n", ""),
-            ("new-table-stays-filtered", "\tif (gDeviceTable != table)\n\t\tgDrawsFiltered = false;\n", ""),
+            ("new-table-stays-filtered", "\tif (gDeviceTable != table)\n\t{\n\t\tgDrawsFiltered = false;", "\tif (gDeviceTable != table)\n\t{\n\t\t(void)table;"),
             ("table-not-kept", "\tgDeviceTable = table;\n}", "}"),
             ("filtered-never-set", "\tgDrawsFiltered = on;\n", ""),
         ]

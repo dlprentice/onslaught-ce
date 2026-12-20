@@ -3,7 +3,7 @@
 // thing's chain of render things. The allocations' __LINE__s are the retail ones; the #lines place them.
 
 #include "common.h"
-class CRTTree;class CRTMesh;class CRTBuilding;	// STAND-IN (end-stage RTTI order): retail's ??_R4 order implies these type records were created in this order (an unidentified header mention); found by an RTTI-order search
+class CRTTree;class CRTMesh;class CRTBuilding;	// STAND-IN (rtti-order): retail's ??_R4 order implies these type records were created in this order (an unidentified header mention); found by an RTTI-order search
 #include "mathsconst.h"
 #include "RenderThing.h"
 #include "rtmesh.h"
@@ -179,6 +179,6 @@ CRenderThing	*CreateRenderThing(int rtid)	// FUNCTION: 0x00516580
 // The second pair of maths constants, after the code (see mathsconst2.h).
 #include "mathsconst2.h"	// FUNCTION: 0x005166c0 init:ZERO_FVECTOR2
 						// FUNCTION: 0x005166e0 init:ID_FMATRIX2
-// STAND-IN (link layout): retail's 8 unreferenced .bss bytes at the end of this object; no code in the specimen addresses them (an
+// STAND-IN (link-layout): retail's 8 unreferenced .bss bytes at the end of this object; no code in the specimen addresses them (an
 // end-stage concession, applied 2026-10-16; sized from the data-event alignment measurement).
 char gLinkBss_PCRTID[8] = { 0 };

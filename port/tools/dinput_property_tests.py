@@ -36,7 +36,7 @@ class PropertyTests(unittest.TestCase):
             root = Path(d)
             (root / "port/platform").mkdir(parents=True)
             (root / "src").symlink_to(ROOT / "src")
-            (root / "port/patches").symlink_to(ROOT / "port/patches")
+            (root / "port/ce-src").symlink_to(ROOT / "port/ce-src")
             shutil.copytree(ROOT / "port/platform/common", root / "port/platform/common")
             dinput = root / "port/platform/common/dinput.cpp"
             text = dinput.read_text()

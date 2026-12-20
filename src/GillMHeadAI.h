@@ -11,10 +11,10 @@ class CGillMHeadAI : public CUnitAI
 {
 public:
 	CGillMHeadAI(CUnit *unit, CInitThing *init) : CUnitAI(unit, init) { mSweepRight = FALSE; }
-	virtual float	Unknown3();						// 3 (0047afc0)
-	virtual void	Unknown4();						// 4 (0047b090)
-	virtual void	Unknown9(CEvent *event);		// 9 (0047aad0)
-	virtual CUnit	*Unknown11();					// 11 (0047b100)
+	virtual float	FireAtTarget();						// 3 (0047afc0)
+	virtual void	UpdateTarget();						// 4 (0047b090)
+	virtual void	Fight(CEvent *event);		// 9 (0047aad0)
+	virtual CUnit	*ChooseTarget();					// 11 (0047b100)
 
 	BOOL			mSweepRight;					// +0x60: the sweep's direction
 };

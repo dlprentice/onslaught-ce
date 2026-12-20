@@ -431,7 +431,7 @@ void	CMessageBox::TryAdvance()	// FUNCTION: 0x004b7b80
 		mUnknown024 = FALSE;
 		if (m->mSpeaker.ToRead())
 			HUD.SetMessageSpeaker(m->mSpeaker);
-		WCHAR *name = mCurrent->mName; mPortrait = GetPortrait(name);	// STAND-IN (order; review F 2026-10-15): the name through a local; passing mCurrent->mName loses 004b7b80
+		WCHAR *name = mCurrent->mName; mPortrait = GetPortrait(name);	// STAND-IN (operand-order): the name through a local; passing mCurrent->mName loses 004b7b80
 		mUnknown1ac = 0;
 		mPortraitTexture = mPortraits[mPortrait][0];
 		mUnknown1b4 = EVENT_MANAGER.GetTime();
@@ -442,7 +442,7 @@ void	CMessageBox::TryAdvance()	// FUNCTION: 0x004b7b80
 }
 
 //*********************************************************************************
-// STAND-IN (registers): the new message's priority is read into a local at the top of each pass. The plain test
+// STAND-IN (scheduling): the new message's priority is read into a local at the top of each pass. The plain test
 // `message->mPriority < m->mPriority` (either way round, or with `!added` first) leaves this function 17 to 28 bytes off.
 void	CMessageBox::AddMessage(CMessage *message)	// FUNCTION: 0x004b7ca0
 {
@@ -452,7 +452,7 @@ void	CMessageBox::AddMessage(CMessage *message)	// FUNCTION: 0x004b7ca0
 
 	FOR_ALL_ITEMS_IN(mQueue, m)
 	{
-		SINT priority = message->mPriority; if ((priority < m->mPriority) && (!added))	// STAND-IN (registers), see above
+		SINT priority = message->mPriority; if ((priority < m->mPriority) && (!added))	// STAND-IN (scheduling), see above
 		{
 			sorted.Append(message);
 			added = TRUE;
@@ -753,7 +753,7 @@ void	CMessageBox::RenderBattleLinePulse(float x, float y, int a)	// FUNCTION: 0x
 	}
 }
 
-#pragma auto_inline(off)
+#pragma auto_inline(off) // STAND-IN (inline-budget): keeps StopCurrentPlayingSound out of line
 void	CMessageBox::StopCurrentPlayingSound()	// FUNCTION: 0x004b8800
 {
 	if (!CLIPARAMS.mUnknown18c)

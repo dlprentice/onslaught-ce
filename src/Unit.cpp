@@ -121,7 +121,7 @@ CUnit::CUnit()	// FUNCTION: 0x004f7e90
 // first and leave 375 for the first product (594), so both products stayed calls (640 bytes); retail expands the
 // first and calls the second. The pitch angle is the expression in each use, not a float local: the common
 // subexpression is kept on the FPU stack (fst, fcos) where a local is stored and reloaded (fstp, fld).
-// STAND-IN (a labelled explicit concession, admitted 2026-10-03; listed in the README under "Matches and
+// STAND-IN (inline-budget): explicit compiler stand-in under "Matches and
 // steps that rely on a labelled stand-in"). What: three trig results are named floats with BRACKETED initialisers,
 // `sr` (Row[0]'s sine), `cp` and `sp` (the pitch rows' first cosine and sine). Why: retail's term order in the three
 // dot-product sums of the inline pitch product needs three more IL nodes than the plain body has. The plain body
@@ -201,11 +201,11 @@ CUnit::~CUnit()	// FUNCTION: 0x004f84e0
 // takes ebx and the walkers esi/edi, part takes ebp, and the name address is formed afresh for each compare (lea
 // esi/eax/esi,[ebp+0xdc], 004f8927..004f897f) as in retail. With plain reads `this` is 181 and loses.
 // - Natural: the emitter test reads GetUnitData() (+4: the accessor's result is a counted node in that block).
-// - STAND-IN 1 (register choice, no code): the emitter type is stored through the file-local reader MountOf. Its
+// - STAND-IN (scheduling): the emitter type is stored through the file-local reader MountOf. Its
 //   result is a coloured web instead of a chooser pick, so the chooser's eax/ecx/edx cursor reaches the next picks as
 //   retail's does (eax at 004f8877, edx for the mesh vtable, eax for the unit data), and the weapon block counts one
 //   more node (+8 for `this`).
-// - STAND-IN 2 (allocation order, no code): the component loop's orientation test reads the init through the
+// - STAND-IN (scheduling): the component loop's orientation test reads the init through the
 //   file-local reader OrientationTypeOf: one more counted node in a block that references `this` (+8), which puts
 //   `this` (201) above the walkers. Without it, or without stand-in 1 or GetUnitData(), the function is 37/105 or
 //   37/109 (shape/instructions; main had 37/113).
@@ -247,7 +247,7 @@ void CUnit::Init(CInitThing *init)	// FUNCTION: 0x004f86d0
 				ie.mNumber = 1;
 				ie.mMount = uw->mMount;
 				weapon->Init(ie);
-				weapon->mUnknownAC = MountOf(uw);			// STAND-IN 1 (see above)
+				weapon->mUnknownAC = MountOf(uw);			// STAND-IN (scheduling) [see above]
 
 				CMesh	*mesh;
 				if ((mRenderThing) && (mesh = mRenderThing->GetRTMesh()) && (GetUnitData()->mUnknownBC > 0))
@@ -340,7 +340,7 @@ void CUnit::Init(CInitThing *init)	// FUNCTION: 0x004f86d0
 
 				GetEmitter(20, uc->mUnknown04, pos, ori);
 				ci->mPos = pos;
-				if (OrientationTypeOf(init) == EULER_ANGLES)		// STAND-IN 2 (see above)
+				if (OrientationTypeOf(init) == EULER_ANGLES)		// STAND-IN (scheduling) [see above]
 				{
 					ci->mOrientationType = EULER_ANGLES;
 					CEulerAngles	ea(ori);
@@ -1110,7 +1110,7 @@ void CUnit::UpdateTimer()	// FUNCTION: 0x004fa800
 }
 
 //******************************************************************************************
-// STAND-IN: the two scans as file-local inline bodies. Move and Unknown4fb840 inline them, yet retail emits the
+// STAND-IN (inline-budget): the two scans as file-local inline bodies. Move and SelectWeaponForTarget inline them, yet retail emits the
 // out-of-line AnyWeaponUnknown50a290/AnySpawnerUnknown4e4420 after Deactivate; VC6 only inlines a body it has
 // already seen, so the callers saw the loop before the member definitions. Original spelling is unknown (the loops
 // written out in the callers would do the same).
@@ -1382,7 +1382,7 @@ void CUnit::Unknown4fb280(CScheduledEvent *event)	// FUNCTION: 0x004fb280
 }
 
 //******************************************************************************************
-BOOL CUnit::Unknown4fb3d0(CUnit *target)	// FUNCTION: 0x004fb3d0
+BOOL CUnit::CanTargetUnit(CUnit *target)	// FUNCTION: 0x004fb3d0
 {
 	if ((!target) || (!target->Unknown108()))
 		return FALSE;
@@ -1413,7 +1413,7 @@ BOOL CUnit::Unknown4fb3d0(CUnit *target)	// FUNCTION: 0x004fb3d0
 // weapon's band, and the weapon's own test; a spawner answers yes.
 BOOL CUnit::CanFireAt(CUnit *target, BOOL a)	// FUNCTION: 0x004fb500
 {
-	if (Unknown4fb670(target) != 0)
+	if (CompareTargetRange(target) != 0)
 		return FALSE;
 	if (mCurrentWeapon)
 	{
@@ -1428,9 +1428,9 @@ BOOL CUnit::CanFireAt(CUnit *target, BOOL a)	// FUNCTION: 0x004fb500
 }
 
 //******************************************************************************************
-BOOL CUnit::Unknown4fb5a0(CUnit *target)	// FUNCTION: 0x004fb5a0
+BOOL CUnit::IsTargetInReach(CUnit *target)	// FUNCTION: 0x004fb5a0
 {
-	if (Unknown4fb670(target) != 0)
+	if (CompareTargetRange(target) != 0)
 		return FALSE;
 	if (mCurrentWeapon)
 	{
@@ -1458,7 +1458,7 @@ void CUnit::WeaponUnknown509140(SINT a, SINT b)	// FUNCTION: 0x004fb650
 }
 
 //******************************************************************************************
-SINT CUnit::Unknown4fb670(CThing *target)	// FUNCTION: 0x004fb670
+SINT CUnit::CompareTargetRange(CThing *target)	// FUNCTION: 0x004fb670
 {
 	if (!target)
 		return 2;
@@ -1518,7 +1518,7 @@ static inline float GetSpawnerMaximumRange(CSpawner *spawner)
 	return spawner->mData->mMaxRange;
 }
 
-void CUnit::Unknown4fb840(CThing *target)	// FUNCTION: 0x004fb840
+void CUnit::SelectWeaponForTarget(CThing *target)	// FUNCTION: 0x004fb840
 {
 	if (AnyWeaponBusy(this))
 		return;
@@ -2071,7 +2071,7 @@ COccupancyGrid *CUnit::GetOccupancyGrid()	// FUNCTION: 0x004fd380
 
 //******************************************************************************************
 // Out of line in retail's ConfirmedKill too (004fe05c); this file's only caller, so the pragma changes nothing else.
-#pragma auto_inline(off)
+#pragma auto_inline(off) // STAND-IN (inline-budget): keeps IsTargetAlligence out of line
 BOOL CUnit::IsTargetAlligence(SINT allegiance)	// FUNCTION: 0x004fd3d0
 {
 	if ((mUnitData) && (mUnitData->mUnknown128) && (allegiance == 2))
@@ -2632,7 +2632,7 @@ inline void CUnit::Unknown93()
 {
 }
 
-// STAND-IN (layout): the unit's default answers that retail links as INLINE functions, defined inline HERE rather than
+// STAND-IN (control-flow): the unit's default answers that retail links as INLINE functions, defined inline HERE rather than
 // in the class body. VC6's /OPT:ICF folds inline and out-of-line functions separately, and retail keeps each of these
 // bodies twice (0x004014a0 and 0x004fdc10 both `return TRUE`, 0x004014c0 and 0x00452b60 both `ret 4`), so the slots'
 // survivors name the class: these sit in the inline groups (link order notes 3b/3c). This object emits

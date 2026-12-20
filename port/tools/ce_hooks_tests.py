@@ -143,11 +143,12 @@ def enclosing_function(lines, index):
 
 
 def site_problems(texts, queue):
-    """Rule 3 problems for {file: fully patched text} and the patch names in the queue."""
+    """Rule 3 problems for {file: fully projected text} and the block IDs present in port/ce-src/."""
     problems = []
+    queue_ids = {q[:4] for q in queue}
     for point, (patch, sites) in SITES.items():
-        if patch is not None and patch not in queue:
-            problems.append(f"{point}: its site patch {patch} is missing from the queue")
+        if patch is not None and patch[:4] not in queue_ids:
+            problems.append(f"{point}: its site block {patch} is missing from port/ce-src/")
         call = re.compile(r"\bce_hook_" + point + r"\s*\(")
         want = {(f, fn): n for f, fn, n in sites}
         found = {}
@@ -373,18 +374,26 @@ class SiteTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.texts = build.patched_text(SITE_FILES)
-        cls.queue = {p.stem for p in (PORT / "patches").glob("*.patch")}
+        ids = set()
+        for ov in (PORT / "ce-src").rglob("*"):
+            if ov.is_file():
+                for bids, _, _, _ in build.ce_src_blocks(ov.read_bytes().decode("latin-1")):
+                    ids.update(bids)
+        cls.queue = ids
 
     def test_each_point_is_called_once_per_named_site_and_nowhere_else(self):
         self.assertEqual(site_problems(self.texts, self.queue), [])
 
     def test_no_other_mirror_file_calls_a_point(self):
-        # the site files are checked above; every other patch must leave the points alone
-        for patch in sorted((PORT / "patches").glob("*.patch")):
-            added = [l for l in patch.read_text(encoding="latin-1").splitlines() if l.startswith("+") and not l.startswith("+++")]
-            calls = [l for l in added if re.search(r"\bce_hook_\w+\s*\(", l.split("//", 1)[0])]
-            if calls:
-                self.assertTrue(patch.stem.startswith("03") and patch.stem[5:].startswith("ce-hook-"), patch.name)
+        # Every overlay block calling ce_hook_* must carry one of the registered site block IDs.
+        site_ids = {patch[:4] for patch, _ in SITES.values() if patch is not None}
+        for ov in sorted((PORT / "ce-src").rglob("*")):
+            if not ov.is_file():
+                continue
+            for bids, port_lines, _, ln in build.ce_src_blocks(ov.read_bytes().decode("latin-1")):
+                calls = [l for l in port_lines if re.search(r"\bce_hook_\w+\s*\(", l.split("//", 1)[0])]
+                if calls:
+                    self.assertTrue(set(bids) & site_ids, f"{ov.name}:{ln} block {bids} calls ce_hook_* outside SITES")
 
     def test_the_rules_catch_a_missing_site_a_second_call_and_a_missing_patch(self):
         texts = dict(self.texts)
@@ -397,7 +406,7 @@ class SiteTests(unittest.TestCase):
         texts["Career.cpp"] = texts["Career.cpp"].replace("\tif (PortCeCareerSaving(this))", "\tce_hook_save_gate(CE_SAVE_CAREER, this, dest, 0); if (PortCeCareerSaving(this))", 1)
         texts["Career.cpp"] = texts["Career.cpp"].replace("\tce_hook_save_gate(CE_SAVE_CAREER, this, dest, sizeof(CCareer));", "\t;", 1)
         self.assertEqual(site_problems(texts, self.queue), [], "a call moved within its function still counts as its site (order is checked below)")
-        self.assertTrue(any("0313-ce-hook-save-gate" in p for p in site_problems(self.texts, self.queue - {"0313-ce-hook-save-gate"})))
+        self.assertTrue(any("0313-ce-hook-save-gate" in p for p in site_problems(self.texts, self.queue - {"0313"})))
         texts = dict(self.texts)
         texts["Controller.cpp"] = texts["Controller.cpp"] + "\nvoid Elsewhere()\n{\n\tce_hook_input_actions(0, 0);\n}\n"
         self.assertTrue(any("unexpected call in Controller.cpp Elsewhere" in p for p in site_problems(texts, self.queue)))
@@ -605,19 +614,23 @@ class DispatchTests(unittest.TestCase):
 
 
 class IndependenceTests(unittest.TestCase):
-    def test_each_site_patch_applies_without_any_one_other_patch(self):
-        patches = sorted((PORT / "patches").glob("*.patch"))
+    def test_each_site_block_is_isolated_from_unrelated_blocks(self):
+        site_ids = {patch[:4]: patch for patch, _ in SITES.values() if patch is not None}
+        allowed_pairs = {(a[:4], b[:4]) for a, b in DEPENDS}
         problems = []
         for f in SITE_FILES:
-            touching = [p for p in patches if not p.name.startswith("03") and re.search(r"^--- a/" + re.escape(f) + r"$", p.read_text(encoding="latin-1"), re.M)]
-            for skip in touching:
-                hook_patches = [p.stem for p in patches if "-ce-hook-" in p.name and re.search(r"^--- a/" + re.escape(f) + r"$", p.read_text(encoding="latin-1"), re.M)]
-                allowed = tuple(h + ".patch" for h in hook_patches if (h, skip.stem) in DEPENDS)
-                try:
-                    build.patched_text([f], skip=(skip.name,) + allowed)
-                except RuntimeError as error:
-                    if "-ce-hook-" in str(error).splitlines()[0]:
-                        problems.append(f"{f}: without {skip.name}: {str(error).splitlines()[0]}")
+            ov = PORT / "ce-src" / f
+            if not ov.is_file():
+                continue
+            for bids, _, _, ln in build.ce_src_blocks(ov.read_bytes().decode("latin-1")):
+                hooks_here = [b for b in bids if b in site_ids]
+                if not hooks_here:
+                    continue
+                others = [b for b in bids if b not in site_ids]
+                for h in hooks_here:
+                    for o in others:
+                        if (h, o) not in allowed_pairs:
+                            problems.append(f"{f}:{ln}: hook site {site_ids[h]} shares block with unrelated {o}")
         self.assertEqual(problems, [])
 
 

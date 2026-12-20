@@ -18,9 +18,12 @@ import subprocess
 import resource
 from public_d3dapp_tests import function, recovery_source
 
+import sys
 ROOT = Path(__file__).resolve().parents[2]
 PORT = ROOT / 'port'
-PATCH = PORT / 'patches/0071-force-windowed-cli.patch'
+sys.path.insert(0, str(PORT))
+import build as ce_build  # noqa: E402
+BLOCK_ID = '0071'
 KEYS = ('force', 'testeur', 'res_width', 'res_height', 'client_width', 'client_height', 'level', 'skip',
         'developer', 'e3', 'pal', 'backbuffers', 'music', 'sound', 'vsync')
 CASES = {
@@ -123,8 +126,10 @@ def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--audit-only',action='store_true');p.add_argument('--syntax-targets',action='store_true');a=p.parse_args()
     resource.setrlimit(resource.RLIMIT_CORE,(0,0))
     out=ROOT/'local-data/cli-windowed-tests';out.mkdir(parents=True,exist_ok=True)
-    original=(ROOT/'src/CLIParams.cpp').read_bytes();current=out/'CLIParams.cpp';current.write_bytes(original)
-    if not a.audit_only:run(['patch','-p1','-d',out,'-i',PATCH,'--forward','-r','-'])
+    original=(ROOT/'src/CLIParams.cpp').read_bytes()
+    current=out/'CLIParams.cpp'
+    cli_text = ce_build.patched_text(['CLIParams.cpp'], skip=(BLOCK_ID,) if a.audit_only else ())['CLIParams.cpp']
+    current.write_text(cli_text, encoding='latin-1')
     recovery_source(out,True)
     (out/'CLIParams.h').write_bytes((ROOT/'src/CLIParams.h').read_bytes())
     probe=out/'probe-main.cpp';probe.write_text('extern "C" void ActualCLIProbe(const char *,int,unsigned *);\n#include <cstdio>\n#include <cstdlib>\nint main(int argc,char **argv){if(argc!=3)return 2;unsigned values[15];ActualCLIProbe(argv[2],atoi(argv[1]),values);for(auto v:values)printf("%u ",v);puts("");}\n')

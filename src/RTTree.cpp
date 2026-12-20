@@ -210,7 +210,7 @@ CRTTree::~CRTTree()	// FUNCTION: 0x004ddfd0
 //******************************************************************************************
 // The engine's tree-lighting hook (engine.h), empty on the PC. The one-argument body is folded into the shared one at
 // 00452b60 (/OPT:ICF); auto-inlining is off around it because retail keeps both calls above.
-#pragma auto_inline(off)
+#pragma auto_inline(off) // STAND-IN (inline-budget): keeps SetTreeLighting out of line
 // FUNCTION: 0x00452b60
 void CEngine::SetTreeLighting(BOOL on)
 {

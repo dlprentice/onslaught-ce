@@ -98,7 +98,7 @@ void	CFEPBriefing::RenderPreCommon(float transition, EFrontEndPage dest)	// FUNC
 // FUNCTION: 0x00451d50
 void	CFEPBriefing::Render(float transition, EFrontEndPage dest)
 {
-	// STAND-IN (layout; review F 2026-10-15): the condition three times; one block loses 00451d50
+	// STAND-IN (control-flow): the condition three times; one block loses 00451d50
 	if ((transition == 1.f) || (dest == FEP_BE_CONFIG))
 		FRONTEND.GetCommonPage()->RenderSmallForsetiText(1.f);
 	if ((transition == 1.f) || (dest == FEP_BE_CONFIG))
@@ -171,7 +171,7 @@ void	CFEPBriefing::Render(float transition, EFrontEndPage dest)
 			for (SINT i = 0; i < lines; i++)
 			{
 				PLATFORM.Font(FONT_SMALL)->GetTextExtent(fill.c[i], &size);
-				float	lineReveal = reveal;	// STAND-IN (order; review F 2026-10-15): passing reveal itself loses 00451d50
+				float	lineReveal = reveal;	// STAND-IN (operand-order): passing reveal itself loses 00451d50
 				PLATFORM.Font(FONT_SMALL)->DrawTextDynamic(lx, y, 0.01f, 1.f, 1.f, BlendAlpha2(FET.GetBriefingTextColour(level, n), alpha), fill.c[i], lineReveal * 2.f, 0, 0);
 				reveal -= 0.025f;
 				y += 16.f;

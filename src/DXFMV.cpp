@@ -43,7 +43,7 @@ void	ResetMouseTransientState();				// 00523db0
 
 // FUNCTION: 0x0053f0a0 ??1CDXFMV@@UAE@XZ
 
-#pragma auto_inline(off)
+#pragma auto_inline(off) // STAND-IN (inline-budget): keeps CDXFMV::CDXFMV out of line
 CDXFMV::CDXFMV()	// FUNCTION: 0x0053f0f0
 {
 }

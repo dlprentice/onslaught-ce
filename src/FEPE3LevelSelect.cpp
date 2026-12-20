@@ -323,8 +323,8 @@ void	CFEPE3LevelSelect::Render(float transition, EFrontEndPage dest)	// FUNCTION
 			{
 				SINT lx = mLinks[x][y][i].mColumn;
 				SINT ly = mLinks[x][y][i].mRow;
-				const float &ex = (lx - x) * 100.f + gx;	// STAND-IN (labelled in review 2026-10-15): const references to temporaries; as plain floats 146/382/1750
-				const float &ey = ((mColumnLength[lx] - 1) * 60.f) * 0.5f + 300.f - ly * 60.f;	// STAND-IN (same; see above)
+				const float &ex = (lx - x) * 100.f + gx;	// STAND-IN (inline-budget): const references to temporaries; as plain floats 146/382/1750
+				const float &ey = ((mColumnLength[lx] - 1) * 60.f) * 0.5f + 300.f - ly * 60.f;	// STAND-IN (inline-budget)
 				DWORD	lc = 0xafffffff;
 				if (alpha > 0)
 					FRONTEND.DrawLine(gx, gy, ex, ey, BlendAlpha2(lc, alpha), 10.f, E3_Z + 0.003f, 0.4f);

@@ -562,7 +562,7 @@ void	CFEPDevSelect::TransitionNotification(EFrontEndPage from)	// FUNCTION: 0x00
 // then moves into esi, while retail builds it in esi. An explicit shift (<< 16, (x >> 8) << 24, a bitfield, signed
 // forms) is folded into the multiply and merged with xor/and/xor instead. No | spelling, constant form, cast, inline
 // or by-reference helper or optimisation flag builds it in place. FEMessBox::Render 0044d6f0 or-s ScaleAlpha's parts too.
-// STAND-IN: the colour's alpha is read through `(SINT)col < 0 ? (col >> 24) : (col >> 24)`, two
+// STAND-IN (inline-budget): the colour's alpha is read through `(SINT)col < 0 ? (col >> 24) : (col >> 24)`, two
 // identical arms. At allocation the chain then spans three blocks (the two arms and the join), so it is a candidate
 // (priority 8 + 8 + 50 = 66) instead of a chooser temporary: it is coloured after the merged colour (87, esi), which
 // leaves it an esi preference, and before col's first value (62, eax), so it takes esi. The sign test branches on the

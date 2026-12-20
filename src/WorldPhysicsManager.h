@@ -1990,7 +1990,7 @@ inline void UPhysicsManager::AddHazard(char *name)
 
 // The data destructors, defined after the classes. ClearAndFreeAll needs six of them out of line, and they come out in
 // the order of these definitions: retail 00510e60 CFeatureData, 00510eb0 CRoundData, 00510f10 CWeaponModeData, 00511040
-// CWeaponData, 00511070 CExplosionData, 005110f0 CUnitData (placement evidence). WITNESS-PLACED: CHazardData's destructor
+// CWeaponData, 00511070 CExplosionData, 005110f0 CUnitData (placement evidence). STAND-IN (compiler-ids): WITNESS-PLACED: CHazardData's destructor
 // and CUnitPair's constructor (below) have no placement evidence of their own; they stay inline everywhere, and defining
 // them here too keeps the compile-state witnesses CFEPGoodies::Render and CPDTimeline's rows (a witness scan).
 inline CFeatureData::~CFeatureData()

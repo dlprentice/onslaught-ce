@@ -3,7 +3,7 @@
 //////////////////////////////////////////////////////////////////////
 
 #include "common.h"
-class CExplosionInitThing;class CLine;class CBattleEngine;class CGeneralVolume;class CDXCockpit;class CEquipment;class CMCBattleEngine;class CRadarWarningReceiver;class CCylinder;	// STAND-IN (end-stage RTTI order): retail's ??_R4 order implies these type records were created in this order (an unidentified header mention); found by an RTTI-order search
+class CExplosionInitThing;class CLine;class CBattleEngine;class CGeneralVolume;class CDXCockpit;class CEquipment;class CMCBattleEngine;class CRadarWarningReceiver;class CCylinder;	// STAND-IN (rtti-order): retail's ??_R4 order implies these type records were created in this order (an unidentified header mention); found by an RTTI-order search
 #if TARGET != PS2
 #include "ibuffer.h"
 #endif
@@ -1751,7 +1751,7 @@ void CBattleEngine::Move()	// FUNCTION: 0x004081c0
 	if (IsStandingOnAMoveingObject())
 	{
 		mStandingOnObjectMovement = mStandingOnThing->GetVelocity();
-		FVector &position = mPos;	position+= mStandingOnObjectMovement;	// STAND-IN (order): as CActor::Move binds it (X's load order, 0040901b); Stuart's `mPos+=` is 2 bytes off
+		FVector &position = mPos;	position+= mStandingOnObjectMovement;	// STAND-IN (operand-order): as CActor::Move binds it (X's load order, 0040901b); Stuart's `mPos+=` is 2 bytes off
 	
 		FMatrix old_ori = mStandingOnThing->GetOldOrientation() ;
 		FMatrix new_ori = mStandingOnThing->GetOrientation() ;
@@ -2489,7 +2489,7 @@ void CBattleEngine::UpdateAutoAim()	// FUNCTION: 0x0040b120
 		{
 			// Calculate predicting pos
 			FVector		bp=GetPos()+GetVelocity();
-			FVector		launchVector(0,weapon->GetLaunchVelocity(),0);	// STAND-IN (ids): Stuart builds the vector in the product; 13 bytes off
+			FVector		launchVector(0,weapon->GetLaunchVelocity(),0);	// STAND-IN (compiler-ids): Stuart builds the vector in the product; 13 bytes off
 			FVector		bv=mOrientation*launchVector;
 			FVector		ov=mAutoAimTarget->GetVelocity();
 
@@ -2546,7 +2546,7 @@ void CBattleEngine::UpdateAutoAim()	// FUNCTION: 0x0040b120
 }
 
 //******************************************************************************************
-// STAND-IN (inline budget): a local reconstruction of Stuart's reference call shape. The retail callers
+// STAND-IN (inline-budget): a local reconstruction of Stuart's reference call shape. The retail callers
 // pass this same output address through unit slot 90 (0040b95c, 0040be40).
 // Keeping the interface also leaves feature Elevation's Magnitude out of line.
 // Used at the auto-aim line test only: HandleAutoAim's target loop calls the member directly
@@ -2559,7 +2559,7 @@ static inline void GetTargetablePosition(CUnit *unit,FVector &position)
 // Retail 0040bbec..0040bc32 keeps the Z difference extended, rounds X/Y to
 // float, and adds (Z squared + X squared) before Y squared. This distinct range
 // value must not be reused for Elevation's later Magnitude call at 0040bcc8.
-// STAND-IN (spelling, ids): this helper expresses the measured boundary; its name is not recovered. Stuart's
+// STAND-IN (compiler-ids): this helper expresses the measured boundary; its name is not recovered. Stuart's
 // `diff.MagnitudeSq()` at the feature range test is 761 bytes off.
 static inline float GetAutoAimFeatureRangeSquared(const FVector &delta)
 {
@@ -3195,7 +3195,7 @@ void CBattleEngine::GetLaunchPosition(	// FUNCTION: 0x0040c990
 	}
 }
 
-// STAND-IN (layout): CRoundData's ballistic-arc predicate (it has gravity, is not a beam and not mUnknown6C), a plain
+// STAND-IN (control-flow): CRoundData's ballistic-arc predicate (it has gravity, is not a beam and not mUnknown6C), a plain
 // function here, not inline, so weapon.cpp's identical out-of-line IsBallistic folds into it (/OPT:ICF folds only
 // copies of the same selection) and .text keeps retail's size. Retail's was an inline: its 0040d0f0 heads
 // GetLaunchPosition's batch of deferred inlines, while this plain copy comes after that batch. GetLaunchPosition, defined
@@ -3693,7 +3693,7 @@ void CBattleEngine::DeactivateThrusters()	// FUNCTION: 0x0040eb50
 }
 
 //******************************************************************************************
-// STAND-IN (inline budget): the inactive path owns the traversal separately from the caller's iterator. This
+// STAND-IN (inline-budget): the inactive path owns the traversal separately from the caller's iterator. This
 // preserves both expanded position setters and their out-of-line SetCurrentPos tails; Stuart's loop in place is 169 bytes
 // off. The name is not recovered.
 static void StopEngineEffects(ListIterator<CValidatedFoR> &iterator)
@@ -3848,7 +3848,7 @@ void	CBattleEngine::WeaponOverheated()	// FUNCTION: 0x0040f110
 // FUNCTION: 0x00405950 ?GetRenderAnimation@CCockpit@@UAE?AW4EAnimMode@@XZ
 // FUNCTION: 0x00405960 ?GetRealAnimIndex@CCockpit@@UAEHXZ
 // FUNCTION: 0x00405d80 ??1CParticleEffectLink@@QAE@XZ
-// FUNCTION: 0x00405a00 ?Unknown13@CMCMech@@UAEHXZ
+// FUNCTION: 0x00405a00 ?GetStepPhaseLimit@CMCMech@@UAEHXZ
 // FUNCTION: 0x00405a10 ??1CMCBattleEngine@@UAE@XZ
 // CUnit's inline virtuals (unit.h): CBattleEngine's vtable is the first to reference them.
 // FUNCTION: 0x00405d90 ?GetRenderColour@CUnit@@UAEKXZ
@@ -3876,6 +3876,6 @@ void	CBattleEngine::WeaponOverheated()	// FUNCTION: 0x0040f110
 // FUNCTION: 0x00404d00 init:ID_FMATRIX
 
 //******************************************************************************************
-// STAND-IN (link layout): retail's 8 unreferenced .bss bytes at the end of this object; no code in the specimen addresses them (an
+// STAND-IN (link-layout): retail's 8 unreferenced .bss bytes at the end of this object; no code in the specimen addresses them (an
 // end-stage concession, applied 2026-10-16; sized from the data-event alignment measurement).
 char gLinkBss_BattleEngine[8] = { 0 };

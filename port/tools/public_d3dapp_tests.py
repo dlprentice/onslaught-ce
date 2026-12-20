@@ -20,8 +20,11 @@ import resource
 import shlex
 import subprocess
 
+import sys
 ROOT = Path(__file__).resolve().parents[2]
 PORT = ROOT / "port"
+sys.path.insert(0, str(PORT))
+import build  # noqa: E402
 SUPPORT = PORT / "tools/tests"
 PUBLIC = PORT / "platform/public"
 CASES = ("boot", "wide", "wide-only-on", "wide-only-off", "no-modes", "mixed", "saved", "saved-msaa", "preset-index", "windowed",
@@ -79,12 +82,8 @@ def function(text, expression):
 def baseline_source(root, scratch):
     selected = scratch / "baseline"
     selected.mkdir(exist_ok=True)
-    for name in ("d3dapp.cpp", "Career.cpp"):
-        (selected / name).write_bytes((root / "src" / name).read_bytes())
-    for name in ("0041-widescreen-screen-shape.patch", "0045-widescreen-mode-gate.patch", "0046-widescreen-native-default.patch"):
-        patch = root / "port/patches" / name
-        command(["patch", "-p1", "-d", selected, "-i", patch, "--forward", "-r", "-"])
-    text = (selected / "d3dapp.cpp").read_text()
+    text = build.patched_text(["d3dapp.cpp"], only=("0041", "0045", "0046"), root=root)["d3dapp.cpp"]
+    (selected / "d3dapp.cpp").write_text(text, encoding="latin-1")
     parts = ['#include "public_d3dapp_support.h"', '#define DX_SCREEN_WIDTH 640\n#define DX_SCREEN_HEIGHT 480',
              'static CD3DApplication *g_pD3DApp;\nstatic IDirect3DQuery9 *gResourceQuery;']
     parts += re.findall(r'^CTweakSLONG\s+[^\n]+;', text, re.M)
@@ -108,11 +107,8 @@ def baseline_source(root, scratch):
 def recovery_source(scratch, public):
     """Compile the actual active recovery caller block, with its normal member names bound to the test owner."""
     scratch.mkdir(parents=True, exist_ok=True)
-    shell = scratch / "ltshell.cpp"
-    shell.write_bytes((ROOT / "src/ltshell.cpp").read_bytes())
-    if public:
-        command(["patch", "-p1", "-d", scratch, "-i", PORT / "patches/0069-public-adapter-ordinal.patch", "--forward", "-r", "-"])
-    text = shell.read_text()
+    text = build.patched_text(["ltshell.cpp"], only=("0069",) if public else (), sealed=not public)["ltshell.cpp"]
+    (scratch / "ltshell.cpp").write_text(text, encoding="latin-1")
     query = text.index("m_pD3D->GetAdapterDisplayMode( ")
     start = text.rfind("if( m_bWindowed )", 0, query)
     block = function(text[start:], r'^if\(\s*m_bWindowed\s*\)')
@@ -156,7 +152,8 @@ def target_syntax(scratch):
         target.write_bytes(build.normalise(text, target.parent, index, [headers, headers / "MissionScript"]).encode("latin-1"))
     # The exported tree omits the old header, so also install the public header in that case.
     if not (headers / "d3dapp.h").exists(): (headers / "d3dapp.h").write_bytes((PUBLIC / "d3dapp.h").read_bytes())
-    command(["patch", "-p1", "-d", headers, "-i", PORT / "patches/0002-global-operator-new.patch", "--forward", "-r", "-"])
+    for hname, htext in build.patched_text(["MemoryManager.h", "MemoryManagerMesh.h"], only=("0002",)).items():
+        (headers / hname).write_text(htext, encoding="latin-1")
     source = headers / "public-d3dapp.cpp"
     text = build.normalise((PUBLIC / "d3dapp.cpp").read_text(), headers, index, [headers])
     # window.cpp's optional fake-key diagnostic reads this one field by offset; check the actual target layout.
@@ -190,7 +187,7 @@ def main():
     common = compiler + ["-std=c++14", "-DBEA_PUBLIC_D3DAPP_TEST", "-DBEA_PUBLIC_GRAPHICS_HOST=1", "-I", str(SUPPORT)]
     recovery_source(scratch / "recovery", True)
     binary = scratch / "public-driver"
-    instrumentation = ["-fsanitize=address,undefined", "-fno-omit-frame-pointer"] if args.sanitizers else []
+    instrumentation = ["-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-fno-omit-frame-pointer"] if args.sanitizers else []
     command(common + instrumentation + ["-DBEA_PUBLIC_PRESENTATION_RECOVERY", "-I", scratch / "recovery", PUBLIC / "d3dapp.cpp", SUPPORT / "public_d3dapp_driver.cpp", "-o", binary])
     command([binary, "graphics-error"])
     results = {name: command([binary, name]) for name in CASES}

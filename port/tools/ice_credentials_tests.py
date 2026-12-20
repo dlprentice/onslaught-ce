@@ -40,8 +40,8 @@ def main() -> int:
         command.append("-m" + args.word_size)
     command += ["-I", str(include), "-I", str(root / "port/network"), str(root / "port/network/tests/ice_credentials_tests.cpp"), "-o", str(executable)]
     result = {"include": "pinned-header" if args.juice_include else "authored-interface-fixture", "compile_only": args.compile_only}
-    for label, command in [("compile", command)] + ([] if args.compile_only else [("run", [str(executable), str(output)])]):
-        run = subprocess.run(command, capture_output=True, timeout=60 if label == "compile" else 10)
+    for label, cmd in [("compile", command)] + ([] if args.compile_only else [("run", [str(executable), str(output)])]):
+        run = subprocess.run(cmd, capture_output=True, timeout=60 if label == "compile" else 10)
         (output / (label + ".stdout.log")).write_bytes(run.stdout)
         (output / (label + ".stderr.log")).write_bytes(run.stderr)
         result[label + "_rc"] = run.returncode

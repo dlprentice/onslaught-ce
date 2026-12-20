@@ -22,7 +22,10 @@ import subprocess
 import tempfile
 
 
+import sys
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'port'))
+import build as ce_build  # noqa: E402
 FIX = "0064-render-contracts.patch"
 SOURCES = ("DXSnow.cpp", "animal.cpp", "DXLandscape.cpp", "DXEngine.cpp")
 
@@ -368,27 +371,16 @@ def function(source, signature):
 def variants(source_root, out, receipt):
     raw = {name: (source_root / "src" / name).read_bytes() for name in SOURCES}
     receipt["sources"] = {name: digest(data) for name, data in raw.items()}
+    receipt["overlays"] = ce_build.overlay_file_sha256(SOURCES, root=source_root)
     result = {}
     for variant in ("baseline", "patched"):
         folder = out / variant
         folder.mkdir()
-        for name, data in raw.items():
-            (folder / name).write_bytes(data)
-        for patch in sorted((source_root / "port/patches").glob("*.patch")):
-            if variant == "baseline" and patch.name == FIX:
-                continue
-            data = patch.read_bytes()
-            sections = [s for s in re.split(br"(?=^--- a/)", data, flags=re.MULTILINE)
-                        if any(s.startswith(f"--- a/{name}\n+++ b/{name}\n".encode()) for name in SOURCES)]
-            if not sections:
-                continue
-            proc = subprocess.run(["patch", "--batch", "--forward", "--fuzz=0", "-p1", "-d", str(folder), "-r", "-"],
-                                  input=b"".join(sections), capture_output=True, timeout=10)
-            receipt["patches"].append({"variant": variant, "name": patch.name, "sha256": digest(data),
-                                       "exit": proc.returncode, "output": (proc.stdout+proc.stderr).decode()})
-            if proc.returncode:
-                raise RuntimeError(f"{variant}: {patch.name} did not apply")
-        result[variant] = {name: (folder / name).read_text(encoding="latin-1") for name in SOURCES}
+        skip = (FIX,) if variant == "baseline" else ()
+        texts = ce_build.patched_text(SOURCES, skip=skip, root=source_root)
+        for name, text in texts.items():
+            (folder / name).write_text(text, encoding="latin-1")
+        result[variant] = texts
     return result
 
 

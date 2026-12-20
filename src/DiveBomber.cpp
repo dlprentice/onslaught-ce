@@ -3,7 +3,7 @@
 // ones; the #line places them.
 
 #include "common.h"
-class CDiveBomberGuide;class CDiveBomberAI;class CUnitAI;	// STAND-IN (end-stage RTTI order): retail's ??_R4 order implies these type records were created in this order (an unidentified header mention); found by an RTTI-order search
+class CDiveBomberGuide;class CDiveBomberAI;class CUnitAI;	// STAND-IN (rtti-order): retail's ??_R4 order implies these type records were created in this order (an unidentified header mention); found by an RTTI-order search
 #include "unit.h"
 #include "InitThing.h"
 #include "RenderThing.h"

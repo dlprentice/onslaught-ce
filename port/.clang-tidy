@@ -1,0 +1,40 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Bug-finding clang-tidy profile scoped strictly to authored port/game/ and port/platform/ C++
+# (NEVER run on retail src/ — retail line counts and VC6 byte-parity are sacred).
+# Run with python3 port/tools/ce_static_lint.py --ninja-file local-data/port/build/linux/build.ninja
+InheritParentConfig: false
+Checks: >-
+  -*,
+  clang-analyzer-core.CallAndMessage,
+  clang-analyzer-core.DivideZero,
+  clang-analyzer-core.NullDereference,
+  clang-analyzer-core.StackAddressEscape,
+  clang-analyzer-core.UndefinedBinaryOperatorResult,
+  clang-analyzer-core.uninitialized.*,
+  clang-analyzer-cplusplus.NewDelete,
+  clang-analyzer-cplusplus.NewDeleteLeaks,
+  clang-analyzer-unix.Malloc,
+  clang-analyzer-unix.MallocSizeof,
+  clang-analyzer-unix.MismatchedDeallocator,
+  clang-analyzer-unix.cstring.*,
+  bugprone-bool-pointer-implicit-conversion,
+  bugprone-dangling-handle,
+  bugprone-inaccurate-erase,
+  bugprone-infinite-loop,
+  bugprone-integer-division,
+  bugprone-misplaced-operator-in-strlen-in-alloc,
+  bugprone-misplaced-widening-cast,
+  bugprone-sizeof-expression,
+  bugprone-string-constructor,
+  bugprone-string-integer-assignment,
+  bugprone-suspicious-memset-usage,
+  bugprone-suspicious-semicolon,
+  bugprone-swapped-arguments,
+  bugprone-undefined-memory-manipulation,
+  bugprone-unchecked-optional-access,
+  bugprone-use-after-move,
+  bugprone-virtual-near-miss
+HeaderFilterRegex: '(^|.*/)port/(game|platform)/'
+SystemHeaders: false
+FormatStyle: none
+WarningsAsErrors: ''

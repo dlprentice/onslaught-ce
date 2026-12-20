@@ -21,7 +21,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import deps  # noqa: E402
 from window_tests import private_ui_compile_args
 
+import sys
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "port"))
+import build as ce_build  # noqa: E402
 SOURCES = ("ltshell.cpp", "PCPlatform.cpp", "BattleEngine.cpp")
 FUNCTIONS = {
     "INIT": ("ltshell.cpp", r"HRESULT PCLTShell::InitDirectInput\( HWND hDlg \)"),
@@ -42,20 +45,14 @@ def definition(source, signature):
     return found[0] + "\n"
 
 
-def patched(out, patches, override=None):
-    for name in SOURCES:
-        (out / name).write_bytes((ROOT / "src" / name).read_bytes())
-    for path in sorted(patches.glob("*.patch")):
-        data = override if override and path.name == override[0] else None
-        data = data[1].encode("latin1") if data else path.read_bytes()
-        sections = [s for s in re.split(br"(?=^--- a/)", data, flags=re.MULTILINE)
-                    if any(s.startswith(f"--- a/{n}\n+++ b/{n}\n".encode()) for n in SOURCES)]
-        if sections:
-            r = subprocess.run(["patch", "--batch", "--forward", "--fuzz=0", "-p1", "-d", str(out), "-r", "-"],
-                               input=b"".join(sections), capture_output=True, timeout=10)
-            if r.returncode:
-                raise AssertionError(f"patch failed: {path.name}: {r.stdout + r.stderr}")
-    return {name: (out / name).read_text(encoding="latin-1") for name in SOURCES}
+def patched(out, override=None):
+    texts = ce_build.patched_text(SOURCES)
+    if override is not None:
+        fname, text = override
+        texts[fname] = text
+    for name, text in texts.items():
+        (out / name).write_text(text, encoding="latin-1")
+    return texts
 
 
 class RumbleTests(unittest.TestCase):
@@ -71,7 +68,7 @@ class RumbleTests(unittest.TestCase):
     def build(self, name, rumble=None, dinput=None, patch=None, network=False):
         folder = self.out / name
         (folder / "src").mkdir(parents=True)
-        files = patched(folder / "src", ROOT / "port/patches", patch)
+        files = patched(folder / "src", patch)
         (folder / "callers.inc").write_text("\n".join(definition(files[f], s) for f, s in FUNCTIONS.values()))
         common = folder / "platform/common"
         common.mkdir(parents=True)
@@ -145,7 +142,7 @@ class RumbleTests(unittest.TestCase):
         self.passes(self.run_case(net, "hit"), "hit: rumble")
 
     def test_faithful_body_is_empty(self):
-        files = patched(self.out, ROOT / "port/patches")
+        files = patched(self.out)
         body = definition(files["PCPlatform.cpp"], FUNCTIONS["TRIGGER"][1])
         outside = re.sub(r"#ifdef CE_VERSION.*?#endif", "", body, flags=re.DOTALL)
         self.assertNotRegex(re.sub(r"//[^\n]*", "", outside), r";", "the faithful build's TriggerRumble stays empty")
@@ -153,7 +150,7 @@ class RumbleTests(unittest.TestCase):
     def test_mutants_are_caught(self):
         rumble = (ROOT / "port/game/ce_rumble.cpp").read_text()
         dinput = (ROOT / "port/platform/common/dinput.cpp").read_text()
-        patch = (ROOT / "port/patches/0105-ce-rumble.patch").read_text()
+        patch = ce_build.patched_text(["PCPlatform.cpp"])["PCPlatform.cpp"]
         header = (ROOT / "port/game/ce_rumble.h").read_text()
         mutants = [
             ("no-tape-fence", "rumble", '"BEA_PORT_TAPE", "BEA_PORT_PROBES"', '"BEA_UNUSED", "BEA_PORT_PROBES"',
@@ -169,9 +166,9 @@ class RumbleTests(unittest.TestCase):
              ("hit", "", None)),
             ("motors-swapped", "dinput", "SDL_RumbleGamepad(d->pad, low, high, ms)", "SDL_RumbleGamepad(d->pad, high, low, ms)",
              ("hit", "", None)),
-            ("pad-number", "patch", "+\tPortCeTriggerRumble((void *const *)LT.pJoystick, LT.mJoypads, pad);",
-             "+\tPortCeTriggerRumble((void *const *)LT.pJoystick, LT.mJoypads, 0);", ("two-pads", "", None)),
-            ("no-call", "patch", "+\tPortCeTriggerRumble((void *const *)LT.pJoystick, LT.mJoypads, pad);", "+\t(void)pad;",
+            ("pad-number", "patch", "\tPortCeTriggerRumble((void *const *)LT.pJoystick, LT.mJoypads, pad);",
+             "\tPortCeTriggerRumble((void *const *)LT.pJoystick, LT.mJoypads, 0);", ("two-pads", "", None)),
+            ("no-call", "patch", "\tPortCeTriggerRumble((void *const *)LT.pJoystick, LT.mJoypads, pad);", "\t(void)pad;",
              ("hit", "", None)),
         ]
         caught = []
@@ -180,7 +177,7 @@ class RumbleTests(unittest.TestCase):
                 text = {"rumble": rumble, "dinput": dinput, "patch": patch}[where]
                 self.assertEqual(text.count(old), 1, name)
                 kwargs = {"rumble": {"rumble": rumble.replace(old, new)}, "dinput": {"dinput": dinput.replace(old, new)},
-                          "patch": {"patch": ("0105-ce-rumble.patch", patch.replace(old, new))}}[where]
+                          "patch": {"patch": ("PCPlatform.cpp", patch.replace(old, new))}}[where]
                 exe = self.build(name, **kwargs)
                 ran = self.run_case(exe, case, ini, extra)
                 self.assertNotEqual(ran.returncode, 0, f"mutant {name} survived: {ran.stdout}{ran.stderr}")

@@ -56,7 +56,7 @@ BOOL CSphere::CollideWithCylinder(void *a, CCollisionMove *move, CCylinder *othe
 // split, the named initialDistance and the reused dot (as CCylinder writes it) are natural steps.
 //
 //
-// STAND-IN (spellings, no code): FOrderVector holds file-local copies of FVector's Magnitude, dot product and += that
+// STAND-IN (operand-order): FOrderVector holds file-local copies of FVector's Magnitude, dot product and += that
 // differ from maths.h only in bracketing, term order and (Dot2) being static, each used once below. VC6 sorts a sum's
 // terms by rank key (the rank tool: a temporary's key is its number << 6, an IND's its base's low byte << 8 plus 7,
 // a product's L + 2R + 0x47); a bracketed term or pair is added first.
@@ -92,7 +92,7 @@ BOOL CSphere::CollideWithSphere(void *a, CCollisionMove *move, CSphere *other, C
 		float initialDistance = sqrtf(distanceSquared);
 		if (initialDistance - radius >= -0.0001f)
 		{
-			float speed = static_cast<const FOrderVector &>(relativeMove).Mag();	// STAND-IN, see above
+			float speed = static_cast<const FOrderVector &>(relativeMove).Mag();	// STAND-IN (operand-order), see above
 			float distance = -initialSeparation.Magnitude();
 			float aa = speed * speed;
 			float bb = 2 * (speed * distance);
@@ -109,11 +109,11 @@ BOOL CSphere::CollideWithSphere(void *a, CCollisionMove *move, CSphere *other, C
 			FVector normal = move->mPos - ownMove->mPos;
 			normal.Z = 0;
 			normal.Normalise();
-			float dot = static_cast<const FOrderVector &>(normal).Dot(move->mMove);	// STAND-IN, see above
+			float dot = static_cast<const FOrderVector &>(normal).Dot(move->mMove);	// STAND-IN (operand-order), see above
 			if (dot < 0)
 				move->mMove = move->mMove + normal * -dot;
-			static_cast<FOrderVector &>(move->mPos).Add1(move->mMove);	// STAND-IN, see above
-			dot = FOrderVector::Dot2(normal, ownMove->mMove);	// STAND-IN, see above
+			static_cast<FOrderVector &>(move->mPos).Add1(move->mMove);	// STAND-IN (operand-order), see above
+			dot = FOrderVector::Dot2(normal, ownMove->mMove);	// STAND-IN (operand-order), see above
 			if (dot > 0)
 				ownMove->mMove = ownMove->mMove + normal * -dot;
 			ownMove->mPos += ownMove->mMove;

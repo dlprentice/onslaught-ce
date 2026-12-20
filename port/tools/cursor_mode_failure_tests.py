@@ -122,9 +122,8 @@ DEFINE_HOOK(SetRS) DEFINE_HOOK(SetTex) DEFINE_HOOK(SetTSS) DEFINE_HOOK(SetSample
 DEFINE_HOOK(Draw) DEFINE_HOOK(DrawIdx) DEFINE_HOOK(SetVS) DEFINE_HOOK(SetVSC)
 DEFINE_HOOK(SetStream) DEFINE_HOOK(SetTransform) DEFINE_HOOK(SetPS) DEFINE_HOOK(SetPSC)
 DEFINE_HOOK(SetRT) DEFINE_HOOK(SetDS) DEFINE_HOOK(SetMat) DEFINE_HOOK(SetLight) DEFINE_HOOK(LightEnable)
-const int kDeviceSlots=130;
-void *hook_table[kDeviceSlots];
-void **HookTable(IDirect3DDevice9 *, int) { return hook_table; }
+void *hook_table[130];
+void **HookTable(IDirect3DDevice9 *) { return hook_table; }
 void SetSlot(void **, int, void *) {}
 void NoteDeviceTable(void **) {}
 FILE *gLog;

@@ -25,8 +25,8 @@ public:
 	virtual CCSPersistentThing	*IsPersistentCSThing() { return NULL; }			// 4
 	virtual void	MovedSector(CSector &from, CSector &to) {}					// 5
 	virtual void	Unknown6(CCollisionSeekingThing *other);					// 6 (004264a0, ret 4)
-	virtual class CGeneralVolume	*Unknown7() { return mShape; }				// 7 (004de070)
-	virtual BOOL	Unknown8(CCollisionSeekingThing *other);					// 8 (00426900, ret 4)
+	virtual class CGeneralVolume	*GetCollisionVolume() { return mShape; }				// 7 (004de070)
+	virtual BOOL	CanCollideWith(CCollisionSeekingThing *other);					// 8 (00426900, ret 4)
 	virtual void	SetShape(class CGeneralVolume *shape);						// 9 (Stuart's name; CBattleEngine::SetCollisionShape 00406444)
 	virtual SINT	Unknown10(const CSector &sector);							// 10 (00426920, integer return, ret 4)
 	void			SetCollisionMask(ULONG mask);								// 00426480

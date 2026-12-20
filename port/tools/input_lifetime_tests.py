@@ -26,7 +26,10 @@ import build
 from window_tests import private_ui_compile_args
 
 
+import sys
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'port'))
+import build as ce_build  # noqa: E402
 SOURCES = ("ltshell.cpp", "PCController.cpp", "Controller.cpp", "mouse.cpp")
 FUNCTIONS = {
     "INIT": ("ltshell.cpp", r"HRESULT PCLTShell::InitDirectInput\( HWND hDlg \)"),
@@ -133,20 +136,11 @@ def main():
     try:
         sources = {name: (args.source_root / "src" / name).read_bytes() for name in SOURCES}
         receipt["source_sha256"] = {name: sha(data) for name, data in sources.items()}
-        for name, data in sources.items():
-            (out / name).write_bytes(data)
-        for path in sorted((args.source_root / "port/patches").glob("*.patch")):
-            data = path.read_bytes()
-            sections = [section for section in re.split(br"(?=^--- a/)", data, flags=re.MULTILINE)
-                        if any(section.startswith(f"--- a/{name}\n+++ b/{name}\n".encode()) for name in SOURCES)]
-            if sections:
-                result = subprocess.run(["patch", "--batch", "--forward", "--fuzz=0", "-p1", "-d", str(out), "-r", "-"],
-                                        input=b"".join(sections), capture_output=True, timeout=10)
-                receipt["patches"].append({"name": path.name, "sha256": sha(data), "exit": result.returncode,
-                                           "output": (result.stdout + result.stderr).decode(errors="replace")})
-                if result.returncode:
-                    raise RuntimeError(f"patch failed: {path.name}")
-        bodies = {name: definition((out / file).read_text(encoding="latin-1"), signature)
+        receipt["overlays"] = ce_build.overlay_file_sha256(SOURCES, root=args.source_root)
+        overlaid = ce_build.patched_text(SOURCES, root=args.source_root)
+        for name, text in overlaid.items():
+            (out / name).write_text(text, encoding="latin-1")
+        bodies = {name: definition(overlaid[file], signature)
                   for name, (file, signature) in FUNCTIONS.items()}
         receipt["functions_sha256"] = {name: sha(body.encode()) for name, body in bodies.items()}
         calls = out / "callers.inc"

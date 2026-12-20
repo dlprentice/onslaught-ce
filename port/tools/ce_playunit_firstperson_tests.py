@@ -9,7 +9,16 @@ import unittest
 
 PORT = Path(__file__).resolve().parents[1]
 MODULE = PORT / "game/ce_playunit.cpp"
-SCENES = PORT / "patches/0241-ce-infantry-first-person.patch"
+CAMERA_MODULE = PORT / "game/ce_playunit_camera.cpp"
+WEAPONS_MODULE = PORT / "game/ce_playunit_weapons.cpp"
+
+
+def read_playunit():
+    return MODULE.read_text() + "\n" + CAMERA_MODULE.read_text() + "\n" + WEAPONS_MODULE.read_text()
+import sys
+sys.path.insert(0, str(PORT))
+import build as ce_build  # noqa: E402
+BLOCK_0241 = "0241"
 
 
 def body(source, signature):
@@ -24,7 +33,7 @@ def body(source, signature):
 
 
 def source():
-    s = MODULE.read_text()
+    s = read_playunit()
     return body(s, "bool DrawnFromFootEye()") + "\n" + body(s, "bool PortCePlayUnitHidesOwnMesh(")
 
 
@@ -53,6 +62,7 @@ struct Game {
 struct Engine { CCamera *camera = nullptr; CCamera *GetCamera(){return camera;} } ENGINE;
 bool gUnitViewMade=false, gUnitViewHideBody=false;
 struct { bool valid; } gUnitViewRig = {};
+static void TestNoteHideOwnMesh(const CThing *) {}
 @OWNER@
 int main() {
     CUnit soldier, observer;
@@ -86,13 +96,13 @@ int main() {
         with tempfile.TemporaryDirectory() as td:
             td = Path(td)
             cpp, binary = td / "fixture.cpp", td / "fixture"
-            cpp.write_text(fixture.replace("@OWNER@", body(MODULE.read_text(), "bool UnitViewHidesBody()") + "\n" + source()))
+            cpp.write_text(fixture.replace("@OWNER@", body(read_playunit(), "bool UnitViewHidesBody()") + "\n" + source()))
             subprocess.run([os.environ.get("CXX", "c++"), "-std=c++17", "-Wall", "-Wextra",
                             "-I", str(PORT / "game"), str(cpp), "-o", str(binary)], check=True)
             self.assertEqual(subprocess.run([str(binary)]).returncode, 0)
 
     def test_bound_zoom_is_owned_by_the_active_modern_unit_only(self):
-        module = MODULE.read_text()
+        module = read_playunit()
         receive = body(module, "virtual void ReceiveButtonAction(")
         native_actions = body(module, "static bool IsEngineButton(")
         needed = sorted(set(re.findall(r"\bBUTTON_[A-Z_0-9]+", receive + native_actions)))
@@ -163,12 +173,12 @@ int main(){
             self.assertEqual(subprocess.run([str(binary)]).returncode, 0)
 
     def test_drawing_never_changes_visibility_or_suppresses_shadow_submission(self):
-        adds = [l[1:].strip() for l in SCENES.read_text().splitlines() if l.startswith("+") and not l.startswith("+++")]
+        adds = [l[1:].strip() for l in ce_build.overlay_diff_text(BLOCK_0241).splitlines() if l.startswith("+") and not l.startswith("+++")]
         self.assertEqual(adds.count("if (PortCePlayUnitHidesOwnMesh(this)) return;"), 2)
         self.assertFalse(any(re.search(r"Flag|Shadow|Delete|Shutdown", l) for l in adds))
 
     def test_modern_views_use_the_presented_camera_origin_for_the_fire_ray(self):
-        src = MODULE.read_text()
+        src = read_playunit()
         aimed = body(src, "void FireTick(")
         self.assertIn('(gOnFoot && gViewMode != kViewLook) ? FootAimEye(u->GetPos()) : gCamera->GetPos()', aimed)
         self.assertIn("FootAimEye(place)", body(src, "FVector LookEye("))

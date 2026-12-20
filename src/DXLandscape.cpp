@@ -1192,7 +1192,7 @@ static inline void AppendLandscapeFarCell(UWORD *&idx, BOOL &joined, SINT vert, 
 }
 
 //******************************************************************************************
-// STAND-IN (CalcLODs 00546b40): the actual FMatrix column read through a free function, with its second and third
+// STAND-IN (operand-order): the actual FMatrix column read through a free function, with its second and third
 // values bracketed. The brackets add two no-code x87 nodes (C2's 0x162) to the column's store chain. They fill the two
 // idle cycles between its stores (scheduler trace, CalcLODs' region 2), so `lea esi,[edi+0x14]` and `patches = 0` issue
 // after the folded load of mLastPos.X, as retail's do (00546be3..00546bf4), not in the first gap. The shared GetColumnY
@@ -1222,7 +1222,7 @@ static inline FVector LandscapeColumnY(const FMatrix &orientation)
 // Retail keeps the tile index t in memory: stored once (00546e3a) and re-read at each use, the slot (00546f62), the
 // queue's 16-bit read (`mov bx,WORD PTR [esp+0x3c]`, 00547130) and twice in RequestTile: at 00547157, after the
 // queue's stores, and again at 0054718b with no store or call between the two (why retail reads it a second time is
-// unknown). t is declared at function scope. STAND-IN (dead escape, see the end of the lock block): `if (0)
+// unknown). t is declared at function scope. STAND-IN (frame-layout): `if (0)
 // ToWCHAR((char *)&t);` never runs and emits nothing; taking t's address keeps it in memory in VC6's intermediate
 // representation, which gives the store, the slot's reload in retail's order, the queue's low-word read and
 // RequestTile's first read (the strip-close stores through idx kill t's value because t's scope encloses idx's origin).
@@ -1262,12 +1262,12 @@ static inline FVector LandscapeColumnY(const FMatrix &orientation)
 // tile)` (a suggested form), which gives retail's 16-bit `and ax,0x7fff` (00547197; see LandscapeTexture.h) ->
 // 15/69/543 (the function one byte shorter; the register is still cx). Then: the far ring writes
 // idx[3] = below - 1 before idx[5] = below (see AppendLandscapeFarCell), retail's `lea ebx,[eax-1]` -> 13/65/546.
-// STAND-IN (admitted only with the match): x initialised before vert, the latch's reloads in retail's order (15/69/543
+// STAND-IN (operand-order): x initialised before vert, the latch's reloads in retail's order (15/69/543
 // -> 15/65/547 before the far ring).
 // MATCH (whole function, byte check 61/61): t at function scope with the dead escape and
 // the request as RequestTile(second read of t, TileEntry(t)) give the slot block and frame (27/191/1321 without the
 // arms): the pinned VC6 evaluates this call's arguments right to left (observed for this call; C++ leaves the order
-// unspecified), so the entry is formed before t is read again, retail's 0054718b. Then three self-copy arms (STAND-INs,
+// unspecified), so the entry is formed before t is read again, retail's 0054718b. Then three self-copy arms (stand-ins,
 // LandscapeTexture.h: TileEntry's row and index, RequestTile's old) set the request's registers: the texture pointer
 // edx, the masked tile edi, old ax, the second read ecx, the index eax.
 // Without the row arm 0/50/518, without the index arm 0/6/16, without old's arm 0/30/509, without x's initialiser
@@ -1306,7 +1306,7 @@ void CDXLandscape::CalcLODs(C3DGamut *gamut, int viewpoint)	// FUNCTION: 0x00546
 		idx[1] = 0;
 		idx[0] = 0;
 		idx += 2;
-		// STAND-IN (kept private, admitted only with a complete match): x is declared
+		// STAND-IN (compiler-ids): x is declared
 		// here with an initialiser, before vert, though every use follows the x loop's for-init. Plain form: x declared
 		// bare in the y loop. Effect: x's first definition precedes vert's, which numbers its web first, so the latch and
 		// the far ring's entry reload vert before x as retail's (0054721c..00547220, 005472e8..005472ec; split pieces are
@@ -1412,7 +1412,7 @@ void CDXLandscape::CalcLODs(C3DGamut *gamut, int viewpoint)	// FUNCTION: 0x00546
 						lod2->mUnknown08++;
 						if (tex)
 						{
-							// STAND-IN: the request's tile is read through a volatile view of t. Plain form (`RequestTile(t, ...)`): t's
+							// STAND-IN (frame-layout): the request's tile is read through a volatile view of t. Plain form (`RequestTile(t, ...)`): t's
 							// value from the entry's read is reused (4/86/565 on the match, 23/155/1873 at the step that added the view).
 							// Unlike the other stand-ins this one emits code, the native second load of t from memory (0054718b); it is
 							// also t's fifth reference, which sorts the frame as retail's. Why retail reads t a second time is unknown;
@@ -1443,7 +1443,7 @@ void CDXLandscape::CalcLODs(C3DGamut *gamut, int viewpoint)	// FUNCTION: 0x00546
 			cam.Y += 8.0f;
 			cam.X -= 512.0f;
 		}
-		// STAND-IN (see above): a dead call taking t's address. It never runs and emits no code; it keeps t in memory.
+		// STAND-IN (frame-layout) [see above]: a dead call taking t's address. It never runs and emits no code; it keeps t in memory.
 		if (0) ToWCHAR((char *)&t);
 		mUnknown34 = idx - start;
 		mIB->Unlock();
@@ -1696,6 +1696,6 @@ float CDXLandscape::TileComplexity(SINT tile)	// FUNCTION: 0x00547a60
 	}
 	return MAP.GetHeightScale() * worst;
 }
-// STAND-IN (link layout): retail's 32 unreferenced .bss bytes at the end of this object; no code in the specimen addresses them (an
+// STAND-IN (link-layout): retail's 32 unreferenced .bss bytes at the end of this object; no code in the specimen addresses them (an
 // end-stage concession, applied 2026-10-16; sized from the data-event alignment measurement).
 char gLinkBss_DXLandscape[32] = { 0 };

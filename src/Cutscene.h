@@ -63,8 +63,8 @@ public:
 	virtual void	Render(DWORD flags);					// 004dbec0
 	virtual float	GetRTRadius();							// 004dbfb0
 	virtual CMESH	*GetRTMesh();							// 004dbf80
-	virtual void	Unknown12();							// 004dbe50: activate
-	virtual void	Unknown13();							// 004dbe90: reset
+	virtual void	Activate();							// 004dbe50: activate
+	virtual void	Reset();							// 004dbe90: reset
 	virtual float	GetFrameIncrement(EAnimMode am, int *realindex);	// 004dbfc0
 	virtual void	GetMovieCameraPosition(FMatrix *ori, FVector *pos, float *fov, IRenderableThing *thing);	// 004dbff0
 	virtual SINT	Unknown27();							// 004dbc20: render-thing class id (out of line: retail folds it with CInfantryUnit::GetImposterFrames, a non-inline function)

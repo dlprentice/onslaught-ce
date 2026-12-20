@@ -194,6 +194,7 @@ int CePlayUnitSlotsListTakeable(int allegiance, CePlayUnitSlotCandidate *out, in
 	if (!(CePolicyActiveToggles() & CE_TOGGLE_PLAY_UNIT)) return 0;
 
 	int count = 0;
+	CeEntityWorldLookupScope worldLookupScope;
 	ListIterator<CUnit> it(&WORLD.GetUnitNB());
 	for (CUnit *u = it.First(); u && count < max; u = it.Next())
 	{
@@ -210,7 +211,7 @@ int CePlayUnitSlotsListTakeable(int allegiance, CePlayUnitSlotCandidate *out, in
 		const float maxL = u->GetMaxLife();
 		CePlayUnitSlotCandidate &c = out[count++];
 		c.unitHandle = h;
-		c.spawnSeq = CeEntitySpawnSeqLookup(u);
+		c.spawnSeq = CeEntitySpawnSeqOfHandle(h);
 		c.classId = classId;
 		c.x = pos.X;
 		c.y = pos.Y;

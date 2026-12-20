@@ -21,7 +21,7 @@ SINT CRTCutscene::Unknown27()	// FUNCTION: 0x004dbc20
 
 CRTCutscene::~CRTCutscene()	// FUNCTION: 0x004dbc50
 {
-	Unknown13();
+	Reset();
 	SAFE_DELETE(mMeshes);
 	for (SINT n = 0; n < mNumMeshes; n++)
 		delete mNames[n];
@@ -47,7 +47,7 @@ void CRTCutscene::Init(CInitRenderThing *init)	// FUNCTION: 0x004dbd80
 	mCurrentIndex = -1;
 }
 
-void CRTCutscene::Unknown12()	// FUNCTION: 0x004dbe50
+void CRTCutscene::Activate()	// FUNCTION: 0x004dbe50
 {
 	if (!mActive)
 	{
@@ -57,7 +57,7 @@ void CRTCutscene::Unknown12()	// FUNCTION: 0x004dbe50
 	}
 }
 
-void CRTCutscene::Unknown13()	// FUNCTION: 0x004dbe90
+void CRTCutscene::Reset()	// FUNCTION: 0x004dbe90
 {
 	if (mActive)
 	{

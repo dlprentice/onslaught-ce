@@ -191,14 +191,11 @@ class AnisoQualityTests(unittest.TestCase):
                 self.assert_pass("fenced", ini="anisotropic_filtering=16\n", env={fence: "1", "BEA_PORT_CE_LAYER": "1"})
 
     def test_patch_leaves_faithful_build_unchanged(self):
+        sys.path.insert(0, str(ROOT / "port"))
+        import build as ce_build
         files = ("game.cpp", "DXEngine.cpp", "DXLandscape.cpp", "DXWater.cpp")
-        hook_sites = tuple(sorted(p.name for p in (ROOT / "port/patches").glob("03[0-9][0-9]-ce-hook-*.patch")))
-        with tempfile.TemporaryDirectory(prefix="aniso-patch-") as td:
-            base = Path(td)
-            # Isolate 0355 cleanly by stopping the queue after 0355 (later patches like 0381+ sit on top of 0355).
-            later = tuple(sorted(p.name for p in (ROOT / "port/patches").glob("*.patch") if p.name > "0355-ce-anisotropic-filtering.patch"))
-            with_p = patched(base / "with", files, skip=later)
-            without_p = patched(base / "without", files, skip=("0355-ce-anisotropic-filtering.patch", *later))
+        with_p = ce_build.patched_text(files)
+        without_p = ce_build.patched_text(files, skip=ce_build.overlay_id_closure("0355", files))
         for name in files:
             with self.subTest(file=name):
                 self.assertNotEqual(with_p[name], without_p[name])

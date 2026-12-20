@@ -275,7 +275,7 @@ void CRenderInfo::Apply(bool a, bool b)	// FUNCTION: 0x00550d50
 		if (mFVF)
 			LT.ForceFVF(mFVF);
 		mFVFChanged = false;
-		// STAND-IN (order; review F 2026-10-15). Read back through a reference: retail keeps this test of the flag it just cleared (005511b8 mov al,bl;
+		// STAND-IN (operand-order). Read back through a reference: retail keeps this test of the flag it just cleared (005511b8 mov al,bl;
 		// 005511c0 cmp al,bl), where a direct read or a local folds the lighting block away.
 		const bool &changed = mFVFChanged;
 		if (changed && !(PCLTShell::mCurrentFVF & D3DFVF_NORMAL))
@@ -418,7 +418,7 @@ void CRenderInfo::GetBiasedProjection(D3DMATRIX *out)	// FUNCTION: 0x00551510
 //******************************************************************************************
 // A failed shader needs nothing on the PC (Apply 00550f46); the empty body is folded into the shared one (/OPT:ICF).
 
-#pragma auto_inline(off)	// retail keeps Apply's call
+#pragma auto_inline(off)	// STAND-IN (inline-budget): retail keeps Apply's call
 // FUNCTION: 0x0040c640
 void CRenderInfo::ShaderFailed()
 {

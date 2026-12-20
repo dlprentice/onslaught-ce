@@ -293,7 +293,7 @@ CParticle *CParticleManager::AllocateParticle(CParticleDescriptor *pd, BOOL impo
 		}
 		else if (important)
 		{
-			// STAND-IN (layout; review F 2026-10-15): the separate null test before the loop, and the `if (p)` after the
+			// STAND-IN (control-flow): the separate null test before the loop, and the `if (p)` after the
 			// admitted particle's fields; the plain for and the unguarded tail each lose 004cb5c0.
 			CParticle	*p;
 			p = mParticles;
@@ -301,7 +301,7 @@ CParticle *CParticleManager::AllocateParticle(CParticleDescriptor *pd, BOOL impo
 				rejected = TRUE;
 			else
 			{
-				// STAND-IN (layout): `goto reclaimed` leaves the loop with the particle just freed; a reclaimed flag with a break is
+				// STAND-IN (control-flow): `goto reclaimed` leaves the loop with the particle just freed; a reclaimed flag with a break is
 				// 409 bytes off, and searching first and freeing after the loop 592.
 				for (; p; p = p->mNext)
 					if (p->mPD)

@@ -275,7 +275,7 @@ void CDestroyableSegment::Update()	// FUNCTION: 0x00442d40
 }
 
 //******************************************************************************************
-// STAND-IN (reconstructed helper; review F 2026-10-15): the box point as a helper returning component sums; Update's inline
+// STAND-IN (inline-budget): the box point as a helper returning component sums; Update's inline
 // spelling (origin + FVector(x, y, z)) loses 00442f60.
 static inline FVector GetSegmentBoxPoint(CMeshPart *part)
 {
@@ -553,7 +553,7 @@ static inline CMeshPart *PartOf(CDestroyableSegment *segment)
 
 // The mesh particle shares the sprite tile fields: CPDMesh::Unknown10 passes mU0, mU1, mV0
 // to MakeRotationF as yaw, pitch, roll (004c4dc0). In memory those floats are
-// yaw at +0xc8, roll at +0xcc and pitch at +0xd0. STAND-IN (declared view; review F 2026-10-15): this local view and helper are
+// yaw at +0xc8, roll at +0xcc and pitch at +0xd0. STAND-IN (inline-budget): this local view and helper are
 // reconstructed names and source spelling, not a recovered original type; they touch only those three floats.
 struct MeshAngularComponents
 {

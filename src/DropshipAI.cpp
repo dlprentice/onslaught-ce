@@ -17,7 +17,7 @@
 // A waypoint step: while its doors are shut it flies on, taking the next waypoint within slot 94's distance. The
 // flight comes first and the open-door case is the else: VC6 gives scratch registers to single-block temporaries in the
 // order of the source, so the else arm's vtable load must come after the waypoint's (004484c9..00448534).
-void CDropshipAI::Unknown8(CEvent *event)	// FUNCTION: 0x00448490
+void CDropshipAI::FollowWaypoints(CEvent *event)	// FUNCTION: 0x00448490
 {
 	if (mWaypoint.ToRead())
 	{
@@ -32,19 +32,19 @@ void CDropshipAI::Unknown8(CEvent *event)	// FUNCTION: 0x00448490
 			}
 			else
 			{
-				Unknown6();
+				StartFighting();
 				return;
 			}
 		}
 		EVENT_MANAGER.AddEvent(3001, this, EVENT_MANAGER.GetTime() + 1.0f, START_OF_FRAME, NULL, (CScheduledEvent *)event);
 	}
 	else
-		Unknown6();
+		StartFighting();
 }
 
 //******************************************************************************************
 // A fighting step, by the state of its doors.
-void CDropshipAI::Unknown9(CEvent *event)	// FUNCTION: 0x00448580
+void CDropshipAI::Fight(CEvent *event)	// FUNCTION: 0x00448580
 {
 	if ((!mAIMode) || (mForUnit->IsDying()))
 		return;
@@ -59,7 +59,7 @@ void CDropshipAI::Unknown9(CEvent *event)	// FUNCTION: 0x00448580
 	switch (ship->mDoorState)
 	{
 	case 0:
-		Unknown4();
+		UpdateTarget();
 		if (mTarget.ToRead())
 		{
 			ship->GoToPoint(mTarget->GetPos(), FALSE);
@@ -95,10 +95,10 @@ void CDropshipAI::Unknown9(CEvent *event)	// FUNCTION: 0x00448580
 				mForUnit->Unknown82();
 				break;
 			}
-			Unknown4();
+			UpdateTarget();
 			if (mTarget.ToRead())
 			{
-				Unknown3();
+				FireAtTarget();
 				break;
 			}
 		}
@@ -115,7 +115,7 @@ void CDropshipAI::Unknown9(CEvent *event)	// FUNCTION: 0x00448580
 }
 
 //******************************************************************************************
-float CDropshipAI::Unknown3()	// FUNCTION: 0x004487e0
+float CDropshipAI::FireAtTarget()	// FUNCTION: 0x004487e0
 {
 	mForUnit->Unknown86();
 	if (mForUnit->Unknown84())

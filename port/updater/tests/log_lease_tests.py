@@ -17,7 +17,7 @@ import subprocess
 import sys
 import tempfile
 import urllib.parse
-from log_concurrency_tests import Writer,sha,HERE,PORT,ROOT,deps
+from log_concurrency_support import Writer,sha,HERE,PORT,ROOT,deps
 
 NAMES=('onslaught-ce.log','onslaught-ce.old.log','onslaught-ce.concurrent-1.log','onslaught-ce.concurrent-2.log')
 
@@ -32,7 +32,7 @@ def main():
         shutil.copyfile(args.source_dir/name,selected/name);r['inputs']['port/updater/'+name]=sha(selected/name)
     (out/'platform/common').mkdir(parents=True,exist_ok=True)
     shutil.copyfile(PORT/'platform/common/ce_win_reparse.h',out/'platform/common/ce_win_reparse.h')
-    shutil.copyfile(HERE/'log_lease_driver.c',selected/'driver.c');r['inputs']['driver']=sha(selected/'driver.c');r['inputs']['generator']=sha(Path(__file__));r['inputs']['control_support']=sha(HERE/'log_concurrency_tests.py')
+    shutil.copyfile(HERE/'log_lease_driver.c',selected/'driver.c');r['inputs']['driver']=sha(selected/'driver.c');r['inputs']['generator']=sha(Path(__file__));r['inputs']['control_support']=sha(HERE/'log_concurrency_support.py')
     mc=deps.SRC/'monocypher-4.0.2/src';binary=out/'writer'
     common=['-std=gnu11','-O1','-g','-Wall','-Wextra','-Wno-unused-function','-Wno-unused-variable','-ffunction-sections','-fdata-sections',
             f'-I{mc}',f'-I{mc/"optional"}',f'-I{selected}',f'-I{PORT/"platform/common"}','-DCE_VERSION="fixture"','-DCE_COMMIT="log-lease"']

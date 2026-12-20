@@ -441,7 +441,7 @@ BOOL CCredits::RenderCredits(float time, int alpha)
 		WCHAR *text;
 		if (e->mId != -1 && e->mText == NULL)
 		{
-			// STAND-IN (register order only). Retail tests the section minus 2 against zero (section 2 reads
+			// STAND-IN (scheduling). Retail tests the section minus 2 against zero (section 2 reads
 			// GetCreditTitle) and steps the rest down with a decrement; every other section reads GetCreditTitleUS, case 1
 			// and the default being merged by the compiler. The natural `switch (e->mSection)` (cases 2 and 3 and a default,
 			// in any order, or on a named copy of the section) makes the same instructions with the loop's first scratch

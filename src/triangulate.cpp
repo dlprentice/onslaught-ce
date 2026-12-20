@@ -95,7 +95,7 @@ void	CTriangulate::AddPoint(FVector2 &p)	// FUNCTION: 0x004f7460
 	}
 }
 
-// STAND-IN (see SplitTriangle): a difference with a local result, the form triangulate.h's operator- had
+// STAND-IN (operand-order) [see SplitTriangle]: a difference with a local result, the form triangulate.h's operator- had
 // before it built its result in place. Name ours.
 inline FVector2	SubLocal(const FVector2 &a, const FVector2 &b)	{ FVector2 r; r.X = a.X - b.X; r.Y = a.Y - b.Y; return r; }
 
@@ -104,7 +104,7 @@ BOOL	CTriangulate::SplitTriangle(STriangle *t, FVector2 &p)	// FUNCTION: 0x004f7
 {
 	if (mNumVerts < mMaxVerts)
 	{
-		// STAND-IN (ids, operand order of the cross products): VC6 orders a product's operands by symbol id
+		// STAND-IN (compiler-ids): VC6 orders a product's operands by symbol id
 		// (the rank tool): retail's first cross product needs da.Y ahead of db.X, which no spelling with the three
 		// differences made the same way gives. Here da is formed from its components and db and dc are const references
 		// to SubLocal's results (the local-result form; with operator-'s constructed result the third product loads da.Y

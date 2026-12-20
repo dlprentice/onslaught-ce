@@ -438,7 +438,8 @@ void	PageDraw(float y)
 		snprintf(text, sizeof(text), "%d:%02d", elapsed / 60, elapsed % 60);
 		Widen(line, 48, text);
 		font->GetTextExtent(line, &size);
-		font->DrawTextWithShadow(320.f - float(size.cx / 2), y, 0xffffffff, line, 0, 0, 1.f, 1.f);
+		const long half = size.cx / 2;
+		font->DrawTextWithShadow(320.f - float(half), y, 0xffffffff, line, 0, 0, 1.f, 1.f);
 		return;
 	}
 	snprintf(text, sizeof(text), "%d:%02d", elapsed / 60, elapsed % 60);

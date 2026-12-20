@@ -12,7 +12,10 @@ import resource
 import subprocess
 import tempfile
 
+import sys
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'port'))
+import build as ce_build  # noqa: E402
 resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 OUT = ROOT / 'local-data/port/ce-career-restore-names-tests'
 OUT.mkdir(parents=True, exist_ok=True)
@@ -40,10 +43,8 @@ def declaration(source, name):
     assert match, name
     return source[match.start():source.index(';', match.end()) + 1]
 
-native = ROOT / 'src/FEPSaveGame.cpp'
-(work / 'FEPSaveGame.cpp').write_bytes(native.read_bytes())
-run(['patch', '--batch', '--forward', '-p1', '-i', str(ROOT / 'port/patches/0051-ce-cheat-switches-FEPSaveGame.patch')], 'patch')
-patched = (work / 'FEPSaveGame.cpp').read_text()
+patched = ce_build.patched_text(['FEPSaveGame.cpp'], only=('0051',))['FEPSaveGame.cpp']
+(work / 'FEPSaveGame.cpp').write_text(patched, encoding='latin-1')
 domain = int(re.search(r'\bcheatname\s*\[\s*(\d+)\s*\]', patched)[1])
 capacity = int(re.search(r'\bmSaveGameName\s*\[\s*(\d+)\s*\]', (ROOT / 'src/FEPSaveGame.h').read_text())[1])
 adapter = (ROOT / 'port/game/ce_career_restore_names.cpp').read_text()

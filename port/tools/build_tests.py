@@ -365,25 +365,25 @@ class PublicFlavourTests(unittest.TestCase):
 
 
 class IncrementalMirrorTests(unittest.TestCase):
-    def test_mirror_keeps_unchanged_patched_file_mtimes_and_uses_stamp_fast_path(self):
+    def test_mirror_keeps_unchanged_overlay_file_mtimes_and_uses_stamp_fast_path(self):
         import hashlib
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             (root / "src").mkdir(parents=True)
             (root / "config").mkdir(parents=True)
             (root / "game/data").mkdir(parents=True)
-            (root / "port/patches").mkdir(parents=True)
+            (root / "port/ce-src").mkdir(parents=True)
             (root / "src/header.h").write_text("int header_val = 1;\n")
             (root / "src/a.cpp").write_text('#include "header.h"\nint a() { return 1; }\n')
             (root / "src/b.cpp").write_text('#include "header.h"\nint b() { return 2; }\n')
             data_blob = b"fixture-data\n"
             (root / "game/data/f.inc").write_bytes(data_blob)
             (root / "config/game-data.sha256").write_text(f"{hashlib.sha256(data_blob).hexdigest()}  data/f.inc\n")
-            (root / "port/patches/0001-header.patch").write_text(
-                "--- a/header.h\n+++ b/header.h\n@@ -1 +1,4 @@\n+#ifndef CE_NETWORK_OFF\n+int net_val = 9;\n+#endif\n int header_val = 1;\n"
+            (root / "port/ce-src/header.h").write_text(
+                "#ifndef BEA_SEALED /* ce: 0001 */\n#ifndef CE_NETWORK_OFF\nint net_val = 9;\n#endif\n#endif /* ce */\nint header_val = 1;\n"
             )
-            (root / "port/patches/0002-b.patch").write_text(
-                "--- a/b.cpp\n+++ b/b.cpp\n@@ -1,2 +1,2 @@\n #include \"header.h\"\n-int b() { return 2; }\n+int b() { return 20; }\n"
+            (root / "port/ce-src/b.cpp").write_text(
+                '#include "header.h"\n#ifndef BEA_SEALED /* ce: 0002 */\nint b() { return 20; }\n#else\nint b() { return 2; }\n#endif /* ce */\n'
             )
             mirror_root = root / "work/mirror"
             mirror_src = mirror_root / "src"
@@ -392,7 +392,7 @@ class IncrementalMirrorTests(unittest.TestCase):
                  patch.object(build, "SRC", root / "src"), patch.object(build, "GAME", root / "game"), \
                  patch.object(build, "MIRROR_ROOT", mirror_root), patch.object(build, "MIRROR", mirror_src), \
                  patch.object(build, "PUBLIC", True), patch.object(build, "WITH_NETWORK", False), \
-                 patch.object(build, "PUBLIC_REPLACEMENTS", ()), patch.object(build, "PUBLIC_SKIPPED_PATCHES", {}), \
+                 patch.object(build, "PUBLIC_REPLACEMENTS", ()), \
                  patch.object(build, "NV_FRAGMENTS_SIZE", 16), patch.object(build, "system_header_names", return_value={}), \
                  patch.object(build, "tracked_sources", return_value=tracked):
                 sources = build.build_mirror(resolve_off=True)
@@ -404,16 +404,23 @@ class IncrementalMirrorTests(unittest.TestCase):
                 a_mtime = (mirror_src / "a.cpp").stat().st_mtime_ns
                 b_mtime = (mirror_src / "b.cpp").stat().st_mtime_ns
 
-                # Second build with identical inputs hits the stamp fast path without calling patch.
-                with patch.object(build.subprocess, "run", side_effect=AssertionError("fast path must not invoke patch")):
+                # Second build with identical inputs hits the stamp fast path without re-projecting.
+                with patch.object(build, "project_ce_src", side_effect=AssertionError("fast path must not re-project")):
                     build.build_mirror(resolve_off=True)
                 self.assertEqual(header_mtime, (mirror_src / "header.h").stat().st_mtime_ns)
                 self.assertEqual(a_mtime, (mirror_src / "a.cpp").stat().st_mtime_ns)
                 self.assertEqual(b_mtime, (mirror_src / "b.cpp").stat().st_mtime_ns)
 
-                # Editing 0002-b.patch only touches b.cpp; header.h and a.cpp keep their mtimes.
-                (root / "port/patches/0002-b.patch").write_text(
-                    "--- a/b.cpp\n+++ b/b.cpp\n@@ -1,2 +1,2 @@\n #include \"header.h\"\n-int b() { return 2; }\n+int b() { return 21; }\n"
+                # Pin an older mtime on mirror outputs so an immediate rewrite crosses Linux coarse mtime granularity.
+                import os
+                for name in ("header.h", "a.cpp", "b.cpp"):
+                    os.utime(mirror_src / name, (1_700_000_000, 1_700_000_000))
+                header_mtime = (mirror_src / "header.h").stat().st_mtime_ns
+                a_mtime = (mirror_src / "a.cpp").stat().st_mtime_ns
+                b_mtime = (mirror_src / "b.cpp").stat().st_mtime_ns
+                # Editing port/ce-src/b.cpp only touches b.cpp; header.h and a.cpp keep their mtimes.
+                (root / "port/ce-src/b.cpp").write_text(
+                    '#include "header.h"\n#ifndef BEA_SEALED /* ce: 0002 */\nint b() { return 21; }\n#else\nint b() { return 2; }\n#endif /* ce */\n'
                 )
                 build.build_mirror(resolve_off=True)
                 self.assertIn("return 21;", (mirror_src / "b.cpp").read_text())
@@ -425,6 +432,27 @@ class IncrementalMirrorTests(unittest.TestCase):
                 build.build_mirror()
                 self.assertIn("CE_NETWORK_OFF", (mirror_src / "header.h").read_text())
 
+
+
+    def test_overlay_query_helpers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "port/ce-src").mkdir(parents=True)
+            (root / "src").mkdir(parents=True)
+            (root / "src/a.cpp").write_text("int x = 1;\nint y = 2;\n")
+            (root / "port/ce-src/a.cpp").write_text(
+                "#ifndef BEA_SEALED /* ce: 0010 */\nint x = 10;\n#else\nint x = 1;\n#endif /* ce */\n"
+                "#ifndef BEA_SEALED /* ce: 0020 0030 */\nint y = 20;\n#else\nint y = 2;\n#endif /* ce */\n"
+            )
+            self.assertEqual(build.overlay_ids(root=root), ["0010", "0020", "0030"])
+            self.assertEqual([f.name for f in build.overlay_files_for_id("0010-demo.patch", root=root)], ["a.cpp"])
+            self.assertEqual(build.overlay_blocks_text("0010", root=root), "int x = 10;\n")
+            diff = build.overlay_diff_text("0010", root=root)
+            self.assertIn("--- a/a.cpp\n+++ b/a.cpp\n", diff)
+            self.assertIn("-int x = 1;\n+int x = 10;\n", diff)
+            self.assertEqual(build.overlay_id_closure("0020", ("a.cpp",), root=root), frozenset({"0020", "0030"}))
+            self.assertEqual(list(build.overlay_sha256("0010", root=root)), ["port/ce-src/a.cpp"])
+            self.assertEqual(list(build.overlay_file_sha256(["a.cpp"], root=root)), ["port/ce-src/a.cpp"])
 
 
 if __name__ == "__main__":

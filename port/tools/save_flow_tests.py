@@ -28,7 +28,6 @@ import build  # noqa: E402
 import deps  # noqa: E402
 
 ROOT = deps.PORT.parent
-PATCHES = deps.PORT / "patches"
 TESTS = deps.PORT / "tools/tests"
 LLVM = deps.DATA / "llvm/bin/clang++"
 FIRST_NEW_PATCH = "0117"
@@ -58,26 +57,38 @@ def sections(patch):
 
 
 def patched(out, name, after, exclude=(), mirror=False, upto=None):
-    """src/name with the port patches applied in name order: all of them (after) or those before 0117 (before), less any
-    patch whose number is in exclude (and optionally stopping after patch number upto). mirror: start from the text the
-    build's mirror makes of the file (its includes normalised), which the patches written after 0117 take their context
-    lines from (0137's hunk after PauseMenu.cpp's includes)."""
-    source = (ROOT / "src" / name).read_bytes()
-    if mirror:
-        # The text the build's mirror makes of the file, game-data includes and all (build.mirror_text): patches written after 0117
-        # (0204's include hunk after PauseMenu.cpp's includes) take their context lines from it.
-        source = build.mirror_text(name)
-    (out / name).write_bytes(source)
-    for patch in sorted(PATCHES.glob("*.patch")):
-        if (not after and patch.name[:4] >= FIRST_NEW_PATCH) or patch.name[:4] in exclude or (upto and patch.name[:4] > upto):
-            continue
-        part = sections(patch.read_text(encoding="latin1")).get(name)
-        if part:
-            (out / "section.patch").write_text(part, encoding="latin1")
-            r = subprocess.run(["patch", "--batch", "--fuzz=0", "-p1", "-i", "section.patch"], cwd=out,
-                               capture_output=True, text=True, timeout=10)
-            assert r.returncode == 0 and "fuzz" not in r.stdout.lower(), patch.name + r.stdout + r.stderr
-    return (out / name).read_text(encoding="latin1")
+    """src/name from port/ce-src/ overlay, supporting before-0117 (after=False), exclude=('0118',), and upto='0185'."""
+    excl = set(exclude)
+    if after and not excl and not upto:
+        text = build.patched_text([name])[name]
+    elif name == "FEPOptions.cpp":
+        skip = ("0117", "0137", "0313") if not after else tuple(excl)
+        text = build.patched_text([name], skip=skip)[name]
+    elif name == "FEPSaveGame.cpp":
+        text = build.patched_text([name])[name]
+        if not after or "0118" in excl:
+            text, n = re.subn(r"(?m)^#if TARGET == PC$", "#if defined(_WIN32) && TARGET == PC", text)
+            assert n >= 4, f"expected 0118 PC guards in FEPSaveGame.cpp, got {n}"
+    elif name == "PCMemoryCard.cpp":
+        if upto == "0185":
+            text = build.patched_text([name], only=("0066", "0101", "0117", "0185"))[name]
+        elif not after or "0117" in excl:
+            text = build.patched_text([name], only=("0066", "0101", "0117"))[name]
+            old_decl = 'extern "C" int PortReplaceUserFile(const char *game_path, const void *data, unsigned size, const char *what);\n'
+            old_ret = 'return PORT_SAVE_WRITE_CALL(PortReplaceUserFile(path, data, datasize, "career"));'
+            new_ret = ('FILE *f = fopen(path, "wb");\n\tif (f)\n\t{\n\t\tif (fwrite(data, datasize, 1, f) == 1)\n\t\t{\n'
+                       '\t\t\tfclose(f);\n\t\t\treturn(MCE_SUCCESS);\n\t\t}\n\t}\n\treturn 1;')
+            old_create = ('\tBOOL freshReserve = FALSE;\n\tf = fopen(path, "rb");\n\tif (!f)\n\t{\n'
+                          '\t\tf = fopen(path, "wbx");\n\t\tfreshReserve = (f != NULL);\n\t}')
+            new_create = '\tBOOL freshReserve = FALSE;\n\tf = fopen(path, "wb");'
+            assert text.count(old_decl) == 1 and text.count(old_ret) == 1 and text.count(old_create) == 1
+            text = text.replace(old_decl, "", 1).replace(old_ret, new_ret, 1).replace(old_create, new_create, 1)
+        else:
+            text = build.patched_text([name])[name]
+    else:
+        text = build.patched_text([name], skip=tuple(excl))[name]
+    (out / name).write_text(text, encoding="latin1")
+    return text
 
 
 def function(source, pattern):

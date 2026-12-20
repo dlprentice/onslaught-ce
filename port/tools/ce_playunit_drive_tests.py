@@ -23,6 +23,11 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 PORT = ROOT / "port"
 MODULE = PORT / "game/ce_playunit.cpp"
+PLAYUNIT_FILES = ("ce_playunit.cpp", "ce_playunit_drive.cpp", "ce_playunit_camera.cpp", "ce_playunit_weapons.cpp", "ce_playunit_render.cpp")
+
+
+def read_playunit():
+    return "\n".join((PORT / "game" / n).read_text() for n in PLAYUNIT_FILES)
 DINPUT = PORT / "platform/common/dinput.cpp"
 MOUSE = ("// ---- the look's mouse (begin)", "// ---- the look's mouse (end)")
 GUIDE = ("// ---- the direct law's guide (begin)", "// ---- the direct law's guide (end)")
@@ -495,7 +500,7 @@ class DriveWiring(unittest.TestCase):
         parent.mkdir(parents=True, exist_ok=True)
         cls.tmp = tempfile.TemporaryDirectory(dir=parent)
         cls.scratch = Path(cls.tmp.name)
-        text = MODULE.read_text()
+        text = read_playunit()
         cls.mouse, cls.guide = region(text, MOUSE), region(text, GUIDE)
         cls.hook, cls.ordered = poll_hook()
 
@@ -516,7 +521,7 @@ class DriveWiring(unittest.TestCase):
         return ran.returncode, ran.stdout.splitlines()
 
     def test_full_moves_belong_to_the_possessed_tank_only(self):
-        text = MODULE.read_text()
+        text = read_playunit()
         start = text.index("float CGroundVehicle::GetMoveMultiplier()")
         implementation = text[start:text.index("\n}", start) + 2]
         driver = r'''
@@ -552,7 +557,7 @@ int main() {
                 self.assertEqual(subprocess.run([str(exe)]).returncode, expected)
 
     def test_a_driven_soldier_moves_every_tick_and_gets_his_own_cadence_back(self):
-        text = MODULE.read_text()
+        text = read_playunit()
         start = text.index("// ---- the soldier's cadence (begin)")
         region = text[start:text.index("// ---- the soldier's cadence (end)", start)]
         driver = r"""
@@ -659,7 +664,7 @@ int main() {
                 self.assertIn("FAIL " + expected, lines, f"the fixture did not say {expected!r}: {[l for l in lines if l.startswith('FAIL')][:4]}")
 
     def test_take_installs_and_release_removes_before_the_hand_back(self):
-        code = "\n".join(l for l in MODULE.read_text().split("\n") if not l.strip().startswith("//"))
+        code = "\n".join(l for l in read_playunit().split("\n") if not l.strip().startswith("//"))
         take = code[code.index("bool Take(CPlayer *player"):code.index("bool Ready(CPlayer **playerOut")]
         self.assertEqual(take.count("InstallDriveGuide(u);"), 1)
         self.assertLess(take.index("u->SetAIState(AI_OFF);"), take.index("InstallDriveGuide(u);"), "the unit leaves its squad's orders before the guide goes in")
@@ -675,7 +680,7 @@ int main() {
         # Compile the actual input dispatch and return branch against a switchable
         # target and with no available target. Calls are the observable
         # result: a failed switch would show a refusal even if Drive later returns.
-        module = MODULE.read_text()
+        module = read_playunit()
         dispatch = module.split("if (gTakeOnce) gTakePressed = false;", 1)[1].split("#endif", 1)[1]
         dispatch = dispatch.split("Drive(u, player, engine);", 1)[0] + "Drive(u, player, engine);"
         leave = module.split("if (in.leave)", 1)[1].split("}", 1)[0] + "}"
@@ -725,7 +730,7 @@ int main() {
                          "Return must hand back this unit once and consume the competing Take press")
 
     def test_a_press_during_a_switch_wait_is_let_go(self):
-        code = MODULE.read_text()
+        code = read_playunit()
         self.assertEqual(code.count("if (gSwitchWait) { gTakePressed = false; FinishSwitch(); return; }"), 1, "a press while the switch waits would be answered as a further switch after it")
 
 

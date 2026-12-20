@@ -5,7 +5,7 @@
 // live in their own objects. The allocations' __LINE__s are the retail ones (40..72); the #lines place them.
 
 #include "common.h"
-class CLevelScriptThing;class CWingmanStart;class CRadar;class CSpawnerThing;class CTree;class CRocket;class CSpawnPoint;class CSafeSide;class CWaypoint;class CNamedMesh;class CSphereTrigger;class CBattleEngineInitThing;class CEscapePod;class CUnitInitThing;class CDebris;class CCutscene;class CBuildingNamedMesh;class CBuilding;class CBattleEngine;class CAnimal;class CActor;	// STAND-IN (end-stage RTTI order): retail's ??_R4 order implies these type records were created in this order (an unidentified header mention); found by an RTTI-order search
+class CLevelScriptThing;class CWingmanStart;class CRadar;class CSpawnerThing;class CTree;class CRocket;class CSpawnPoint;class CSafeSide;class CWaypoint;class CNamedMesh;class CSphereTrigger;class CBattleEngineInitThing;class CEscapePod;class CUnitInitThing;class CDebris;class CCutscene;class CBuildingNamedMesh;class CBuilding;class CBattleEngine;class CAnimal;class CActor;	// STAND-IN (rtti-order): retail's ??_R4 order implies these type records were created in this order (an unidentified header mention); found by an RTTI-order search
 #include "unit.h"
 #include "BattleEngine.h"
 #include "Start.h"

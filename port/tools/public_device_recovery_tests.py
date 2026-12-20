@@ -43,15 +43,25 @@ CASES=('no-loss','race-before-reset','loss-1','loss-6','loss-7','loss-8','restor
        'reset-reentrant','four-pads',
        # one Apply with the Window mode row and a row that asks for the options reset
        'apply-to-window','apply-to-fullscreen','apply-reset-refused',
-       # windowed Screen mode resolution change and external tiling/DPI WM_SIZE resizes
-       'windowed-mode-change','windowed-mode-change-refused','external-wm-size')
+       # windowed Screen mode resolution change and external tiling/DPI WM_SIZE / WM_EXITSIZEMOVE resizes
+       'windowed-mode-change','windowed-mode-change-refused','external-wm-size',
+       'resize-partial-restore-lost','exitsizemove-partial-restore-lost',
+       # bounded D3DERR_DEVICELOST recovery (post-drop, runtime reset no-REF/no-MSAA-strip, startup WM_QUIT/WM_CLOSE/WM_EXITSIZEMOVE,
+       # and real PCLTShell::InitDeviceObjects ce: 0381 device-loss/notreset propagation in recovery and startup)
+       'dropped-device-lost-immediate','runtime-reset-lost-no-ref','startup-lost-wmquit','startup-lost-wmclose',
+       'startup-lost-exitsizemove',
+       'init-lost-in-recovery','init-notreset-in-recovery','init-lost-at-startup','init-notreset-at-startup')
 # What each of these cases met at 3c2f5c40 (--negative-ref): a write or read through the freed pad state, a device used
 # after it was dropped, a frame admitted on released objects, or a window switch inside the options reset.
 NEGATIVE=('loss-1','loss-6','loss-7','loss-8','restore','repeated-restore','minimize','resize','close','cleanup','permanent',
           'cooperative-lost','cooperative-error','pause','reentrant','reset-error','init-error','faithful','quit-message',
           'cooperative-ok-pending','presentation-caller-null-device','options-reset-refused','options-reset-recovers',
           'toggle-refused','window-switch-messages-first','reset-reentrant','apply-to-window','apply-to-fullscreen',
-          'apply-reset-refused')
+          'apply-reset-refused','windowed-mode-change','windowed-mode-change-refused','external-wm-size',
+          'resize-partial-restore-lost','exitsizemove-partial-restore-lost',
+          'dropped-device-lost-immediate','runtime-reset-lost-no-ref','startup-lost-wmquit','startup-lost-wmclose',
+          'startup-lost-exitsizemove',
+          'init-lost-in-recovery','init-notreset-in-recovery','init-lost-at-startup','init-notreset-at-startup')
 NETWORK_CASES=('net-zero-ready','net-inactive','net-wmquit',
                'net-recovery','net-close','initial-cooperative-error',
                'zero-healthy','initial-cooperative-lost-zero',
@@ -71,23 +81,48 @@ def require_run(args,**kwargs):
 REAL=((r'^BOOL PCLTShell::HandlingSystemStuff\s*\(','BOOL PCLTShell::HandlingSystemStuff','BOOL ShellApplication::HandlingSystemStuff'),
       (r'^HRESULT PCLTShell::UpdateJoystick\s*\(','HRESULT PCLTShell::UpdateJoystick','HRESULT ShellApplication::UpdateJoystick'),
       (r'^VOID PCLTShell::FreeDirectInput\s*\(','VOID PCLTShell::FreeDirectInput','VOID ShellApplication::FreeDirectInput'),
+      (r'^HRESULT PCLTShell::RestoreDeviceObjects\s*\(','HRESULT PCLTShell::RestoreDeviceObjects','HRESULT ShellApplication::RealRestoreDeviceObjects'),
       (r'^HRESULT PCLTShell::InvalidateDeviceObjects\s*\(','HRESULT PCLTShell::InvalidateDeviceObjects','HRESULT ShellApplication::RealInvalidateDeviceObjects'),
       (r'^HRESULT PCLTShell::DeleteDeviceObjects\s*\(','HRESULT PCLTShell::DeleteDeviceObjects','HRESULT ShellApplication::RealDeleteDeviceObjects'),
       (r'^HRESULT PCLTShell::ReleaseDeviceObjects\s*\(','HRESULT PCLTShell::ReleaseDeviceObjects','HRESULT ShellApplication::RealReleaseDeviceObjects'))
 
+def _patched_legacy(root_path,name,out):
+    """Apply a legacy pre-ce-src tree's port/patches/*.patch queue to normalised src/NAME at fuzz 0."""
+    index,search=build._mirror_index()
+    raw=(root_path/'src'/name).read_bytes().decode('latin-1')
+    norm=build.normalise(raw,(build.MIRROR/name).parent,index,search)
+    stage=out/'_legacy_patch_stage'
+    if stage.exists():shutil.rmtree(stage)
+    stage.mkdir(parents=True)
+    target=stage/name
+    target.write_bytes(norm.encode('latin-1'))
+    applied=0
+    for patch in sorted((root_path/'port/patches').glob('*.patch')):
+        ptext=patch.read_text(encoding='latin-1')
+        sections=[part for part in re.split(r'(?=^--- a/)',ptext,flags=re.M)
+                  if part.startswith(f'--- a/{name}\n')]
+        if not sections:continue
+        done=subprocess.run(['patch','--batch','--fuzz=0','-p1','-d',str(stage)],
+                            input=''.join(sections).encode('latin-1'),capture_output=True)
+        msg=(done.stdout+done.stderr).decode('latin-1')
+        if done.returncode or 'fuzz' in msg.lower():
+            raise RuntimeError(f'{patch.name} does not apply cleanly to {name}:\n{msg}')
+        applied+=1
+    if applied==0:
+        raise RuntimeError(f'{root_path}/port/patches had no patches touching {name}')
+    return target.read_bytes().decode('latin-1')
+
 def patched(root,name,out):
     """src/NAME of the tree at root in the mirror's form (include names normalised, as the patches' context expects), with
-    every section of that tree's patch queue for the file applied in order at fuzz 0."""
+    every section of that tree's patch queue or port/ce-src overlay applied."""
     out.mkdir(parents=True,exist_ok=True)
-    if root==ROOT:text=build.patched_text([name])[name]
+    root_path=Path(root)
+    if (root_path/'port/ce-src').is_dir():
+        text=build.patched_text([name],root=root_path)[name]
+    elif (root_path/'port/patches').is_dir():
+        text=_patched_legacy(root_path,name,out)
     else:
-        (out/name).write_bytes(build.mirror_text(name,root=root))
-        for path in sorted((root/'port/patches').glob('*.patch')):
-            sections=[part for part in re.split(r'(?=^--- a/)',path.read_text(encoding='latin-1'),flags=re.M) if part.startswith(f'--- a/{name}\n')]
-            if not sections:continue
-            done=subprocess.run(['patch','--batch','--fuzz=0','-p1','-d',str(out)],input=''.join(sections).encode('latin-1'),capture_output=True)
-            if done.returncode or b'fuzz' in done.stdout.lower():raise RuntimeError(f'{path.name} does not apply to {name} of {root}:\n{done.stdout.decode("latin-1")}')
-        text=(out/name).read_bytes().decode('latin-1')
+        raise RuntimeError(f'{root_path}: neither port/ce-src nor port/patches found')
     (out/name).write_text(text,encoding='latin-1')
     return text
 
@@ -111,11 +146,15 @@ def reset_rows(out):
         count=len(re.findall(r'\bgDisplayResetState\s*=[^=]',path.read_text(encoding='latin-1')))
         if count:writers[path.name]=count
     if writers!={'Career.cpp':1,'PauseMenu.cpp':1,'Platform.cpp':2,'ltshell.cpp':1}:raise AssertionError(f'writers of the reset request: {writers}')
-    added=[path.name for path in sorted((ROOT/'port/patches').glob('*.patch'))
-           if re.search(r'^\+.*\bgDisplayResetState\s*=[^=]',path.read_text(encoding='latin-1'),re.M)]
-    removed=[path.name for path in sorted((ROOT/'port/patches').glob('*.patch'))
-             if re.search(r'^-.*\bgDisplayResetState\s*=[^=]',path.read_text(encoding='latin-1'),re.M)]
-    if added or removed!=['0057-pump-after-device-loss.patch']:raise AssertionError(f'patches that change the reset request: +{added} -{removed}')
+    added, removed = [], []
+    for bid in build.overlay_ids():
+        for rel, ids, pl, sl, _ in build.overlay_blocks(bid):
+            p_cnt = sum(bool(re.search(r'\bgDisplayResetState\s*=[^=]', l)) for l in pl)
+            s_cnt = sum(bool(re.search(r'\bgDisplayResetState\s*=[^=]', l)) for l in sl)
+            if p_cnt > s_cnt: added.append((bid, rel))
+            elif s_cnt > p_cnt: removed.append((bid, rel))
+    if added or sorted(set(removed)) != [('0057', 'ltshell.cpp')]:
+        raise AssertionError(f'overlay blocks that change the reset request: +{added} -{removed}')
     return rows
 
 def shell_prefix(out,helpers,omit_pending=False,omit_zero_guard=False,network_mutant=None,off=False,omit_wait=False,
@@ -123,6 +162,8 @@ def shell_prefix(out,helpers,omit_pending=False,omit_zero_guard=False,network_mu
     # off=True is the shell as the default public build compiles it (CE_NETWORK_OFF resolved): the same recovery, with no session service
     # (no session_device_state, no CE_SessionActive) and the function's plain closing return.
     source=network_view(patched(root,'ltshell.cpp',out),off=off)
+    if 'RecoverLostDevice()' not in source:
+        raise AssertionError(f'{root}: materialized ltshell.cpp is missing RecoverLostDevice() recovery hooks')
     if omit_wait:   # authored control: the lost-device wait of the recovery loop removed (the default shell's only wait there)
         anchor='if (recovery == D3DERR_DEVICELOST) Sleep(10);'
         if not off or source.count(anchor)!=1:raise AssertionError('wait mutation anchor')
@@ -171,10 +212,10 @@ def shell_prefix(out,helpers,omit_pending=False,omit_zero_guard=False,network_mu
         pieces.append(text.replace(old,new))
     init=helpers.function(source,r'^HRESULT PCLTShell::InitDeviceObjects\s*\(')
     start=init.index('mD3DActive = TRUE;')
-    end=init.index('}',init.index('mOldJoyState[i]',init.index('for (int i=0;i<MAX_JOYPADS;i++)',start)))+1
-    made='\n'.join(line for line in init[start:end].splitlines() if not line.startswith('#line'))
-    if 'mJoyState[i]' not in made or made.count('new(')!=2:raise AssertionError('the pad state statements of InitDeviceObjects')
-    pieces.append('void ShellApplication::RealInitPadState()\n{\n\t'+made+'\n}')
+    tail='\n'.join(line for line in init[start:].splitlines() if not line.startswith('#line'))
+    if 'mJoyState[i]' not in tail or tail.count('new(')!=2 or 'devob->InitDeviceObjects()' not in tail:
+        raise AssertionError('the device-object and pad-state body of InitDeviceObjects')
+    pieces.append('HRESULT ShellApplication::RealInitDeviceObjects()\n{\n\tHRESULT res = S_OK;\n\t'+tail)
     (out/'public_device_recovery_shell.h').write_text('\n\n'.join(pieces)+'\n')
     # The frame-end function as the build has it (patch 0205's request included). This folder comes before the host
     # tests' own in the include path, whose copy is the unpatched function.
@@ -219,7 +260,8 @@ def main():
     host=['clang++','-std=c++14','-DCE_VERSION=1','-DBEA_PUBLIC_D3DAPP_TEST','-DBEA_PUBLIC_GRAPHICS_HOST=1','-I',SUPPORT,'-I',out/'recovery']
     common=host[:-2]+['-I',out/'shell','-I',out/'recovery',f'-DVIDEO_SOURCE="{video}"']
     if args.sanitizers:
-        host+=['-fsanitize=address,undefined','-fno-omit-frame-pointer'];common+=['-fsanitize=address,undefined','-fno-omit-frame-pointer']
+        host+=['-fsanitize=address,undefined','-fno-sanitize-recover=all','-fno-omit-frame-pointer']
+        common+=['-fsanitize=address,undefined','-fno-sanitize-recover=all','-fno-omit-frame-pointer']
     driver=SUPPORT/'public_device_recovery_driver.cpp'
     binary=out/'driver'
     require_run(common+[PUBLIC/'d3dapp.cpp',driver,'-o',binary])
@@ -281,8 +323,10 @@ def main():
     if args.mutants:
         text=(PUBLIC/'d3dapp.cpp').read_text()
         substitutions={
-            'restore-blocking-retry':('if (result == D3DERR_DEVICELOST && resetting && recoveryAttempt) return result;',
+            'restore-blocking-retry':('if (result == D3DERR_DEVICELOST && recoveryAttempt) return result;',
                                       '/* authored control: retain old blocking retry */'),
+            'dropped-device-blocks-recovery':('if (result == D3DERR_DEVICELOST && recoveryAttempt) return result;',
+                                              'if (result == D3DERR_DEVICELOST && resetting && recoveryAttempt) return result;'),
             'omit-pending-readiness':('m_bReady = FALSE;\n        recoveryOwner = this;',
                                       'm_bReady = TRUE;\n        recoveryOwner = this;'),
             'pause-publishes-early':('m_bReady = pauseDepth == 0 && !DeviceRecoveryPending() && presentationFailureOwner != this && m_pd3dDevice != NULL && deviceObjectsLive;',
@@ -302,13 +346,31 @@ def main():
             'nested-window-switch-admitted':('if (deviceChanging) return RefuseNestedChange("ForceWindowed");','/* authored control: nested switch admitted */'),
             'busy-host-reported-free':('return deviceChanging || presentationTransition || recoveryAttempt || recoveryOwner || presentationFailureOwner;',
                                        'return 0;'),
+            'resize-skips-invalidate':('                            if (deviceObjectsLive)\n                            {\n                                ReleaseDeviceObjects(false);\n                                ++deviceGeneration;',
+                                       '                            if (deviceObjectsLive)\n                            {\n                                DeleteDeviceObjects();\n                                ++deviceGeneration;'),
+            'exitsizemove-skips-invalidate':('                    if (deviceObjectsLive)\n                    {\n                        ReleaseDeviceObjects(false);\n                        ++deviceGeneration;',
+                                             '                    if (deviceObjectsLive)\n                    {\n                        DeleteDeviceObjects();\n                        ++deviceGeneration;'),
+            'init-lost-breaks-loop':('            Drop(m_pd3dDevice);\n            if (result == D3DERR_DEVICENOTRESET) result = D3DERR_DEVICELOST;\n            if (result != D3DERR_DEVICELOST) break;',
+                                     '            Drop(m_pd3dDevice);\n            break;'),
+            'init-lost-drops-owner':('    if ((!m_pd3dDevice && !DeviceRecoveryPending()) || (recoveryOwner && recoveryOwner != this)) return E_FAIL;',
+                                     '    if ((!m_pd3dDevice && presentationFailureOwner != this) || (recoveryOwner && recoveryOwner != this)) return E_FAIL;'),
+            'init-notreset-not-normalized':('            if (result == D3DERR_DEVICENOTRESET) result = D3DERR_DEVICELOST;',
+                                            '            /* authored control: leave D3DERR_DEVICENOTRESET unnormalized */'),
+            'exitsizemove-null-device':('                if (!m_bReady || !m_pd3dDevice || deviceChanging || presentationTransition || DeviceRecoveryPending()) break;',
+                                        '                if (DeviceRecoveryPending()) break;'),
         })
-        selected={'restore-blocking-retry':'loss-7','omit-pending-readiness':'loss-1',
+        selected={'restore-blocking-retry':'loss-7','dropped-device-blocks-recovery':'dropped-device-lost-immediate',
+                  'omit-pending-readiness':'loss-1',
                   'pause-publishes-early':'pause','admit-reentrant-recovery':'reentrant',
                   'hide-presentation-pending':'presentation-caller-retry',
                   'refused-reset-not-owned':'options-reset-refused','dropped-device-released-again':'presentation-caller-null-device',
                   'nested-reset-admitted':'reset-reentrant','nested-window-switch-admitted':'reset-reentrant',
-                  'busy-host-reported-free':'apply-to-window'}
+                  'busy-host-reported-free':'apply-to-window','resize-skips-invalidate':'resize-partial-restore-lost',
+                  'exitsizemove-skips-invalidate':'exitsizemove-partial-restore-lost',
+                  'init-lost-breaks-loop':'init-lost-at-startup',
+                  'init-lost-drops-owner':'init-lost-in-recovery',
+                  'init-notreset-not-normalized':'init-notreset-at-startup',
+                  'exitsizemove-null-device':'startup-lost-exitsizemove'}
         for name,(old,new) in substitutions.items():
             if text.count(old)!=1:raise AssertionError(f'mutation anchor {name}')
             source=out/f'{name}.cpp';source.write_text(text.replace(old,new))

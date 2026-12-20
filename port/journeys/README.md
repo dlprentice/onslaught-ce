@@ -312,38 +312,14 @@ Each of these has cost a run. A journey that walks into one should say so in a c
 
 ## Agent play & visual inspection gallery
 
-`port/tools/agent_play.py` drives Onslaught CE completely offscreen (`SDL_VIDEO_DRIVER=offscreen`,
-`SDL_AUDIO_DRIVER=dummy`, desktop/session environment variables stripped, `xdg-open` shimmed, isolated per-run user
-folder, and optional `flock` GPU serialization via `--gpu-lock` or `GODOT_GPU_LOCK`). It never opens a desktop window
-or touches a player profile.
-
-Run an ad-hoc step script (on a `--test-kit` twin) with inline steps or a file, custom `ce.ini` switches, PNG captures,
-and extracted `telemetry.json`:
-
-    python3 port/tools/agent_play.py --exe <twin>/bea --out local-data/play-out \
-        --ce-ini commander=1 --level 110 --clock real \
-        --step "wait state game.state=3 within 2400" --step "wait ticks 350" \
-        --step "key M hold 15" --step "wait ticks 160" --step "shot commander"
-
-Run an exact-binary key route (no test kit) using `--keys` / `--fake-keys` and `--shot-at` / `--quit-at`:
-
-    python3 port/tools/agent_play.py --exe <candidate>/bea --out local-data/play-exact \
-        --keys route.txt --shot-at 900 --quit-at 960
-
-Capture the full repeatable 1280x720 visual inspection gallery (Main Menu, CE Hub, CE Settings, Video Options, Extras,
-Asset Catalogue, Mods Menu, Level 100/110 Walker & Jet HUD, Photo Mode, Commander Live View + unit panel, Play Any Unit,
-Museum Hall & Cinema, and Map Editor) plus `manifest.json` and per-scene `telemetry/*.json`:
-
-    python3 port/tools/agent_play.py --gallery --exe <twin>/bea \
-        --fixtures <folder with gold_career_save.bin> --out local-data/gallery
-    python3 port/tools/agent_play.py --list-gallery
+The maintainer-only offscreen step/gallery harness (`SDL_VIDEO_DRIVER=offscreen`, `SDL_AUDIO_DRIVER=dummy`, isolated
+per-run user folders, and repeatable visual inspection scenes) lives in the maintainers' working source and is omitted
+from the public Onslaught CE export (see [port/README.md](../README.md)).
 
 **Clock rule for live-play modes:** `BEA_PORT_CLOCK` fences Photo Mode (`F11`), Commander Live View (`M`), Play Any Unit
-(`E`), Mods loading, and CE Video Options rows. Pass `--clock fixed` (default, 60 Hz) for deterministic menu/catalogue/
-flight/editor journeys, and `--clock real` (leaves `BEA_PORT_CLOCK` unset) whenever driving fenced CE modes. Because
-offscreen `--clock real` runs without vsync at 150-400 FPS while gameplay polls at 20 Hz, hold gameplay keys for 10-15
-ticks on `--clock real`. Widescreen offscreen captures set `BEA_PORT_WIDE_TEST=WxH` automatically from `--res`
-(default `1280x720`).
+(`E`), Mods loading, and CE Video Options rows. Use a fixed clock (60 Hz) for deterministic menu/catalogue/flight/editor
+journeys, and leave `BEA_PORT_CLOCK` unset whenever driving fenced CE modes. Widescreen offscreen captures set
+`BEA_PORT_WIDE_TEST=WxH` automatically from the target resolution.
 
 ## A base's known failures
 

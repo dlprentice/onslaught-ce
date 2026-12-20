@@ -11,8 +11,8 @@ class CCarverAI : public CUnitAI
 {
 public:
 	CCarverAI(CUnit *unit, CInitThing *init) : CUnitAI(unit, init) { mAttacking = FALSE; mUnknown14 = 0; }
-	virtual void	Unknown8(CEvent *event);		// 8 (00422aa0)
-	virtual void	Unknown9(CEvent *event);		// 9 (00422b90)
+	virtual void	FollowWaypoints(CEvent *event);		// 8 (00422aa0)
+	virtual void	Fight(CEvent *event);		// 9 (00422b90)
 			void	CheckRounds();					// 00422db0
 
 	BOOL			mAttacking;						// +0x60

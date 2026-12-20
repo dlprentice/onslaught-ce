@@ -506,7 +506,9 @@ class PlayerHooksTests(unittest.TestCase):
         ph = strip_comments((GAME / "ce_player_hooks.h").read_text(encoding="utf-8"))
         pcpp = strip_comments((GAME / "ce_player_hooks.cpp").read_text(encoding="utf-8"))
         cmd_cpp = strip_comments((GAME / "ce_commander.cpp").read_text(encoding="utf-8"))
-        patch_0396 = (PORT / "patches/0396-ce-hook-player-act.patch").read_text(encoding="utf-8")
+        sys.path.insert(0, str(PORT))
+        import build as ce_build
+        patch_0396 = ce_build.overlay_blocks_text("0396")
 
         # Network-neutral header: zero common.h and zero ce_network_*.h.
         self.assertNotIn("common.h", ph)

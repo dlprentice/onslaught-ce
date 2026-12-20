@@ -18,8 +18,11 @@ import shlex
 import subprocess
 import tempfile
 
+import sys
 ROOT = Path(__file__).resolve().parents[2]
-PATCH = '0080-vbuf-persistence-init.patch'
+sys.path.insert(0, str(ROOT / 'port'))
+import build as ce_build  # noqa: E402
+BLOCK_ID = '0080'
 CASES = ('fresh-zero', 'fresh-dirty', 'reused-water', 'reused-transient',
          'water-persistent', 'shared-persistent', 'shared-reuse', 'mixed-owners',
          'already-unlocked', 'repeat-reset')
@@ -126,19 +129,14 @@ def main():
     out = Path(tempfile.mkdtemp(prefix='run-', dir=parent))
     env = dict(os.environ, TMPDIR=str(out), ASAN_OPTIONS='halt_on_error=1:detect_leaks=1:exitcode=65',
                UBSAN_OPTIONS='halt_on_error=1:exitcode=66')
-    inputs = ('src/VBufTexture.h', 'src/vbuftexture.cpp', 'src/DXWater.cpp', 'port/patches/' + PATCH,
+    inputs = ('src/VBufTexture.h', 'src/vbuftexture.cpp', 'src/DXWater.cpp', 'port/ce-src/vbuftexture.cpp',
               'port/tools/vbuf_persistence_tests.py')
     receipt = dict(scope=__doc__, inputs={p:sha(ROOT/p) for p in inputs}, cases=[], commands=[], passed=False)
     try:
         compiler = subprocess.run([*shlex.split(args.compiler), '--version'],capture_output=True,text=True,check=True,timeout=10)
         receipt['compiler'] = compiler.stdout
-        before = (ROOT/'src/vbuftexture.cpp').read_text()
-        staged = out/'vbuftexture.cpp';staged.write_text(before)
-        p = subprocess.run(['patch', '--batch', '--fuzz=0', '-p1', '-i', str(ROOT/'port/patches'/PATCH)],
-                           cwd=out, capture_output=True, text=True, timeout=10)
-        (out/'patch.log').write_text(p.stdout+p.stderr)
-        if p.returncode:raise RuntimeError('0080 did not apply exactly')
-        after = staged.read_text()
+        before = ce_build.patched_text(['vbuftexture.cpp'], skip=(BLOCK_ID,))['vbuftexture.cpp']
+        after = ce_build.patched_text(['vbuftexture.cpp'])['vbuftexture.cpp']
         header = (ROOT/'src/VBufTexture.h').read_text().replace('#include "maths.h"', '')
         water = (ROOT/'src/DXWater.cpp').read_text()
         call = '\t\tmVB->SetPersist();'

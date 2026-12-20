@@ -70,7 +70,7 @@ static void up(unsigned scan) { LT.MsgProc(nullptr, WM_KEYUP, 0x7a, lp(scan)); }
 static void press(unsigned scan) { down(scan); up(scan); }
 static void clearKeys() { for (int i = 0; i < 256; ++i) LT.KeyDown[i] = LT.KeyWasDown[i] = LT.KeyWasUp[i] = 0; CONSOLE.binds.clear(); }
 static int otherDown = 0;
-static void OtherTrap(WORD, KeyEventType event) { if (event == KEY_EVENT_DOWN) ++otherDown; }
+static bool OtherTrap(WORD, KeyEventType event) { if (event == KEY_EVENT_DOWN) ++otherDown; return false; }
 static void render() { draws.clear(); sprites.clear(); PortCePhotoRender(); }
 // A note fades in over 200 milliseconds (ce_overlay_box.h): a frame at the very moment it came shows none of it.
 static void settled() { ticks += 200; render(); }

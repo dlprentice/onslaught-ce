@@ -124,7 +124,7 @@ inline float TrianglePlaneDistance(const FVector &normal, const FVector &point,
 	return -(distance / denominator);
 }
 
-// STAND-IN for FVector::operator*(const FVector &) at TestSweptSphereAgainstTriangle's two plane-side dots
+// STAND-IN (operand-order) for FVector::operator*(const FVector &) at TestSweptSphereAgainstTriangle's two plane-side dots
 // only. The body names a.Z before a.Y. VC6 creates an argument's .Y/.Z field symbols in the order
 // the inlined body makes their addresses, so maths.h's X, Y, Z body gives fromStart.Y and fromFront.Y the lower
 // ids and the Z product sorts first. Retail adds the Y product first (004786b1, 0047877c); this order gives
@@ -156,13 +156,13 @@ BOOL TestSweptSphereAgainstTriangle(const FVector *a, const FVector *b, const FV
 	if ((normal * *move) >= 0.01f)
 		return FALSE;
 	FVector fromStart = *a - *pos;
-	if (static_cast<const FDotVector &>(normal).Dot(fromStart) >= 0.01f)	// STAND-IN for normal * fromStart
+	if (static_cast<const FDotVector &>(normal).Dot(fromStart) >= 0.01f)	// STAND-IN (operand-order) for normal * fromStart
 		return FALSE;
 	FVector front = *pos - normal * radius;
 	FVector fromFront = *a - front;
 	float distance;
 	FVector projected;
-	if (static_cast<const FDotVector &>(normal).Dot(fromFront) > 0.0001f)	// STAND-IN for normal * fromFront
+	if (static_cast<const FDotVector &>(normal).Dot(fromFront) > 0.0001f)	// STAND-IN (operand-order) for normal * fromFront
 	{
 		distance = TrianglePlaneDistance(normal, *a, front, normal);
 		FVector offset = normal * distance;
@@ -211,7 +211,7 @@ BOOL TestSweptSphereAgainstTriangle(const FVector *a, const FVector *b, const FV
 	return TRUE;
 }
 
-// STAND-IN (operand order): the first two retail prism tests sum Y/Z before X (0047908f..a4, 00479138..4f).
+// STAND-IN (operand-order): the first two retail prism tests sum Y/Z before X (0047908f..a4, 00479138..4f).
 // The third calls the shared dot at 004791cc. This inline reconstruction helper has no separate retail identity; the
 // plain `normal * cross` loses TestSegmentAgainstTriangle (243 bytes) and IsDirectionInsideTrianglePrism (129).
 static inline float PrismDot(const FVector &normal, const FVector &cross)
@@ -220,7 +220,7 @@ static inline float PrismDot(const FVector &normal, const FVector &cross)
 }
 
 
-// STAND-IN for 00478c20 below (operand order, pool A): retail's facing test sums (Z + X) + Y over delta's copies on the
+// STAND-IN (operand-order) for 00478c20 below (operand order, pool A): retail's facing test sums (Z + X) + Y over delta's copies on the
 // FPU stack (00478d1b..00478d2b); maths.h's `normal * delta` sums (Z + Y) + X. Reading delta through this helper's
 // reference argument also folds delta.Y/Z at loop 1 (pass 6), which pops the last pool-A ids the inlined prism freed,
 // so the prism's first block gets fresh field ids and retail's operand orders (00478e5d..00478e7b). __forceinline
@@ -230,7 +230,7 @@ static __forceinline float FaceDot(const FVector &n, const FVector &d)
 	return ((n.X * d.X) + (n.Z * d.Z)) + (n.Y * d.Y);
 }
 
-// STAND-IN for 00478c20 below (normalisation): retail squares the normal's Y and Z from stack copies and X from memory
+// STAND-IN (operand-order) for 00478c20 below (normalisation): retail squares the normal's Y and Z from stack copies and X from memory
 // (00478ca6..00478cbc), so Y and Z are loads through `this` that the CSE pass turns into temporaries. X^2 first needs
 // both squares' rank keys (3 * (id << 6) + 0x47, 16-bit) below X^2's 0x3a7. This unbracketed sum puts the two
 // temporaries 2 walk nodes apart (Z t2ad, Y t2af once the base is 0x280); maths.h's bracketed Magnitude puts them 3
@@ -240,7 +240,7 @@ struct FMagVector : public FVector
 	__forceinline float	Magnitude() const { return sqrtf(X * X + Y * Y + Z * Z); }
 };
 
-// STAND-IN for 00478c20 below (budget): FVector's three-float constructor without its inline cost (maths.h's costs 47).
+// STAND-IN (inline-budget) for 00478c20 below (budget): FVector's three-float constructor without its inline cost (maths.h's costs 47).
 // delta and contact are built without naming their fields there, so FaceDot's argument and the prism's point fold them
 // at loop 1 (see FaceDot).
 struct FMakeVector : public FVector
@@ -259,7 +259,7 @@ struct FMakeVector : public FVector
 // 00478e2e). That gives dx/dy the four references before the prism that put T6/T1/T3 (b - a) in slots of their own
 // (frame 0x4c).
 // Matched with the labelled stand-ins FaceDot, FMagVector and FMakeVector above and:
-// STAND-IN (budget fit; every spelling emits no code): retail's inline decisions need own size 756..760 with no budget
+// STAND-IN (inline-budget): retail's inline decisions need own size 756..760 with no budget
 // spent before the prism (the last cross's constructor expanded, the final dot denied). This text is 757 through the
 // named, consumed temporaries facing, parallel, hit, cx/cy/cz and inside; braces on the single-statement returns,
 // `report != NULL`, `m != 0.0f` and `inside == FALSE`; and brackets on delta's arguments, the approach's Y + Z group,

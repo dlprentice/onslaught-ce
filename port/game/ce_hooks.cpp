@@ -58,53 +58,14 @@ extern "C" void	PortCeMuseumVisitFilterSave(CCareer *career, void *dest);	// ce_
 CCamera			*PortCeCmdRenderCamera(CCamera *camera, CPlayer *player);	// ce_cmdmap.cpp (render_camera)
 CCamera			*PortCePlayUnitRenderCamera(CCamera *camera, CPlayer *player); // ce_playunit.cpp (render_camera)
 
-// Optional / loosely coupled handlers: weak references so standalone host drivers that compile ce_hooks.cpp without
-// every feature module link cleanly; full game builds always link strong definitions (checked by windows_weak_link_tests.py).
-extern "C" void				PortCePlayUnitDrawWorld(int viewpoint) __attribute__((weak));
-extern "C" void				PortCeMultiBeLevelBegin(int level) __attribute__((weak));
-extern "C" void				PortCeMultiBeLevelEnd(int level, int quit) __attribute__((weak));
-extern "C" void				PortCeMultiBeTickPre() __attribute__((weak));
-extern "C" CCamera			*PortCeMultiBeRenderCamera(CCamera *camera, int viewpoint, CPlayer *player) __attribute__((weak));
-extern "C" CBattleEngine	*PortCeMultiBeHudFocus(CBattleEngine *be, CPlayer *player) __attribute__((weak));
-extern "C" void				PortCeMultiBeDrawHud(CPlayer *player, int viewpoint) __attribute__((weak));
-extern "C" void				PortCeMultiBeMenuRows(CeMenuEvent event, CeMenuPage *page) __attribute__((weak));
-extern "C" void				PortCeMultiBeUnitSpawn(CUnit *unit, CInitThing *init) __attribute__((weak));
-extern "C" void				PortCeMultiBeUnitDestroyed(CUnit *unit) __attribute__((weak));
-extern "C" void				PortCeMultiBeWeaponFire(CWeapon *weapon, CUnit *owner, CRound *round) __attribute__((weak));
-extern "C" void				PortCeEntityHandlesUnitSpawn(CUnit *unit, CInitThing *init) __attribute__((weak));
-extern "C" void				PortCeEntityHandlesUnitDestroyed(CUnit *unit) __attribute__((weak));
-extern "C" void				PortCeEntityHandlesLevelEnd(int level, int quit) __attribute__((weak));
-extern "C" void				PortCeCarrierClashLevelBegin(int level) __attribute__((weak));
-extern "C" void				PortCeCarrierClashLevelEnd(int level, int quit) __attribute__((weak));
-extern "C" void				PortCeCarrierClashTickPre() __attribute__((weak));
-extern "C" void				PortCeCarrierClashDrawHud(CPlayer *player, int viewpoint) __attribute__((weak));
-extern "C" void				PortCeCarrierClashDrawOverlay(void) __attribute__((weak));
-extern "C" void				PortCeCarrierClashUnitSpawn(CUnit *unit, CInitThing *init) __attribute__((weak));
-extern "C" void				PortCeCarrierClashUnitDestroyed(CUnit *unit) __attribute__((weak));
-extern "C" void				PortCeCarrierClashFilterSave(CCareer *career, void *dest) __attribute__((weak));
-extern "C" void				PortCeLivingSandboxLevelBegin(int level) __attribute__((weak));
-extern "C" void				PortCeLivingSandboxLevelEnd(int level, int quit) __attribute__((weak));
-extern "C" void				PortCeLivingSandboxTickPre() __attribute__((weak));
-extern "C" void				PortCeLivingSandboxDrawWorld(CPlayer *player, int viewpoint) __attribute__((weak));
-extern "C" void				PortCeLivingSandboxDrawHud(CPlayer *player, int viewpoint) __attribute__((weak));
-extern "C" bool				PortCeLivingSandboxKey(unsigned char key, bool repeat) __attribute__((weak));
-extern "C" void				PortCeLivingSandboxUnitSpawn(CUnit *unit, CInitThing *init) __attribute__((weak));
-extern "C" void				PortCeLivingSandboxUnitDestroyed(CUnit *unit) __attribute__((weak));
-extern "C" void				PortCeLivingSandboxFilterSave(CCareer *career, void *dest) __attribute__((weak));
-extern "C" void				PortCeFlagshipDuelLevelBegin(int level) __attribute__((weak));
-extern "C" void				PortCeFlagshipDuelLevelEnd(int level, int quit) __attribute__((weak));
-extern "C" void				PortCeFlagshipDuelTickPre() __attribute__((weak));
-extern "C" void				PortCeFlagshipDuelDrawHud(CPlayer *player, int viewpoint) __attribute__((weak));
-extern "C" void				PortCeFlagshipDuelDrawOverlay(void) __attribute__((weak));
-extern "C" void				PortCeFlagshipDuelUnitSpawn(CUnit *unit, CInitThing *init) __attribute__((weak));
-extern "C" void				PortCeFlagshipDuelUnitDestroyed(CUnit *unit) __attribute__((weak));
-extern "C" void				PortCeFlagshipDuelFilterSave(CCareer *career, void *dest) __attribute__((weak));
-extern "C" void				PortCeMuspellCockpitLevelEnd(void) __attribute__((weak));
-extern "C" bool				PortCeWorldProviderHandleSource(CeWorldSourceReq *req) __attribute__((weak));
-extern "C" void				PortCeSanctuaryProjectileIntercept(CeProjectileIntercept *ev) __attribute__((weak));
-extern "C" void				PortCePlayerHooksAct(uint32_t sim_tick) __attribute__((weak));
-extern "C" void				PortCePlayerHooksLevelReset(void) __attribute__((weak));
-extern "C" void				PortCeAiStrategistShutdown(void) __attribute__((weak));
+// Optional / loosely coupled handlers: weak references expanded strictly in this asker-only TU from
+// port/game/ce_optional.inc (never included by defining .cpp files, so Windows COFF definitions stay strong).
+// Full game builds always link strong definitions (checked by port/tools/windows_weak_link_tests.py).
+#define CE_OPTIONAL_HOOK(sym, ret, params, default_body, owner, win_req, reason) \
+	extern "C" ret sym params __attribute__((weak));
+#include "ce_optional.inc"
+#undef CE_OPTIONAL_HOOK
+#undef CE_OPTIONAL_SYMBOL
 
 static void CeHookGamepadBeginCycle() { PortCeGamepadBeginCycle(); }
 static void CeHookPaletteLevelEnd(int, int) { PortCePaletteClose(); }

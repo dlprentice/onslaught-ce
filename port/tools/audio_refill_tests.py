@@ -14,9 +14,12 @@ import re
 import resource
 import shutil
 import subprocess
+import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "port"))
+import build as ce_build  # noqa: E402
 
 
 def sha(path):
@@ -46,23 +49,17 @@ def main():
     for label in ("baseline", "diagnostic"):
         folder = out / label
         folder.mkdir()
-        shutil.copyfile(ROOT / "src/PCMusicStream.cpp", folder / "PCMusicStream.cpp")
-        for patch in sorted((ROOT / "port/patches").glob("*.patch")):
-            # The later publication patch is based on the diagnostics patch and is absent from this baseline.
-            if label == "baseline" and patch.name in ("0073-audio-refill-diagnostics.patch",
-                                                      "0131-ce-music-refill-publication.patch",
-                                                      "0132-ce-music-refill-order-diagnostics.patch", "0187-audio-observation-counters.patch",
-                                                      "0397-ce-audio-pause-museum-shader-fixes.patch"):
-                continue
-            sections = [s for s in re.split(r"(?=^--- a/)", patch.read_text(), flags=re.M)
-                        if s.startswith("--- a/PCMusicStream.cpp\n")]
-            if sections:
-                receipt["patches_sha256"][patch.name] = sha(patch)
-                r = subprocess.run(["patch", "--batch", "--fuzz=0", "-p1"], cwd=folder, input="".join(sections),
-                                   capture_output=True, text=True, timeout=10)
-                if r.returncode:
-                    raise RuntimeError(r.stdout + r.stderr)
-        (folder / "music.inc").write_text(re.sub(r"^#include[^\n]*\n", "", (folder / "PCMusicStream.cpp").read_text(), flags=re.M))
+        music_text = ce_build.patched_text(["PCMusicStream.cpp"])["PCMusicStream.cpp"]
+        receipt["overlays_sha256"] = ce_build.overlay_file_sha256(["PCMusicStream.cpp"])
+        if label == "baseline":
+            for old_s, new_s in (
+                ("\tsPortRefillDiagnostics = PortSessionEnabled();", "\tsPortRefillDiagnostics = false;"),
+                ("\tsPortSafeMusicRefill = PortSafeMusicRefill();", "\tsPortSafeMusicRefill = false;"),
+            ):
+                assert music_text.count(old_s) == 1
+                music_text = music_text.replace(old_s, new_s, 1)
+        (folder / "PCMusicStream.cpp").write_text(music_text, encoding="latin-1")
+        (folder / "music.inc").write_text(re.sub(r"^#include[^\n]*\n", "", music_text, flags=re.M))
         variants[label] = folder
     source = (ROOT / "port/platform/common/portlog.cpp").read_text()
     admission = function(source, "bool PortSessionEnabled()")

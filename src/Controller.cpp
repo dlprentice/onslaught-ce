@@ -832,7 +832,7 @@ void CController::SetVibration(float inValue, int player)	// FUNCTION: 0x0042e75
 }
 
 // Inline functions from headers that this object emits; its vtables and matched code place them.
-// STAND-IN (link layout): retail's 28 unreferenced .bss bytes at the end of this object; no code in the specimen addresses them (an
+// STAND-IN (link-layout): retail's 28 unreferenced .bss bytes at the end of this object; no code in the specimen addresses them (an
 // end-stage concession, applied 2026-10-16; sized from the data-event alignment measurement).
 char gLinkBss_Controller[28] = { 0 };
 // FUNCTION: 0x0042d9b0 ?RemoveDeletionEvent@CMonitor@@QAEXPAVCGenericActiveReader@@@Z

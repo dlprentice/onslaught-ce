@@ -53,8 +53,8 @@ inline bool Inside(float x, float y) {
 // rear row and a clear outside aisle. Small collections still centre their sign.
 inline bool Plinth(unsigned i, unsigned count, float *x, float *y) {
     if (!x || !y || !count || count>6 || i>=count) return false;
-    const unsigned columns=count<3 ? count : 3, col=i%columns;
-    *x=kEntranceX + (float(col)-float(columns/2))*6.1f;
+    const unsigned columns=count<3 ? count : 3, col=i%columns, halfCols=columns/2;
+    *x=kEntranceX + (float(col)-float(halfCols))*6.1f;
     *y=kEntranceY + (i<columns ? 8.0f : 20.0f);
     return true;
 }

@@ -7,9 +7,15 @@
 #include <windows.h>
 #include <tchar.h>
 
+#ifndef SAFE_DELETE
 #define SAFE_DELETE(p) { if (p) { delete (p); (p) = NULL; } }
+#endif
+#ifndef SAFE_DELETE_ARRAY
 #define SAFE_DELETE_ARRAY(p) { if (p) { delete[] (p); (p) = NULL; } }
+#endif
+#ifndef SAFE_RELEASE
 #define SAFE_RELEASE(p) { if (p) { (p)->Release(); (p) = NULL; } }
+#endif
 
 enum TIMER_COMMAND { TIMER_RESET, TIMER_START, TIMER_STOP, TIMER_ADVANCE, TIMER_GETABSOLUTETIME, TIMER_GETAPPTIME,
 					 TIMER_GETELAPSEDTIME };

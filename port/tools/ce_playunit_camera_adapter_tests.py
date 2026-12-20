@@ -55,7 +55,8 @@ def main():
     args = ap.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     out = Path(tempfile.mkdtemp(prefix="run-", dir=args.out))
-    source = SOURCE.read_text()
+    source = "\n".join((ROOT / "port/game" / n).read_text() for n in (
+        "ce_playunit_camera.cpp", "ce_playunit_drive.cpp", "ce_playunit_weapons.cpp", "ce_playunit.cpp"))
     cpp = fixture(source)
     cases = [("normal", cpp, False, False)]
     if args.causal_controls:

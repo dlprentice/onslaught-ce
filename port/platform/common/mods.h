@@ -156,7 +156,8 @@ bool PortModsClash(const char *const *on, int count, int index, PortModClash *ou
 // loader read the line once, at startup.
 bool PortModsWriteLine(const char *const *ids, int count);
 
-// What is checked of a level archive: an archive the game HAS (a replacement) is checked as a packed file alone, its chunks are not walked; only an ADDED
-// archive (850 to 899) has its chunks walked (mods.cpp, CheckLevelArchive), because the game's own archives hold models that the walker does not admit yet.
+// What is checked of a level archive: both added (850 to 899) and replaced (000 to 999) level archives are walked
+// structurally (mods.cpp, CheckLevelArchive, max 8 MiB packed / 32 MiB unpacked); replaced archives permit retail
+// inline-mesh runtime IDs 0..29999 (still rejecting >= 30000 and the 0xFFFFFFFF unset sentinel).
 
 #endif

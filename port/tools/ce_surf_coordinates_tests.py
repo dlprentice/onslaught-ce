@@ -115,6 +115,7 @@ struct AuthoredLandscape { void *mMirrorTexture = nullptr; void *mDepthSurface =
 struct { AuthoredCamera camera; AuthoredLandscape landscape; int mCurrentViewpoint = 0;
          AuthoredCamera *GetCamera() { return &camera; } AuthoredLandscape *GetLandscape() { return &landscape; } } ENGINE;
 struct { bool IsMultiplayer() { return false; } float GetRenderFrameLength() { return 1.f / 30; } } GAME;
+extern "C" bool PortCeEditorSkipHeavyPasses(void) { return false; }
 inline bool CePolicyFullDetailShading() { return !GAME.IsMultiplayer(); }
 struct { bool KeyOn(int) { return false; } } PLATFORM;
 struct { struct { float SunPosX = 0, SunPosY = 0; } mHFP;
@@ -334,7 +335,7 @@ def main():
                 raise AssertionError("causal anchor absent: " + name)
             controls[name] = run([compile_one(out / name, actual.replace(old, new))] + list(case), expected=1)
     receipt = {"actual_sha256": hashlib.sha256(actual.encode("latin-1")).hexdigest(),
-               "patch_sha256": hashlib.sha256((PORT / "patches/0204-ce-graphics-policy.patch").read_bytes()).hexdigest(),
+               "overlay_sha256": build.overlay_sha256("0204"),
                "observations": observations, "controls": controls,
                "limits": "Actual loader, strip builder, surf draw and water pass with authored device boundaries; fixed-function stage mapping only, no shader path, no GPU."}
     (out / "receipt.private.json").write_text(json.dumps(receipt, indent=2) + "\n")

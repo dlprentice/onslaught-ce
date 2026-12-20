@@ -43,8 +43,8 @@ const int kChars = 160;
 // the radio, the HUD's alert words, its corner groups, the objective counter at the top right and the reticle's ring, while the Battle Engine's HUD is up; the
 // widest the text may be, and the narrowest a line may be squeezed before it is cut (the menus' rule, kCeValueMinScale).
 const float kRadioY = 435.f, kPromptY = 450.f, kTopY = 72.f, kMaxWidth = 540.f, kMinSqueeze = 0.72f;
-// The colours: content white, a note grey (lighter than the menus' note grey: it sits on the sky), the HUD's alert red.
-const unsigned kWhite = 0xffffffff, kNote = 0xffc0c0c0, kAlert = 0xffdc3c3c;
+// The colours: content white, a note grey (lighter than the menus' note grey: it sits on the sky).
+const unsigned kWhite = 0xffffffff, kNote = 0xffc0c0c0;
 // The Battle Engine's own weapon-state words (CHud::Render00485d50, FONT_NORMAL under the view's middle): red for a fault (overheated, low armour), green for a
 // state that passes (low energy recharging). A driven unit's gun says its state in the same face and colours.
 const unsigned kWeaponFault = 0xffff3020, kWeaponWait = 0xff30ff20;

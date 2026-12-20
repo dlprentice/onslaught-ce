@@ -24,7 +24,9 @@ ROOT = Path(__file__).resolve().parents[2]
 COMMON = ROOT / "port/platform/common"
 GUARD = COMMON / "ce_script_guard.cpp"
 DRIVER = ROOT / "port/tools/tests/ce_script_guard_driver.cpp"
-PATCH = ROOT / "port/patches/0176-ce-script-vm-guard.patch"
+sys.path.insert(0, str(ROOT / "port"))
+import build as ce_build  # noqa: E402
+BLOCK_ID = "0176"
 SRC = ROOT / "src/MissionScript"
 MINGW = "llvm-mingw/bin/i686-w64-mingw32-clang++"               # under BEA_PORT_DATA (port/tools/deps.py): the toolchain the Windows build uses
 CXX = os.environ.get("CXX", "g++")
@@ -126,7 +128,7 @@ def patch_problems(text: str) -> list:
     for event, call in (("SCRIPT_MESSAGE_DEFERRED_STARTED_DYING", "StartedDying();"), ("SCRIPT_MESSAGE_DEFERRED_DIED", "Died();")):
         if not re.search(rf"\n\+\tcase {event}:\n\+\t\t{re.escape(call)}[^\n]*\n\+\t\tbreak;\n", text):
             problems.append(f"HandleEvent must run {call} on {event} and break")
-    if not re.search(r"SCRIPT_MESSAGE_TIMER\s+// SetTimer's timer went off\n\+#ifdef CE_VERSION\n\+\t,\n\+\tSCRIPT_MESSAGE_DEFERRED_STARTED_DYING,[^\n]*\n\+\tSCRIPT_MESSAGE_DEFERRED_DIED\s[^\n]*\n\+#endif\n", text):
+    if not re.search(r"\+#ifdef CE_VERSION\n\+\t,\n\+\tSCRIPT_MESSAGE_DEFERRED_STARTED_DYING,[^\n]*\n\+\tSCRIPT_MESSAGE_DEFERRED_DIED\s[^\n]*\n\+#endif\n", text) or not re.search(r"SCRIPT_MESSAGE_TIMER\s+// SetTimer's timer went off\n#ifdef CE_VERSION\n\t,\n\tSCRIPT_MESSAGE_DEFERRED_STARTED_DYING,", ce_build.patched_text(["MissionScript/IScript.h"])["MissionScript/IScript.h"]):
         problems.append("the two enumerators must follow SCRIPT_MESSAGE_TIMER inside a CE_VERSION block")
     if text.count("extern bool PortCeScriptDeferNested(int level, const char *entry);") != 2:
         problems.append("each hook declares PortCeScriptDeferNested")
@@ -152,7 +154,7 @@ class ScriptGuardTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.source = GUARD.read_text()
-        cls.patch = PATCH.read_text()
+        cls.patch = ce_build.overlay_diff_text(BLOCK_ID)
         cls.folder = tempfile.TemporaryDirectory(prefix="script-guard-")
         cls.exe = build(cls.source, cls.folder.name)
 
@@ -182,22 +184,14 @@ class ScriptGuardTests(unittest.TestCase):
         }, calls)
 
     def test_the_patch_applies_alone_to_the_raw_source_without_fuzz_and_a_build_without_CE_VERSION_reads_the_raw_text(self):
-        if shutil.which("patch") is None:
-            self.fail("patch(1) is needed to try the patch on the raw source; it is not on the PATH")
-        with tempfile.TemporaryDirectory(prefix="script-guard-patch-") as folder:
-            tree = Path(folder) / "MissionScript"
-            tree.mkdir()
-            for name in ("IScript.cpp", "IScript.h"):
-                shutil.copyfile(SRC / name, tree / name)
-            done = subprocess.run(["patch", "-p1", "--fuzz=0", "--no-backup-if-mismatch", "-d", folder, "-i", str(PATCH)], capture_output=True, text=True)
-            self.assertEqual(0, done.returncode, done.stdout + done.stderr)
-            self.assertNotIn("fuzz", done.stdout.lower())
-            for name in ("IScript.cpp", "IScript.h"):
-                patched = (tree / name).read_text(encoding="latin-1")
-                raw = (SRC / name).read_text(encoding="latin-1")
-                self.assertNotEqual(raw, patched, name)
-                self.assertIn("patch 0176", patched, name)
-                self.assertEqual(raw, strip_ce_blocks(patched), f"{name}: outside the CE_VERSION blocks the patched text is the raw text")
+        overlaid = ce_build.patched_text(["MissionScript/IScript.cpp", "MissionScript/IScript.h"], only=(BLOCK_ID,))
+        sealed = ce_build.patched_text(["MissionScript/IScript.cpp", "MissionScript/IScript.h"], sealed=True)
+        for name in ("MissionScript/IScript.cpp", "MissionScript/IScript.h"):
+            patched = overlaid[name]
+            raw = sealed[name]
+            self.assertNotEqual(raw, patched, name)
+            self.assertIn("patch 0176", patched, name)
+            self.assertEqual(raw, strip_ce_blocks(patched), f"{name}: outside the CE_VERSION blocks the patched text is the raw text")
 
     def test_the_guard_compiles_for_windows_with_the_toolchain_of_the_windows_build(self):
         data = os.environ.get("BEA_PORT_DATA")
@@ -218,7 +212,7 @@ class ScriptGuardTests(unittest.TestCase):
                 try:
                     exe = build(self.source.replace(old, new), folder)
                 except RuntimeError:
-                    continue                                    # a mutant that does not build is killed by the compiler
+                    continue                                    # silent-ok: a mutant that does not build is killed by the compiler
                 if not disagreements(exe):
                     survivors.append(name)
         self.assertEqual([], survivors)

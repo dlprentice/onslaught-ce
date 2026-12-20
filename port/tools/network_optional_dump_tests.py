@@ -173,7 +173,7 @@ def main():
         cmd=[*build.TARGETS[target]['cxx'],'-std=gnu++14',*build.MSCXX,*build.COMMON,*build.X87,*build.NO_MATH_BUILTINS,'-DCE_VERSION="test"','-include',deps.PORT/'include/port.h',*[f'-I{x}'for x in includes],'-fsyntax-only',build.MIRROR/'game.cpp']
         execute('full-game-caller-'+target,cmd)
     receipt={'pass':True,'cases':records,'fragment':fragment,'caller_sha256':hashlib.sha256(text.encode()).hexdigest(),
-             'patch_sha256':hashlib.sha256((deps.PORT/'patches/0084-network-optional-memory-dump.patch').read_bytes()).hexdigest(),
+             'overlay_sha256':build.overlay_sha256('0084'),
              'limits':__doc__}
     (out/'result.json').write_text(json.dumps(receipt,indent=2)+'\n');print(json.dumps({'pass':True,'checks':len(records),'receipt':str(out/'result.json')}))
 

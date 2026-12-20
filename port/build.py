@@ -6,7 +6,7 @@
 
 1. Mirror: src/'s tracked files are copied into local-data/port/mirror with two mechanical, line-preserving rewrites
    (include names: `\\` becomes `/`, quoted names take the case of the file they find, angle names are lowercased),
-   then port/patches/*.patch apply in name order. The mirror and the build live in this checkout's local-data/port. The game data files src/ includes (config/game-data.sha256) come
+   with port/ce-src/ overlays projected over sealed src/ before normalisation. The mirror and the build live in this checkout's local-data/port. The game data files src/ includes (config/game-data.sha256) come
    from the player's install (BEA_GAME_DIR, default the Steam folder), hash-checked. NVShaderFragments.inc, which the
    matching build writes from the retail executable's .data and no code reads, is zero-filled here.
 2. Compile: a ninja file per target in local-data/port/build/<target>, every game translation unit in the x87 class
@@ -54,7 +54,9 @@ if deps.SYSROOT:
 # -fno-sized-deallocation: VC6's delete is operator delete(void *), the game's own (port.h, PORT_ARRAY_FORMS).
 COMMON = ["-fms-extensions", "-fno-autolink", "-fno-sized-deallocation", "-fno-strict-aliasing", "-fwrapv", "-malign-double", "-mms-bitfields", "-fshort-wchar",
           "-g", "-O2", "-Wno-pragma-pack", "-Wno-c++11-narrowing", "-Wno-reserved-user-defined-literal",
-          "-Wno-microsoft", "-Wno-address-of-temporary", "-Wno-writable-strings", "-Wno-invalid-offsetof", "-w", "-ferror-limit=50"]
+          "-Wno-microsoft", "-Wno-address-of-temporary", "-Wno-writable-strings", "-Wno-invalid-offsetof", "-ferror-limit=50"]
+PORT_WARN_COMMON = ["-Wall", "-Wextra", "-Wformat=2", "-Wuninitialized",
+                    "-Wno-unused-parameter", "-Wno-missing-field-initializers", "-Wno-format-nonliteral"]
 X87 = ["-mno-sse", "-mfpmath=387"]
 # Linux: wchar_t is 2 bytes (-fshort-wchar) but glibc's wide functions take 4-byte units, and LLVM turns a wide-string
 # loop into a call to them (the loop-idiom pass made port_wcslen call glibc's wcslen: the tutorial's first message got
@@ -207,6 +209,158 @@ def _mirror_stamp_matches(stamp_path: Path, manifest: str) -> bool:
     return actual == expected
 
 
+
+CE_SRC_OPEN_RE = re.compile(r"^#ifndef BEA_SEALED /\* ce: ([0-9]{4}(?: [0-9]{4})*) \*/$")
+CE_SRC_PP_RE = re.compile(r"^[ \t]*#[ \t]*(if|ifdef|ifndef|elif|else|endif)\b")
+
+
+def _normalize_skip_ids(skip) -> frozenset[str]:
+    ids = set()
+    for item in skip:
+        s = str(item)
+        m = re.match(r"^([0-9]{4})(?:\b|-)", s)
+        if m:
+            ids.add(m.group(1))
+    return frozenset(ids)
+
+
+def ce_src_blocks(text: str):
+    """Yield (ids_tuple, port_lines, sealed_lines, start_line) for every BEA_SEALED block in a port/ce-src/ file."""
+    state = 0
+    pp_depth = 0
+    ids = ()
+    port_lines, sealed_lines = [], []
+    start_line = 0
+    for lineno, line in enumerate(text.splitlines(keepends=True), 1):
+        s = line.strip()
+        if state == 0:
+            m = CE_SRC_OPEN_RE.match(s)
+            if m:
+                state = 1
+                pp_depth = 0
+                ids = tuple(m.group(1).split())
+                port_lines, sealed_lines = [], []
+                start_line = lineno
+                continue
+            if "BEA_SEALED" in line:
+                raise RuntimeError(f"malformed BEA_SEALED line at line {lineno}: {line!r}")
+        elif state == 1:
+            if CE_SRC_OPEN_RE.match(s):
+                raise RuntimeError(f"nested BEA_SEALED block at line {lineno}")
+            pm = CE_SRC_PP_RE.match(line)
+            k = pm.group(1) if pm else None
+            if k in ("if", "ifdef", "ifndef"):
+                pp_depth += 1
+            elif k == "else" and pp_depth == 0:
+                if s != "#else":
+                    raise RuntimeError(f"unexpected #else form at line {lineno}: {line!r}")
+                state = 2
+                continue
+            elif k == "endif":
+                if pp_depth == 0:
+                    if s != "#endif /* ce */":
+                        raise RuntimeError(f"unexpected #endif at line {lineno}: {line!r}")
+                    yield ids, port_lines, sealed_lines, start_line
+                    state = 0
+                    continue
+                pp_depth -= 1
+            port_lines.append(line)
+        elif state == 2:
+            if CE_SRC_OPEN_RE.match(s):
+                raise RuntimeError(f"nested BEA_SEALED block at line {lineno}")
+            pm = CE_SRC_PP_RE.match(line)
+            k = pm.group(1) if pm else None
+            if k in ("if", "ifdef", "ifndef"):
+                pp_depth += 1
+            elif k == "endif":
+                if pp_depth == 0:
+                    if s != "#endif /* ce */":
+                        raise RuntimeError(f"unexpected #endif at line {lineno}: {line!r}")
+                    yield ids, port_lines, sealed_lines, start_line
+                    state = 0
+                    continue
+                pp_depth -= 1
+            sealed_lines.append(line)
+    if state != 0:
+        raise RuntimeError(f"unclosed BEA_SEALED block starting at line {start_line}")
+
+
+def project_ce_src(text: str, *, sealed: bool = False, skip_ids: frozenset[str] = frozenset(), filename: str = "<ce-src>") -> str:
+    """Project a port/ce-src/ overlay file by resolving its #ifndef BEA_SEALED blocks without emitting #line."""
+    out = []
+    state = 0
+    pp_depth = 0
+    use_sealed = False
+    start_line = 0
+    for lineno, line in enumerate(text.splitlines(keepends=True), 1):
+        s = line.strip()
+        if state == 0:
+            m = CE_SRC_OPEN_RE.match(s)
+            if m:
+                block_ids = set(m.group(1).split())
+                if sealed:
+                    use_sealed = True
+                elif not skip_ids:
+                    use_sealed = False
+                else:
+                    hit = block_ids & skip_ids
+                    if not hit:
+                        use_sealed = False
+                    elif block_ids <= skip_ids:
+                        use_sealed = True
+                    else:
+                        raise RuntimeError(
+                            f"{filename}:{lineno}: partial overlap skipping {sorted(hit)} in block {sorted(block_ids)}"
+                        )
+                state = 1
+                pp_depth = 0
+                start_line = lineno
+                continue
+            if "BEA_SEALED" in line:
+                raise RuntimeError(f"{filename}:{lineno}: malformed BEA_SEALED line: {line!r}")
+            out.append(line)
+        elif state == 1:
+            if CE_SRC_OPEN_RE.match(s):
+                raise RuntimeError(f"{filename}:{lineno}: nested BEA_SEALED block")
+            pm = CE_SRC_PP_RE.match(line)
+            k = pm.group(1) if pm else None
+            if k in ("if", "ifdef", "ifndef"):
+                pp_depth += 1
+            elif k == "else" and pp_depth == 0:
+                if s != "#else":
+                    raise RuntimeError(f"{filename}:{lineno}: unexpected #else form: {line!r}")
+                state = 2
+                continue
+            elif k == "endif":
+                if pp_depth == 0:
+                    if s != "#endif /* ce */":
+                        raise RuntimeError(f"{filename}:{lineno}: unexpected #endif: {line!r}")
+                    state = 0
+                    continue
+                pp_depth -= 1
+            if not use_sealed:
+                out.append(line)
+        elif state == 2:
+            if CE_SRC_OPEN_RE.match(s):
+                raise RuntimeError(f"{filename}:{lineno}: nested BEA_SEALED block")
+            pm = CE_SRC_PP_RE.match(line)
+            k = pm.group(1) if pm else None
+            if k in ("if", "ifdef", "ifndef"):
+                pp_depth += 1
+            elif k == "endif":
+                if pp_depth == 0:
+                    if s != "#endif /* ce */":
+                        raise RuntimeError(f"{filename}:{lineno}: unexpected #endif: {line!r}")
+                    state = 0
+                    continue
+                pp_depth -= 1
+            if use_sealed:
+                out.append(line)
+    if state != 0:
+        raise RuntimeError(f"{filename}:{start_line}: unclosed BEA_SEALED block")
+    return "".join(out)
+
+
 def build_mirror(resolve_off=False):
     SYSTEM_NAMES.update(system_header_names())
     files = tracked_sources()
@@ -220,21 +374,31 @@ def build_mirror(resolve_off=False):
                 files.append(PORT / "platform/public" / name)
                 rel.append(Path("src") / name)
     data_rows = [l.split(maxsplit=1) for l in (ROOT / "config/game-data.sha256").read_text().splitlines() if l.strip()]
+    ce_src_dir = PORT / "ce-src"
     resolved_sources = []
     unreplaced = []
     h = hashlib.sha256()
-    h.update(f"mirror-v1\0{int(use_public_host)}\0{int(resolve_off)}\0{NV_FRAGMENTS_SIZE}\0".encode())
+    h.update(f"mirror-v2\0{int(use_public_host)}\0{int(resolve_off)}\0{NV_FRAGMENTS_SIZE}\0".encode())
     for k, v in sorted(SYSTEM_NAMES.items()):
         h.update(f"sys:{k}={v}\0".encode())
     for src, r in zip(files, rel):
+        is_overlay = False
+        used_public_replacement = False
         if use_public_host and r.parent == Path("src") and r.name in PUBLIC_REPLACEMENTS:
             if (PORT / "platform/public" / r.name).exists():
                 src = PORT / "platform/public" / r.name    # the public build's own version (PUBLIC_REPLACEMENTS)
+                used_public_replacement = True
             else:
                 unreplaced.append(r.name)
+        if not used_public_replacement and r.parts[0] == "src":
+            overlay = ce_src_dir / r.relative_to("src")
+            if overlay.is_file():
+                src = overlay
+                is_overlay = True
         raw = src.read_bytes()
-        resolved_sources.append((src, r, raw))
-        h.update(f"src:{r.as_posix()}={_sha256_bytes(raw)}\0".encode())
+        resolved_sources.append((src, r, raw, is_overlay))
+        tag = "ce-src" if is_overlay else "src"
+        h.update(f"{tag}:{r.as_posix()}={_sha256_bytes(raw)}\0".encode())
     data_blobs = []
     for digest, r in data_rows:
         source = GAME / r
@@ -245,12 +409,6 @@ def build_mirror(resolve_off=False):
             raise SystemExit(f"{source}: differs from config/game-data.sha256 (set BEA_GAME_DIR to the game's folder)")
         data_blobs.append((r, blob))
         h.update(f"data:{r}={digest}\0".encode())
-    patches = []
-    for patch in sorted((PORT / "patches").glob("*.patch")):
-        if use_public_host and PUBLIC_SKIPPED_PATCHES.get(patch.name) not in (None, *unreplaced):
-            continue
-        patches.append(patch)
-        h.update(f"patch:{patch.name}={_sha256_bytes(patch.read_bytes())}\0".encode())
     manifest = h.hexdigest()
     stamp_path = MIRROR_ROOT.parent / f".{MIRROR_ROOT.name}.stamp.json"
     if _mirror_stamp_matches(stamp_path, manifest):
@@ -258,8 +416,8 @@ def build_mirror(resolve_off=False):
             print(f"build: --public without replacements for {', '.join(unreplaced)}: not shippable", file=sys.stderr)
         return [MIRROR_ROOT / r for r in rel if r.suffix.lower() in (".c", ".cpp")]
 
-    # Stage normalised, patched (and, for default public builds, CE_NETWORK_OFF-resolved) files outside MIRROR_ROOT,
-    # then sync only bytes that actually changed. That keeps unchanged patched files' mtimes stable across builds.
+    # Stage projected, normalised (and, for default public builds, CE_NETWORK_OFF-resolved) files outside MIRROR_ROOT,
+    # then sync only bytes that actually changed. That keeps unchanged files' mtimes stable across builds.
     stage_root = MIRROR_ROOT.parent / f".{MIRROR_ROOT.name}.stage"
     if stage_root.exists():
         shutil.rmtree(stage_root)
@@ -268,9 +426,11 @@ def build_mirror(resolve_off=False):
     index = CaseIndex(stage_targets)
     search = [stage_src, stage_src / "MissionScript"]
     try:
-        for src, r, raw in resolved_sources:
+        for src, r, raw, is_overlay in resolved_sources:
             if src.suffix.lower() in (".c", ".cpp", ".h", ".inc", ".hpp"):
                 text = raw.decode("latin-1")
+                if is_overlay:
+                    text = project_ce_src(text, sealed=False, filename=str(src))
                 raw = normalise(text, (stage_root / r).parent, index, search).encode("latin-1")
             dst = stage_root / r
             dst.parent.mkdir(parents=True, exist_ok=True)
@@ -282,13 +442,6 @@ def build_mirror(resolve_off=False):
         nv = stage_src / "data/NVShaderFragments.inc"
         nv.parent.mkdir(parents=True, exist_ok=True)
         nv.write_bytes((",\n".join(", ".join(["0x00"] * 16) for _ in range(NV_FRAGMENTS_SIZE // 16)) + "\n").encode())
-        for patch in patches:
-            r = subprocess.run(["patch", "-p1", "-d", str(stage_src), "-i", str(patch), "--forward", "-r", "-"],
-                               capture_output=True, text=True)
-            fuzz = [line for line in r.stdout.splitlines() if "fuzz" in line]
-            if r.returncode or fuzz:
-                # A hunk applied with fuzz may have landed beside its intended lines: refresh the patch's context.
-                raise SystemExit(f"build: {patch.name} does not apply cleanly:\n{r.stdout}{r.stderr}")
         if resolve_off:
             resolve_network_off(sorted(stage_root.rglob("*")))
         if PUBLIC:
@@ -383,7 +536,7 @@ def resolve_network_off(paths):
 
 RESOLVED = BUILD / "resolved"
 VIEW = RESOLVED / "port"       # a default public build's copy of the port's code (build_port_view)
-VIEW_SKIPPED = {"tools", "tests", "network", "nettest-kit", "patches", "deps-patches"}
+VIEW_SKIPPED = {"tools", "tests", "network", "nettest-kit", "patches", "deps-patches", "ce-src"}
 
 
 def default_flavour():
@@ -424,43 +577,158 @@ def cc_path(path):
     return path
 
 
-def mirror_text(name, root=ROOT):
-    """root's src/NAME as the mirror holds it before any patch: include names and their case normalised as build_mirror does. The
-    patches' context lines are written against that text ("common.h", not the original's "Common.h"), so a test that applies them to a
-    copy of src/ starts from this and not from the raw file."""
+def _mirror_index():
     SYSTEM_NAMES.update(system_header_names())
     rows = [l.split(maxsplit=1) for l in (ROOT / "config/game-data.sha256").read_text().splitlines() if l.strip()]
     targets = ([MIRROR_ROOT / f.relative_to(ROOT) for f in tracked_sources()] + [MIRROR / r for _, r in rows] +
                [MIRROR / "data/NVShaderFragments.inc"])
+    return CaseIndex(targets), [MIRROR, MIRROR / "MissionScript"]
+
+
+def mirror_text(name, root=ROOT):
+    """root's src/NAME as the mirror holds it before any overlay: include names and their case normalised as build_mirror does."""
+    index, search = _mirror_index()
     raw = (Path(root) / "src" / name).read_bytes().decode("latin-1")
-    return normalise(raw, MIRROR_ROOT / "src", CaseIndex(targets), [MIRROR, MIRROR / "MissionScript"]).encode("latin-1")
+    return normalise(raw, (MIRROR / name).parent, index, search).encode("latin-1")
 
 
-def patched_text(names, skip=(), network=None):
-    """{name: text} of src/NAME in the mirror's form with every patch's section for it applied in the build's order at fuzz 0 (skip:
-    patch file names left out). network None leaves the CE_NETWORK_OFF conditionals in; False resolves them as a --public build sees the
-    text, True as a build with the network sees it (network_view). Raises RuntimeError naming the patch that does not apply."""
-    import tempfile
+def _normalize_id_arg(block_id) -> frozenset[str]:
+    if isinstance(block_id, (str, Path)):
+        return _normalize_skip_ids((block_id,))
+    return _normalize_skip_ids(block_id)
+
+
+def overlay_id_closure(block_id, names=None, root=ROOT) -> frozenset[str]:
+    """Transitive closure of 4-digit block IDs sharing any BEA_SEALED block with block_id (optionally within names)."""
+    want = set(_normalize_id_arg(block_id))
+    ce_src_dir = Path(root) / "port/ce-src"
+    if not ce_src_dir.is_dir():
+        return frozenset(want)
+    paths = [ce_src_dir / n for n in names if (ce_src_dir / n).is_file()] if names is not None else [p for p in sorted(ce_src_dir.rglob("*")) if p.is_file()]
+    block_sets = []
+    for path in paths:
+        raw = path.read_bytes().decode("latin-1")
+        for ids, _, _, _ in ce_src_blocks(raw):
+            block_sets.append(set(ids))
+    changed = True
+    while changed:
+        changed = False
+        for s in block_sets:
+            if (s & want) and not (s <= want):
+                want |= s
+                changed = True
+    return frozenset(want)
+
+
+def overlay_ids(root=ROOT) -> list[str]:
+    """Sorted unique 4-digit CE block IDs present across root/port/ce-src/."""
+    ce_src_dir = Path(root) / "port/ce-src"
+    ids = set()
+    if ce_src_dir.is_dir():
+        for path in sorted(ce_src_dir.rglob("*")):
+            if not path.is_file():
+                continue
+            raw = path.read_bytes().decode("latin-1")
+            for block_ids, _, _, _ in ce_src_blocks(raw):
+                ids.update(block_ids)
+    return sorted(ids)
+
+
+def overlay_blocks(block_id, root=ROOT) -> list[tuple[str, tuple[str, ...], list[str], list[str], int]]:
+    """Return [(rel_posix, ids, port_lines, sealed_lines, start_line), ...] for every block in port/ce-src/ matching block_id."""
+    want = _normalize_id_arg(block_id)
+    if not want:
+        raise ValueError(f"no 4-digit CE block ID in {block_id!r}")
+    ce_src_dir = Path(root) / "port/ce-src"
+    found = []
+    if ce_src_dir.is_dir():
+        for path in sorted(ce_src_dir.rglob("*")):
+            if not path.is_file():
+                continue
+            rel = path.relative_to(ce_src_dir).as_posix()
+            raw = path.read_bytes().decode("latin-1")
+            for ids, port_lines, sealed_lines, start_line in ce_src_blocks(raw):
+                if want & set(ids):
+                    found.append((rel, ids, port_lines, sealed_lines, start_line))
+    return found
+
+
+def overlay_files_for_id(block_id, root=ROOT) -> list[Path]:
+    """Sorted port/ce-src/ Paths containing at least one BEA_SEALED block matching block_id."""
+    ce_src_dir = Path(root) / "port/ce-src"
+    rels = sorted({rel for rel, _, _, _, _ in overlay_blocks(block_id, root=root)})
+    return [ce_src_dir / rel for rel in rels]
+
+
+def overlay_blocks_text(block_id, root=ROOT) -> str:
+    """Concatenated port-side lines of every BEA_SEALED block matching block_id across port/ce-src/."""
+    return "".join("".join(port_lines) for _, _, port_lines, _, _ in overlay_blocks(block_id, root=root))
+
+
+def overlay_diff_text(block_id, root=ROOT) -> str:
+    """Unified-diff-style rendering of every BEA_SEALED block matching block_id across port/ce-src/."""
+    by_file: dict[str, list[tuple[tuple[str, ...], list[str], list[str], int]]] = {}
+    for rel, ids, port_lines, sealed_lines, start_line in overlay_blocks(block_id, root=root):
+        by_file.setdefault(rel, []).append((ids, port_lines, sealed_lines, start_line))
+    out = []
+    for rel, blocks in by_file.items():
+        out.append(f"--- a/{rel}\n+++ b/{rel}\n")
+        for ids, port_lines, sealed_lines, start_line in blocks:
+            out.append(f"@@ -{start_line},{len(sealed_lines)} +{start_line},{len(port_lines)} @@ /* ce: {' '.join(ids)} */\n")
+            for line in sealed_lines:
+                out.append("-" + line + ("" if line.endswith("\n") else "\n"))
+            for line in port_lines:
+                out.append("+" + line + ("" if line.endswith("\n") else "\n"))
+    return "".join(out)
+
+
+def overlay_sha256(block_id=None, root=ROOT) -> dict[str, str]:
+    """{rel_from_root: sha256} for port/ce-src/ files matching block_id (or all port/ce-src/ files when block_id is None)."""
+    root_path = Path(root)
+    if block_id is None:
+        ce_src_dir = root_path / "port/ce-src"
+        paths = [p for p in sorted(ce_src_dir.rglob("*")) if p.is_file()] if ce_src_dir.is_dir() else []
+    else:
+        paths = overlay_files_for_id(block_id, root=root_path)
+    return {p.relative_to(root_path).as_posix(): _sha256_bytes(p.read_bytes()) for p in paths}
+
+
+def overlay_file_sha256(names, root=ROOT) -> dict[str, str]:
+    """{rel_from_root: sha256} for each source NAME, hashing port/ce-src/NAME if overlaid else src/NAME."""
+    root_path = Path(root)
+    out = {}
+    for name in names:
+        overlay = root_path / "port/ce-src" / name
+        target = overlay if overlay.is_file() else (root_path / "src" / name)
+        out[target.relative_to(root_path).as_posix()] = _sha256_bytes(target.read_bytes())
+    return out
+
+
+def patched_text(names, skip=(), network=None, *, root=ROOT, sealed=False, only=None):
+    """{name: text} of src/NAME in the mirror's form with its port/ce-src/ overlay projected (skip: block/patch IDs left out;
+    only: if given, project only blocks matching those IDs and leave all other blocks sealed).
+    network None leaves the CE_NETWORK_OFF conditionals in; False resolves them as a --public build sees the text, True as a build
+    with the network sees it (network_view). Raises RuntimeError on partial overlap when skipping an ID inside a multi-ID block."""
     names = list(names)
-    scratch = ROOT / "local-data"
-    scratch.mkdir(exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="ce-patched-", dir=scratch) as tmp:
-        for name in names:
-            (Path(tmp) / name).write_bytes(mirror_text(name))
-        for patch in sorted((PORT / "patches").glob("*.patch")):
-            if patch.name in skip:
-                continue
-            text = patch.read_text(encoding="latin-1")
-            sections = [part for part in re.split(r"(?=^--- a/)", text, flags=re.M)
-                        if any(part.startswith(f"--- a/{name}\n") for name in names)]
-            if not sections:
-                continue
-            done = subprocess.run(["patch", "--batch", "--fuzz=0", "-p1", "-d", tmp], input="".join(sections).encode("latin-1"),
-                                  capture_output=True)
-            out = (done.stdout + done.stderr).decode("latin-1")
-            if done.returncode or "fuzz" in out.lower():
-                raise RuntimeError(f"{patch.name} does not apply to {', '.join(names)}:\n{out}")
-        texts = {name: (Path(tmp) / name).read_bytes().decode("latin-1") for name in names}
+    skip_ids = _normalize_skip_ids(skip)
+    only_ids = _normalize_id_arg(only) if only is not None else None
+    index, search = _mirror_index()
+    root_path = Path(root)
+    ce_src_dir = root_path / "port/ce-src"
+    texts = {}
+    for name in names:
+        overlay = ce_src_dir / name
+        if overlay.is_file():
+            raw = overlay.read_bytes().decode("latin-1")
+            eff_skip = skip_ids
+            if only_ids is not None:
+                file_ids = {i for b_ids, _, _, _ in ce_src_blocks(raw) for i in b_ids}
+                eff_skip = skip_ids | (file_ids - only_ids)
+            projected = project_ce_src(raw, sealed=sealed, skip_ids=eff_skip, filename=str(overlay))
+            texts[name] = normalise(projected, (MIRROR / name).parent, index, search)
+        else:
+            raw = (root_path / "src" / name).read_bytes().decode("latin-1")
+            texts[name] = normalise(raw, (MIRROR / name).parent, index, search)
     return texts if network is None else {name: network_view(text, off=not network) for name, text in texts.items()}
 
 
@@ -628,8 +896,8 @@ def port_sources(target):
     if WITH_TEXT_CHAT:
         out += [(PORT / "network/optional" / name, "pcxx", f"-I{mc} -I{PORT / 'network'}" + ice_include)
                 for name in TEXT_CHAT_SOURCES]
-    out += [(mc / "monocypher.c", "pcc", "")]
-    out += [(mc / "optional/monocypher-ed25519.c", "pcc", f"-I{mc}")]
+    out += [(mc / "monocypher.c", "pcc", "-w")]
+    out += [(mc / "optional/monocypher-ed25519.c", "pcc", f"-w -I{mc}")]
     for d in ("common", target):
         out += [(s, "pcxx", network_identity_flag(s).strip()) for s in sorted((PORT / "platform" / d).glob("*.cpp"))
                 if not (d == "common" and s.name in replaced)]
@@ -677,7 +945,7 @@ def port_sources(target):
         if not nvt.is_dir():
             deps.unpack(deps.lock()["NvTriStrip"], deps.DATA / "src")
         # NvTriStrip's own build compiles these two (VertexCache.h defines its class inline; VertexCache.cpp repeats it).
-        out += [(nvt / "src" / n, "pcxx", "") for n in ("NvTriStrip.cpp", "NvTriStripObjects.cpp")]
+        out += [(nvt / "src" / n, "pcxx", "-w") for n in ("NvTriStrip.cpp", "NvTriStripObjects.cpp")]
     # The C runtime that the VC6-built libvorbis/libogg 1.0 objects call (port/vorbis).
     out += [(PORT / "vorbis/vc6crt.c", "pcc", "")]
     # SHA-256 for the mod checks (platform/common/mods.cpp) and, in a build with the network, the join code and handoff
@@ -786,13 +1054,9 @@ TEST_AUTOMATION = False  # build.py --test-automation (private network test buil
 TEST_KIT = False  # build.py --test-kit: the test kit's own files are compiled in (Linux; port/journeys/README.md)
 CE_DEFINES = []   # the public build's CE_VERSION (game files: the CE layer of patch 0037; unset in private builds)
 # The public build replaces these src/ files (derived from Microsoft's DirectX SDK samples, which cannot ship) with the
-# port's own versions in port/platform/public/, same names and interfaces, compiled as game files; the patches below
-# touch only a replaced file, whose replacement carries the change itself.
+# port's own versions in port/platform/public/, same names and interfaces, compiled as game files; public builds take
+# PUBLIC_REPLACEMENTS ahead of any port/ce-src/ overlay (such as DXFont.cpp or d3dapp.cpp).
 PUBLIC_REPLACEMENTS = ("wavread.cpp", "WavRead.h", "dxutil.cpp", "d3dutil.cpp", "DXFont.cpp", "d3dapp.cpp", "d3dapp.h")
-PUBLIC_SKIPPED_PATCHES = {"0042-widescreen-virtual-ui-DXFont.patch": "DXFont.cpp",
-                          "0041-widescreen-screen-shape.patch": "d3dapp.cpp",
-                          "0045-widescreen-mode-gate.patch": "d3dapp.cpp",
-                          "0046-widescreen-native-default.patch": "d3dapp.cpp"}
 
 
 def configure_network_identity():
@@ -856,36 +1120,44 @@ def allocator_syms(target, out):
 def ninja_file(target, sources, syntax, link, sdl_marker=None):
     t = TARGETS[target]
     out = BUILD / target
-    inc = [cc_path(p) for p in [PORT / "d3dx/include", PORT / "include", PORT / "game"] + t["includes"]] + [MIRROR, MIRROR / "MissionScript"]
-    incflags = " ".join(f"-I{p}" for p in inc)
+    dxvk_inc = deps.DATA / "dxvk-native/usr/include/dxvk"
+    own_inc = [cc_path(p) for p in [PORT / "d3dx/include", PORT / "include", PORT / "game"] +
+               [d for d in t["includes"] if d != dxvk_inc]]
+    sys_inc = ([cc_path(dxvk_inc)] if dxvk_inc in t["includes"] else []) + [MIRROR, MIRROR / "MissionScript"]
+    incflags = " ".join([*(f"-I{p}" for p in own_inc), *(f"-isystem {p}" for p in sys_inc)])
     common = " ".join(COMMON + X87 + NO_MATH_BUILTINS + CE_DEFINES) + f" -include {cc_path(PORT / 'include/port.h')} {incflags}"
     mode = "-fsyntax-only" if syntax else "-c -o $out"
     out.mkdir(parents=True, exist_ok=True)
     rename = "" if syntax else f" && {objcopy(target)} --redefine-syms={allocator_syms(target, out)} $out"
     sdl = deps.PREFIX if target == "linux" else deps.PREFIX_WIN
     # The port's own code: C++17, struct layout and 2-byte wchar_t as the game (shared structures have one layout).
-    portinc = " ".join(f"-I{cc_path(p)}" for p in [PORT / "d3dx/include", PORT / "include"] + t["includes"] +
-                       [sdl / "include", deps.DATA / "src" / NVTRISTRIP / "include", deps.DATA / "src" / NVTRISTRIP / "src"])
+    port_own_inc = [cc_path(p) for p in [PORT / "d3dx/include", PORT / "include"] +
+                    [d for d in t["includes"] if d != dxvk_inc]]
+    port_sys_inc = [cc_path(p) for p in ([dxvk_inc] if dxvk_inc in t["includes"] else []) +
+                    [sdl / "include", deps.DATA / "src" / NVTRISTRIP / "include", deps.DATA / "src" / NVTRISTRIP / "src"]]
+    portinc = " ".join([*(f"-I{p}" for p in port_own_inc), *(f"-isystem {p}" for p in port_sys_inc)])
     # (No -malign-double: libstdc++'s <cmath> rejects it, and no structure shared with the game holds a double.)
-    layout = "-DNOMINMAX -fms-extensions -fno-autolink -fno-strict-aliasing -fwrapv -mms-bitfields -fshort-wchar -g -O2 -w"
+    layout = "-DNOMINMAX -fms-extensions -fno-autolink -fno-strict-aliasing -fwrapv -mms-bitfields -fshort-wchar -g -O2"
+    port_warn = " ".join(PORT_WARN_COMMON + (["-Wno-microsoft-exception-spec"] if target == "windows" else []))
+    pcc_warn = " ".join(PORT_WARN_COMMON)
     lines = [f"builddir = {out}", f"cxx = {' '.join(t['cxx'])}", f"cc = {' '.join(t['cc'])}",
-             f"rule cxx\n  command = $cxx -std=gnu++14 {" ".join(MSCXX)} {common} -MD -MF $out.d {mode} $in{rename} && touch $out\n"
+             f"rule cxx\n  command = $cxx -std=gnu++14 {" ".join(MSCXX)} {common} $extra -MD -MF $out.d {mode} $in{rename} && touch $out\n"
              "  depfile = $out.d\n  deps = gcc\n  description = C++ $in",
              # /QIfist (tools/qifist.py): unoptimised IR, float-to-integer conversions rounded as fistp does, then
              # optimised and compiled. Every game C++ file but cframetimer.cpp, which retail built without /QIfist.
              f"rule qcxx\n  command = $cxx -std=gnu++14 {" ".join(MSCXX)} {common} $extra -MD -MF $out.d -S -emit-llvm "
              f"-Xclang -disable-llvm-passes -o $out.ll $in && {sys.executable} {PORT / 'tools/qifist.py'} $out.ll > /dev/null "
-             f"&& $cxx {' '.join(COMMON + X87)} -c -o $out $out.ll{rename} && rm -f $out.ll\n"
+             f"&& $cxx {' '.join(COMMON + X87)} -w -c -o $out $out.ll{rename} && rm -f $out.ll\n"
              "  depfile = $out.d\n  deps = gcc\n  description = C++ /QIfist $in",
-             f"rule cc\n  command = $cc -std=gnu99 {common} -MD -MF $out.d {mode} $in && touch $out\n"
+             f"rule cc\n  command = $cc -std=gnu99 {common} -w -MD -MF $out.d {mode} $in && touch $out\n"
              "  depfile = $out.d\n  deps = gcc\n  description = C $in",
              # (d3dx takes none of CE_DEFINES but the network's: its Windows texture loader holds a guarded hook)
-             f"rule dcxx\n  command = $cxx -std=gnu++17 {layout} {' '.join(X87)} {' '.join(d for d in CE_DEFINES if d.startswith('-DCE_NETWORK_OFF'))} "
+             f"rule dcxx\n  command = $cxx -std=gnu++17 {layout} {port_warn} {' '.join(X87)} {' '.join(d for d in CE_DEFINES if d.startswith('-DCE_NETWORK_OFF'))} "
              f"$extra {portinc} -MD -MF $out.d -c -o $out $in\n"
              "  depfile = $out.d\n  deps = gcc\n  description = D3DX $in",
-             f"rule pcxx\n  command = $cxx -std=gnu++17 {layout} {' '.join(CE_DEFINES)} $extra {portinc} -MD -MF $out.d -c -o $out $in\n"
+             f"rule pcxx\n  command = $cxx -std=gnu++17 {layout} {port_warn} {' '.join(CE_DEFINES)} $extra {portinc} -MD -MF $out.d -c -o $out $in\n"
              "  depfile = $out.d\n  deps = gcc\n  description = PORT $in",
-             f"rule pcc\n  command = $cc -std=gnu99 -O2 -w $extra -MD -MF $out.d -c -o $out $in\n"
+             f"rule pcc\n  command = $cc -std=gnu99 -O2 {pcc_warn} $extra -MD -MF $out.d -c -o $out $in\n"
              "  depfile = $out.d\n  deps = gcc\n  description = PORT $in",
              f"rule link\n  command = $cxx -o $out @$out.rsp {link_flags(target)}\n  rspfile = $out.rsp\n"
              "  rspfile_content = $in\n  description = LINK $out"]
@@ -907,7 +1179,16 @@ def ninja_file(target, sources, syntax, link, sdl_marker=None):
         if sdl_marker:
             implicit.append(sdl_marker)
         renamed = " | " + " ".join(map(str, implicit)) if implicit else ""
-        lines.append(f"build {obj}: {rule} {s}{renamed}")
+        is_public_repl = ((PUBLIC or TEST_AUTOMATION) and s.parent == MIRROR_ROOT / "src" and s.name in PUBLIC_REPLACEMENTS
+                          and (PORT / "platform/public" / s.name).exists())
+        src_in = s
+        if is_public_repl:
+            # Stage outside mirror/src/ so retail headers resolve via -isystem (zero retail header noise)
+            # while authored port/platform/public/ files receive full port_warn and clang-tidy checks.
+            src_in = out / "public-src" / s.name
+            write_if_changed(src_in, s.read_bytes())
+        src_extra = port_warn if is_public_repl else "-w"
+        lines.append(f"build {obj}: {rule} {src_in}{renamed}" + (f"\n  extra = {src_extra}" if rule in ("cxx", "qcxx") else ""))
     if link and not syntax:
         for s, rule, extra in port_sources(target):
             if s.is_relative_to(PORT):
@@ -926,8 +1207,9 @@ def ninja_file(target, sources, syntax, link, sdl_marker=None):
             if sdl_marker:
                 port_implicit.append(sdl_marker)
             port_deps = " | " + " ".join(map(str, port_implicit)) if port_implicit else ""
+            edge_extra = f"{port_warn} {extra}".strip() if rule in ("cxx", "qcxx") else extra
             lines.append(f"build {obj}: {rule} {s}{port_deps}" +
-                         (f"\n  extra = {extra}" if extra else ""))
+                         (f"\n  extra = {edge_extra}" if edge_extra else ""))
         if target == "windows":
             res = out / "port/platform/windows/utf8.rc.o"
             objs.append(res)

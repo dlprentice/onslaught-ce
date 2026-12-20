@@ -244,7 +244,7 @@ static inline void render_mp_description(CFEPMultiplayer &page, SINT ta, float o
 	DWORD	tcol = BlendAlpha2(0xff7f6f5f, ta);
 	if (lines > 0)
 	{
-		// STAND-IN (review F 2026-10-15): the offset through a const reference; `125.f - off` loses CFEPMultiplayer::Render's match.
+		// STAND-IN (inline-budget): the offset through a const reference; `125.f - off` loses CFEPMultiplayer::Render's match.
 		const float &storedOffset = off;
 		float lx = 125.f - storedOffset;
 		for (SINT i = 0; i < lines; i++)
@@ -362,7 +362,7 @@ void	CFEPMultiplayer::Render(float transition, EFrontEndPage dest)
 					link = 1;
 
 				{
-					// STAND-IN (review F 2026-10-15): retail materializes the endpoint before testing the line alpha (0051d7d5); a float local loses the match.
+					// STAND-IN (inline-budget): retail materializes the endpoint before testing the line alpha (0051d7d5); a float local loses the match.
 					const float &ex = gx + 80.f;
 					DWORD	lc = (link == 1) ? 0x1fffffff : 0xafffffff;
 					if (alpha > 0)

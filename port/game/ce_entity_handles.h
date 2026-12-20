@@ -248,6 +248,14 @@ public:
         return CeEntityHandlePack(idx, slots_[idx].gen);
     }
 
+    // O(1) ABA-safe lookup: requires both pointer and identity stamp to match.
+    CeEntityHandle LookupChecked(uintptr_t ptr, uint64_t expectedStamp) const {
+        const uint16_t idx = FindSlotByPtr(ptr);
+        if (idx == 0u) return kCeEntityHandleInvalid;
+        if (slots_[idx].stamp != expectedStamp) return kCeEntityHandleInvalid;
+        return CeEntityHandlePack(idx, slots_[idx].gen);
+    }
+
     // O(1) read-only match-local spawn sequence (resets to 0 on ResetWorld; invariant across peer worldEpoch histories).
     uint32_t SpawnSeqOf(uintptr_t ptr) const {
         const uint16_t idx = FindSlotByPtr(ptr);
@@ -332,6 +340,20 @@ class CInitThing;
 CeEntityHandle CeEntityHandleFor(const CThing* thing);
 CeEntityHandle CeEntityHandleLookup(const CThing* thing);
 uint32_t CeEntitySpawnSeqLookup(const CThing* thing);
+uint32_t CeEntitySpawnSeqOfHandle(CeEntityHandle handle);
+void CeEntityWorldIndexEnter();
+void CeEntityWorldIndexLeave();
+
+// Scoped O(1) live-WORLD pointer index for read-only world-scanning loops.
+// Builds a BSS-resident flat hash index once on outer scope entry and turns
+// per-unit world-membership checks inside Lookup/For/Resolve from O(N^2) to O(1).
+class CeEntityWorldLookupScope {
+public:
+    CeEntityWorldLookupScope() { CeEntityWorldIndexEnter(); }
+    ~CeEntityWorldLookupScope() { CeEntityWorldIndexLeave(); }
+    CeEntityWorldLookupScope(const CeEntityWorldLookupScope&) = delete;
+    CeEntityWorldLookupScope& operator=(const CeEntityWorldLookupScope&) = delete;
+};
 CThing* CeEntityHandleResolve(CeEntityHandle handle);
 CUnit* CeEntityHandleResolveUnit(CeEntityHandle handle);
 CSquad* CeEntityHandleResolveSquad(CeEntityHandle handle);

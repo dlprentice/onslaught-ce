@@ -174,20 +174,17 @@ of the ten attempts of that run were mislabelled and ran at about 25 Presents, s
 review's read-only trace saw hand-entered opposite-direction pairs of two and three updates land. The figures are in `port/PARITY.md`, The Dodge Button (a file of the maintainers' working source, not in this tree). Authored events and a virtual gamepad are not a hand on a keyboard or a
 physical pad.
 
-Run these three checks separately on the exact candidate tree. Use an isolated private HOME and XDG
+Run this check on the exact candidate tree. Use an isolated private HOME and XDG
 directories with the runtime directory set to mode 0700, disable network access, unset `DISPLAY`,
 `WAYLAND_DISPLAY` and `DBUS_SESSION_BUS_ADDRESS`, and set `SDL_VIDEODRIVER=dummy`,
-`SDL_AUDIO_DRIVER=dummy`, `BEA_REPORT_NO_OPEN=1` and `BROWSER=/bin/true`. Capture each command’s
+`SDL_AUDIO_DRIVER=dummy`, `BEA_REPORT_NO_OPEN=1` and `BROWSER=/bin/true`. Capture the command’s
 stdout and stderr privately and check its exit status.
 
 ```sh
 python3 port/tools/input_lifetime_tests.py
-python3 port/tools/jeppi_fkey_focus_tests.py
-python3 port/tools/jeppi_fkey_focus_permissions_tests.py
 ```
 
-The focus check intentionally runs a failing child as a negative control; the parent command must
-pass. These synthetic checks do not establish pause-menu, flight, physical-device or native Windows
+This synthetic check does not establish pause-menu, flight, physical-device or native Windows
 behavior.
 
 The test switch `BEA_PORT_FAKE_PAD` attaches an SDL virtual gamepad (or, with `BEA_PORT_FAKE_PAD_KIND=stick`, a

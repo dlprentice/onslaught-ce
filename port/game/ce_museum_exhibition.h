@@ -1145,7 +1145,8 @@ inline RoomGraph MakeRoomGraph() {
     for (unsigned row = 0; row < 3; ++row) {
         const float y = (1.0f - float(row) * 1.60f) + kCinemaOffsetY;
         for (unsigned n = 0; n < 6; ++n) {
-            const float x = (11.0f + 1.65f + float(n % 3) * 1.5f + float(n / 3) * 8.0f) + kCinemaOffsetX;
+            const unsigned side = n / 3;
+            const float x = (11.0f + 1.65f + float(n % 3) * 1.5f + float(side) * 8.0f) + kCinemaOffsetX;
             PushObstacle(g, x - 0.55f, y - 0.52f, x + 0.55f, y + 0.52f, 0.0f, 1.20f, kRoomCinema);
         }
     }

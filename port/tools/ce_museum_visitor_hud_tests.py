@@ -9,7 +9,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 GAME = ROOT / "port/game"
-PATCH = ROOT / "port/patches/0366-ce-museum-visitor-hud.patch"
+sys.path.insert(0, str(ROOT / "port"))
+import build as ce_build  # noqa: E402
+BLOCK_ID = "0366"
 GEN = ROOT / "port/tools/generate_museum_textures.py"
 TEX_CPP = GAME / "ce_museum_textures.cpp"
 TOUR_H = GAME / "ce_museum_tour.h"
@@ -286,19 +288,20 @@ def main():
             check("every quick-jump destination is walkable, directory picking and baked atlases hold", ok, detail)
 
     # 3. Visitor HUD patch 0366 scope, pure retail anchoring, and photo-mode structure preservation.
-    patch = PATCH.read_text()
+    patch = ce_build.overlay_diff_text(BLOCK_ID)
     files = re.findall(r"^--- a/(.+)$", patch, re.M)
     check("patch 0366 touches only DXEngine.cpp and Hud.cpp",
           files == ["DXEngine.cpp", "Hud.cpp"], f"got {files}")
     check("patch 0366 anchors purely on retail lines without 0133/0190 context",
           "CePhotoDrawScope" not in patch and "CeHudScope" not in patch and "CE_NETWORK_OFF" not in patch)
+    overlaid_366 = ce_build.patched_text(["DXEngine.cpp", "Hud.cpp"])
     check("patch 0366 suppresses walker cockpit barrels during Museum visits only",
           "PortCeMuseumVisitActive" in patch and "player = NULL;" in patch
-          and "if (player)" in patch and "#ifdef CE_VERSION" in patch)
+          and "if (player)" in overlaid_366["DXEngine.cpp"] and "#ifdef CE_VERSION" in patch)
     check("patch 0366 suppresses combat HUD overlay and battleline badge while keeping museum placards",
           patch.count("if (PortCeMuseumVisitActive())\n+\t\treturn;") == 2
-          and "SetOverlayRenderStates();" in patch
-          and "mCircleDarkener" in patch)
+          and "SetOverlayRenderStates();" in overlaid_366["Hud.cpp"]
+          and "mCircleDarkener" in overlaid_366["Hud.cpp"])
     sys.path.insert(0, str(ROOT / "port"))
     sys.path.insert(0, str(ROOT / "port/tools"))
     import build  # noqa: E402
@@ -324,8 +327,8 @@ def main():
     visit_eng = (GAME / "ce_museum_visit_engine.cpp").read_text()
     visit_cpp = (GAME / "ce_museum_visit.cpp").read_text()
     pedestal_cpp = (GAME / "ce_archive_pedestal.cpp").read_text()
-    patch_199 = (ROOT / "port/patches/0199-ce-museum-visitor.patch").read_text()
-    patch_257 = (ROOT / "port/patches/0257-ce-museum-exhibit-scale.patch").read_text()
+    patch_199 = ce_build.overlay_blocks_text("0199")
+    patch_257 = ce_build.overlay_blocks_text("0257")
     check("museum visit sprint uses sim time, MAP.mUnknown000 is initialized, and restart state resets cleanly",
           "gMuseumSprintUntil" in visit_eng and "EVENT_MANAGER.GetTime()" in visit_eng
           and "MAP.mUnknown000" in visit_eng and "gCarrierBaseWorldLevel" in visit_eng

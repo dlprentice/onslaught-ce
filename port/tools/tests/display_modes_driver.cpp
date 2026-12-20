@@ -65,7 +65,7 @@ IDirect3D9 *next_created;
 void PortAudioGuardCheck() {}
 void CreateDevice() {}
 IDirect3D9 *Direct3DCreate9(UINT) { return next_created; }
-void **HookTable(void *object,int) { return ((IDirect3D9 *)object)->hooks; }
+void **HookTable(void *object) { return ((IDirect3D9 *)object)->hooks; }
 void SetSlot(void **table,int slot,void *fn) { table[slot]=fn; }
 @FACTORY@
 @CONSUMER_HELPER@

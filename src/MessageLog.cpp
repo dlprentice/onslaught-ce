@@ -278,7 +278,7 @@ void	CMessageLog::Render(CViewport *viewport)	// FUNCTION: 0x004b93f0
 }
 
 //*********************************************************************************
-// STAND-IN (frame/schedule; review F 2026-10-15; each measured: the plain forms lose 004b9a80). Two things are needed for retail's frame and schedule: the bracket round the floor loop's result (an IL tuple that puts the
+// STAND-IN (frame-layout). Two things are needed for retail's frame and schedule: the bracket round the floor loop's result (an IL tuple that puts the
 // loop in retail's schedule; a `float fl = ...; ly = fl;` temporary does the same) and `lineCount` and `top` as locals of their
 // own, so that the first-line position reads copies (readform's by-value copies of n and ty: they change which variables the
 // frame slots and registers go to, where reading n and ty directly leaves this, hours, ly and tx in the wrong slots).
@@ -448,6 +448,6 @@ EControlType CMessageLog::GetControlType()
 {
 	return CONTROL_MESSAGE_LOG;
 }
-// STAND-IN (link layout): retail's 8 unreferenced .bss bytes at the end of this object; no code in the specimen addresses them (an
+// STAND-IN (link-layout): retail's 8 unreferenced .bss bytes at the end of this object; no code in the specimen addresses them (an
 // end-stage concession, applied 2026-10-16; sized from the data-event alignment measurement).
 char gLinkBss_MessageLog[8] = { 0 };

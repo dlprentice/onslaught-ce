@@ -8,7 +8,7 @@
 #include "UnitAI.h"
 #include "GroundAttackGuide.h"
 
-// STAND-IN (regions, ids): forward along the unit's heading at four times its top speed. The helper preserves the
+// STAND-IN (compiler-ids): forward along the unit's heading at four times its top speed. The helper preserves the
 // out-of-line FVector constructor at 0047c247 (written in place the function is 814 bytes off). The named component
 // products keep the first scheduling region ending at the negated course store (0047c2c0), before the next velocity call
 // is prepared (products straight into the constructor, or without their brackets: 16 bytes off); the bracket round the
@@ -23,7 +23,7 @@ static inline FVector FlyVelocity(CGuide *guide)
 	return FVector(x, y, z);
 }
 
-// STAND-IN (spelling): sign the turn angle by the destination direction projected onto the aircraft's right axis. This
+// STAND-IN (operand-order): sign the turn angle by the destination direction projected onto the aircraft's right axis. This
 // consumer retains retail's Z/Y pair followed by X, including each product's load order (0047c539..0047c553); the test
 // written in place is 4 bytes off.
 static inline float BankIntoTurn(const FVector &right, const FVector &direction, float angle)
@@ -34,8 +34,8 @@ static inline float BankIntoTurn(const FVector &right, const FVector &direction,
 //******************************************************************************************
 // The air guide's flight (CAirGuide::Unknown3), with its clearance measured against the unit's minimum altitude and
 // steeper climbs and dives away from what is near; a dying aircraft stops.
-// The flight velocity and the bank sign are the STAND-IN helpers above; the named height view preserves the
-// dot-product grouping used to choose the roll (STAND-IN (spelling): `d.Z` straight into atan2 is 6 bytes off).
+// The flight velocity and the bank sign are the STAND-IN (inline-budget) helpers above; the named height view preserves the
+// dot-product grouping used to choose the roll (STAND-IN (operand-order): `d.Z` straight into atan2 is 6 bytes off).
 void CGroundAttackGuide::Unknown3()	// FUNCTION: 0x0047c200
 {
 	if (!GetUnit()->IsDying())
@@ -43,7 +43,7 @@ void CGroundAttackGuide::Unknown3()	// FUNCTION: 0x0047c200
 		FVector	velocity = FlyVelocity(this);
 		FVector	d = GetDestination() - GetUnit()->GetPos();
 		float	yaw = d.Azimuth();
-		const float	&height = d.Z;	// STAND-IN (spelling), see above
+		const float	&height = d.Z;	// STAND-IN (operand-order), see above
 		float	pitch = (float)atan2(height, d.MagnitudeXY());
 		float	course = GetUnit()->GetVelocity().Azimuth();
 		float	elevation = GetUnit()->GetVelocity().Elevation();

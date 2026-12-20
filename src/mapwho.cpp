@@ -170,7 +170,7 @@ BOOL CMapWho::SetupNextRadiusLayer()	// FUNCTION: 0x00491df0
 	SINT shift = mShift[mQueryLayer];
 	float halfCell = (1 << shift) * 0.5f;
 	mQueryMinX = ((SINT)(mQueryPos.X - mQueryRadius - halfCell)) >> shift;
-	// STAND-IN (order; review F 2026-10-15): the X maximum's sum split through a named local, and the Y maximum's sum
+	// STAND-IN (operand-order): the X maximum's sum split through a named local, and the Y maximum's sum
 	// grouped (half + radius) + Y; the plain `pos + radius + half` sums lose 00491df0 (either alone does).
 	float maxX = mQueryPos.X;
 	maxX += mQueryRadius;
@@ -303,7 +303,7 @@ BOOL CMapWho::SetupNextLineLayer()	// FUNCTION: 0x004922f0
 	return TRUE;
 }
 
-// STAND-IN (review F 2026-10-15): the sector edits go through a reference `CSector &s = mLineSector;`, so retail reloads mLineSide
+// STAND-IN (inline-budget): the sector edits go through a reference `CSector &s = mLineSector;`, so retail reloads mLineSide
 // after them (004924f5/0049250c); the direct member form was not buildable here, the reference stays labelled.
 BOOL CMapWho::AdvanceLineSector()	// FUNCTION: 0x004924b0
 {

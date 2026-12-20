@@ -835,7 +835,7 @@ void CVertexShader::SetCustomConstants()	// FUNCTION: 0x00502920
 			// the snow settles against the wind
 			FVector	wind = CAtmospherics::mWindVector;
 			wind.Z = 1.0f;
-			// STAND-IN ((double) rank cast; review F 2026-10-15): retail squares one promoted Y value, then adds X squared and Z squared
+			// STAND-IN (inline-budget) rank cast; verified against plain form): retail squares one promoted Y value, then adds X squared and Z squared
 			// (005031ba..005031e5); without the cast ApplyCustomRenderStateShaderConstants 00502920 loses its match.
 			float squared = (double)wind.Y * wind.Y;
 			squared += wind.X * wind.X;
@@ -1100,7 +1100,7 @@ CVertexShader *CVertexShader::BuildRenderInfoShader()	// FUNCTION: 0x00503ac0
 }
 
 // retail calls GetDeclarationNames out of line from the menu's GetEntry (00503f2f), where /Ob2 would inline it.
-#pragma auto_inline(off)
+#pragma auto_inline(off) // STAND-IN (inline-budget): keeps GetDeclarationNames out of line
 //******************************************************************************************
 void CVertexShader::GetDeclarationNames(char *out, DWORD *decl)	// FUNCTION: 0x00503dd0
 {

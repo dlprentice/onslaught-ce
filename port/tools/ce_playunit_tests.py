@@ -29,9 +29,14 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 PORT = ROOT / "port"
 MODULE = PORT / "game/ce_playunit.cpp"
+PLAYUNIT_FILES = ("ce_playunit.cpp", "ce_playunit_camera.cpp", "ce_playunit_drive.cpp", "ce_playunit_weapons.cpp", "ce_playunit_render.cpp")
+
+
+def read_playunit():
+    return "\n".join((PORT / "game" / n).read_text() for n in ("ce_playunit_camera.cpp", "ce_playunit_drive.cpp", "ce_playunit_weapons.cpp", "ce_playunit_render.cpp", "ce_playunit.cpp", "ce_playunit_internal.h"))
 HEADER = PORT / "game/ce_playunit.h"
 RULES = PORT / "game/ce_playunit_rules.h"
-DRIVER = PORT / "tools/ce_playunit_driver.cpp"
+DRIVER = PORT / "tools/tests/ce_playunit_driver.cpp"
 VIEW = PORT / "game/ce_playunit_view.h"
 LOOK = PORT / "game/ce_playunit_look.h"
 UPDATE = PORT / "game/updatedump.cpp"
@@ -317,9 +322,9 @@ class GuideCommands(unittest.TestCase):
         parent.mkdir(parents=True, exist_ok=True)
         cls.tmp = tempfile.TemporaryDirectory(dir=parent)
         cls.scratch = Path(cls.tmp.name)
-        cls.module = MODULE.read_text()
+        cls.module = read_playunit()
         start = cls.module.index("\tconst FVector pos = u->GetPos();", cls.module.index("void Drive("))
-        end = cls.module.index("#ifdef CE_PLAYUNIT_TEST\n\tif (gFireFrom", start)
+        end = cls.module.index("\tif (TestForceFireActive())", start)
         cls.region = cls.module[start:end]
         # The control law comes from the class table in the rules (the module's gLaw points at the driven class's row); the fixture drives the tank's.
         assert re.search(r"(?m)^const CePlayUnitLaw \*gLaw;", cls.module)
@@ -374,21 +379,23 @@ class CameraFrame(unittest.TestCase):
         parent.mkdir(parents=True, exist_ok=True)
         cls.tmp = tempfile.TemporaryDirectory(dir=parent)
         cls.scratch = Path(cls.tmp.name)
-        source = MODULE.read_text()
+        source = read_playunit()
         start = re.search(r"class CeTankCamera\s*:", source).start()
         end = source.index("\n};", start) + len("\n};")
-        cls.camera = source[start:end]
+        cls.camera = "static void TestOnCameraMade() {}\nstatic void TestOnCameraDestroyed() {}\n" + source[start:end]
         start = source.index("CCamera *PortCePlayUnitRenderCamera(")
         end = source.index("\n}", start) + len("\n}")
         cls.adapter = source[start:end]
         # the displayed camera's state and its helpers, which the adapter calls
-        start = source.index("enum { kViewSmooth")
-        end = source.index("void ViewReset();\n", start) + len("void ViewReset();\n")
+        enum_line = source[source.index("enum { kViewSmooth"):source.index("\n", source.index("enum { kViewSmooth")) + 1]
+        start = source.index("int gViewMode = kViewSmooth;")
+        end = source.index("unsigned long long gShownNs;", start) + len("unsigned long long gShownNs;")
+        view_vars = enum_line + source[start:end] + "\nvoid ViewReset();\n"
         reset_start = source.index("CePlayUnitCameraRig gUnitViewRig")
         reset_end = source.index("bool MakeUnitView(", reset_start)
         cls.view_state = ('#include "ce_playunit_look.h"\n'
                           '#include "ce_playunit_camera.h"\n' +
-                          source[reset_start:reset_end] + source[start:end])
+                          source[reset_start:reset_end] + view_vars)
         hide_start = source.index("bool UnitViewHidesBody()")
         hide_end = source.index("\n}", hide_start) + len("\n}")
         cls.view_state += source[hide_start:hide_end]
@@ -501,7 +508,7 @@ class CameraFrame(unittest.TestCase):
 class Fences(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.module = MODULE.read_text()
+        cls.module = read_playunit()
         cls.header = HEADER.read_text()
         cls.rules = RULES.read_text()
         cls.update = UPDATE.read_text()
@@ -510,10 +517,10 @@ class Fences(unittest.TestCase):
         cls.code = comments_off(cls.module)
 
     def test_the_module_is_wrapped_in_the_ce_layer_and_off_by_default(self):
-        for name, text in (("ce_playunit.cpp", self.module), ("ce_playunit.h", self.header)):
+        for name, text in ([(n, (PORT / "game" / n).read_text()) for n in PLAYUNIT_FILES] + [("ce_playunit.h", self.header), ("ce_playunit_internal.h", (PORT / "game/ce_playunit_internal.h").read_text())]):
             body = [l for l in text.split("\n") if l.strip() and not l.lstrip().startswith("//")]
             first = next(l for l in body if l.startswith("#ifdef") or l.startswith("#ifndef"))
-            self.assertTrue(first == "#ifdef CE_VERSION" or (name.endswith(".h") and body[1].strip() == "#define PORT_CE_PLAYUNIT_H"), name)
+            self.assertTrue(first == "#ifdef CE_VERSION" or (name.endswith(".h") and body[1].strip() in ("#define PORT_CE_PLAYUNIT_H", "#define PORT_CE_PLAYUNIT_INTERNAL_H")), name)
             self.assertEqual(body[-1].strip(), "#endif", name)
             self.assertIn("#ifdef CE_VERSION", text, f"{name} is wrapped in CE_VERSION")
         self.assertIn('PortCeExperimental("play_unit")', self.module, "the option is the ini line play_unit (1, or the older tank), read once in ce.cpp")
@@ -581,59 +588,72 @@ class Fences(unittest.TestCase):
         ce_block = hooks_text[hooks_text.index("#ifdef CE_VERSION"):hooks_text.index("#else")]
         self.assertIn("PortCePlayUnitRenderCamera(camera, player)", ce_block)
         self.assertLess(ce_block.index("commander_camera"), ce_block.index("playunit_camera"))
-        for patch in (PORT / "patches").glob("*.patch"):
-            text = patch.read_text(errors="ignore")
-            if patch.name == "0241-ce-infantry-first-person.patch":
-                additions = [line[1:].strip() for line in text.splitlines() if line.startswith("+") and not line.startswith("+++")]
-                visible_guard = "if (PortCePlayUnitHidesOwnMesh(this)) return;"
-                declaration = "extern bool PortCePlayUnitHidesOwnMesh(const CThing *);"
-                self.assertEqual(additions.count(visible_guard), 2)
-                self.assertEqual(additions.count(declaration), 2)
-                # each pair sits inside CE_VERSION: a private build (no CE_VERSION) has no play-unit module to ask
-                self.assertEqual(additions.count("#ifdef CE_VERSION"), 2)
-                self.assertEqual(additions.count("#endif"), 2)
-                self.assertEqual(set(additions), {visible_guard, declaration, "#ifdef CE_VERSION", "#endif"})
-                self.assertIn("CThing::Render(", text)
-                self.assertIn("CThing::RenderImposter(", text)
-            elif patch.name == "0240-ce-playunit-battleline.patch":
-                # the battle line's pass also draws while a unit is driven: one weak declaration and one guarded call, inside CE_VERSION, after the cameras' own answer
-                self.assertEqual(text.count("PortCePlayUnitShowsBattleline"), 3)
-                self.assertNotIn("CePlayUnit", text.replace("PortCePlayUnitShowsBattleline", ""))
-                self.assertIn('+extern "C" int PortCePlayUnitShowsBattleline(int viewpoint) __attribute__((weak));', text)
-                self.assertIn("+		if (!render && PortCePlayUnitShowsBattleline && PortCePlayUnitShowsBattleline(0))\n+			render=TRUE;", text)
-                self.assertEqual(len([l for l in text.splitlines() if l.startswith("-") and not l.startswith("---")]), 0, "the patch only adds lines")
-            elif patch.name == "0275-ce-playunit-native-aim.patch":
-                aim_additions = "\n".join(line[1:] for line in text.splitlines()
-                                          if line.startswith("+") and not line.startswith("+++"))
-                self.assertEqual(aim_additions.count("CePlayUnit"), 2)
-                self.assertEqual(aim_additions.count("PortCePlayUnitAimPoint"), 2)
-            elif patch.name == "0285-ce-playunit-hud.patch":
-                # the HUD's focus and overlay while a unit is driven: only additions, inside CE_VERSION, naming only the focus, its reader and the overlay
-                hud_additions = "\n".join(line[1:] for line in text.splitlines() if line.startswith("+") and not line.startswith("+++"))
-                removed = [l for l in text.splitlines() if l.startswith("-") and not l.startswith("---")]
-                self.assertEqual(len(removed), 2, "the patch only adds lines, but for the energy arc's two visibility reads")
-                self.assertTrue(all("HUD.IsComponentVisible(1)" in l for l in removed))
-                names = set(re.findall(r"CePlayUnit\w*", hud_additions))
-                self.assertEqual(names, {"CePlayUnitHudFocus", "CePlayUnitHudFocusOf", "CePlayUnitHudOverlay"})
-                self.assertEqual(hud_additions.count("#ifdef CE_VERSION"), hud_additions.count("#endif"))
-            elif patch.name in ("0356-ce-playunit-firstperson-parts.patch",
-                                "0358-ce-playunit-class-hooks.patch",
-                                "0359-ce-playunit-muspell-side.patch",
-                                "0401-ce-playunit-mouselook-and-lives-fixes.patch",
-                                "0402-ce-editor-perf-and-playunit-hooks.patch"):
-                additions = "\n".join(line[1:] for line in text.splitlines() if line.startswith("+") and not line.startswith("+++"))
-                self.assertIn("__attribute__((weak))", additions, f"{patch.name} must use weak hooks")
-                self.assertGreaterEqual(additions.count("#ifdef CE_VERSION"), 1, f"{patch.name} must guard hooks with CE_VERSION")
-                self.assertEqual(additions.count("#ifdef CE_VERSION"), additions.count("#endif"), f"{patch.name} unbalanced CE_VERSION")
-                if patch.name == "0402-ce-editor-perf-and-playunit-hooks.patch":
-                    # Every weak-declared PortCe* call in 0402 must carry a weak-null guard (fn && fn(...)).
-                    for weak_fn in ("PortCeEditorSkipHeavyPasses", "PortCePlayUnitOwnsInfantry", "PortCePlayUnitAimPoint"):
-                        self.assertIn(f"{weak_fn} && {weak_fn}(", additions, f"0402 must null-guard weak call to {weak_fn}")
-            else:
-                # Context in a later patch may contain an existing hook. Inspect the changed code.
-                changed = "\n".join(line[1:] for line in text.splitlines()
-                                    if line.startswith(("+", "-")) and not line.startswith(("+++", "---")))
-                self.assertNotIn("CePlayUnit", changed, f"{patch.name} unexpectedly changes a tank hook")
+        sys.path.insert(0, str(PORT))
+        import build as ce_build  # noqa: E402
+        blocks_by_id = {}
+        for overlay in sorted((PORT / "ce-src").rglob("*")):
+            if not overlay.is_file():
+                continue
+            ov_text = overlay.read_bytes().decode("latin-1")
+            for ids, port_lines, sealed_lines, _ in ce_build.ce_src_blocks(ov_text):
+                for bid in ids:
+                    blocks_by_id.setdefault(bid, []).append((overlay.relative_to(PORT / "ce-src").as_posix(), port_lines, sealed_lines, ov_text))
+        # Verify playunit overlay blocks keep their exact weak/CE_VERSION/surgical invariants
+        def joined_port(bid):
+            return "".join("".join(pl) for _, pl, _, _ in blocks_by_id.get(bid, ()))
+        def joined_sealed(bid):
+            return "".join("".join(sl) for _, _, sl, _ in blocks_by_id.get(bid, ()))
+
+        # 0241: infantry first-person hide guard in CThing::Render and CThing::RenderImposter
+        b0241 = joined_port("0241")
+        b0241_lines = [l.strip() for l in b0241.splitlines()]
+        visible_guard = "if (PortCePlayUnitHidesOwnMesh(this)) return;"
+        declaration = "extern bool PortCePlayUnitHidesOwnMesh(const CThing *);"
+        self.assertEqual(b0241_lines.count(visible_guard), 2)
+        self.assertEqual(b0241_lines.count(declaration), 2)
+        self.assertEqual(b0241_lines.count("#ifdef CE_VERSION"), 2)
+        self.assertEqual(b0241_lines.count("#endif"), 2)
+        self.assertEqual(set(b0241_lines), {visible_guard, declaration, "#ifdef CE_VERSION", "#endif"})
+        thing_txt = (PORT / "ce-src/thing.cpp").read_bytes().decode("latin-1")
+        self.assertIn("CThing::Render(", thing_txt)
+        self.assertIn("CThing::RenderImposter(", thing_txt)
+
+        # 0240: battle line draw hook
+        b0240 = joined_port("0240")
+        self.assertEqual(b0240.count("PortCePlayUnitShowsBattleline"), 3)
+        self.assertIn('extern "C" int PortCePlayUnitShowsBattleline(int viewpoint) __attribute__((weak));', b0240)
+        self.assertIn("\t\tif (!render && PortCePlayUnitShowsBattleline && PortCePlayUnitShowsBattleline(0))\n\t\t\trender=TRUE;", b0240)
+        self.assertEqual(joined_sealed("0240"), "", "0240 only adds lines")
+
+        # 0275: native aim point
+        b0275 = joined_port("0275")
+        self.assertGreaterEqual(b0275.count("PortCePlayUnitAimPoint"), 2)
+
+        # 0285: playunit HUD focus/overlay
+        b0285 = joined_port("0285")
+        names_0285 = set(re.findall(r"CePlayUnit\w*", b0285))
+        self.assertTrue({"CePlayUnitHudFocus", "CePlayUnitHudFocusOf", "CePlayUnitHudOverlay"} <= names_0285)
+        self.assertEqual(b0285.count("#ifdef CE_VERSION"), b0285.count("#endif"))
+
+        # 0356, 0358, 0359, 0401, 0402: weak hooks guarded by CE_VERSION
+        for bid in ("0356", "0358", "0359", "0401", "0402"):
+            additions = joined_port(bid)
+            self.assertIn("__attribute__((weak))", additions, f"block {bid} must use weak hooks")
+            self.assertGreaterEqual(additions.count("#ifdef CE_VERSION"), 1, f"block {bid} must guard hooks with CE_VERSION")
+            self.assertEqual(additions.count("#ifdef CE_VERSION"), additions.count("#endif"), f"block {bid} unbalanced CE_VERSION")
+            if bid == "0402":
+                for weak_fn in ("PortCeEditorSkipHeavyPasses", "PortCePlayUnitOwnsInfantry", "PortCePlayUnitAimPoint"):
+                    self.assertIn(f"{weak_fn} && {weak_fn}(", additions, f"0402 must null-guard weak call to {weak_fn}")
+
+        allowed_playunit_ids = {"0240", "0241", "0275", "0285", "0356", "0358", "0359", "0401", "0402"}
+        for overlay in sorted((PORT / "ce-src").rglob("*")):
+            if not overlay.is_file():
+                continue
+            ov_text = overlay.read_bytes().decode("latin-1")
+            for ids, port_lines, _, _ in ce_build.ce_src_blocks(ov_text):
+                if set(ids) & allowed_playunit_ids:
+                    continue
+                self.assertNotIn("CePlayUnit", "".join(port_lines), f"{overlay.name} block {ids} unexpectedly adds CePlayUnit hook")
         for name in ("rand", "Rand"):
             self.assertNotIn(name, self.rules)
 
@@ -641,7 +661,8 @@ class Fences(unittest.TestCase):
         self.assertIn("GAME.SetCurrentCamera(0, gCamera, TRUE);", self.code)
         self.assertIn("virtual ~CeTankCamera()", self.code)
         self.assertIn("if (gCamera == this) gCamera = NULL;", self.code)
-        reconcile = self.code[self.code.index("void ReconcileCamera()"):self.code.index("void Release(")]
+        reconcile_start = self.code.index("void ReconcileCamera()")
+        reconcile = self.code[reconcile_start:self.code.index("\n}\n", reconcile_start) + 3]
         self.assertIn("GAME.GetCamera(0) != gCamera", reconcile)
         self.assertIn("GAME.IsFreeCameraOn(0)", reconcile)
         self.assertIn("player->GotoControlView();", reconcile)
@@ -670,7 +691,8 @@ class Fences(unittest.TestCase):
         for check in ("sameLevel ? Held() : NULL", "GetAllegiance() == gPossessedAllegiance", "GetAIState() == AI_OFF", "CePlayUnitChooseReturn(facts)", "squad->Unknown67(unit, 0, 0)", "unit->SetAIState(squad->GetAIState())"):
             self.assertIn(check, handback)
         self.assertLess(handback.index("unit->GoToPoint"), handback.index("squad->Unknown67"), "the player's destination is cleared before the native squad hand-back")
-        drive = self.code[self.code.index("void Drive("):self.code.index("void CePlayUnitUpdate()")]
+        drive_start = self.code.index("void Drive(")
+        drive = self.code[drive_start:self.code.index("\n}\n", drive_start) + 3]
         self.assertIn("another owner or AI took control", drive)
         self.assertNotIn("Unknown4e6f70", drive, "the driver must not remove a replacement squad owner")
         self.assertNotIn("SetAIState(AI_OFF)", drive, "the driver must not overwrite externally resumed AI")

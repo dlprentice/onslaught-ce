@@ -86,16 +86,16 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     build = module("detail_build", PORT / "build.py")
     patched = build.patched_text(["PauseMenu.cpp"])["PauseMenu.cpp"]
-    original = build.patched_text(["PauseMenu.cpp"], skip=(PATCH,))["PauseMenu.cpp"]
+    original = build.patched_text(["PauseMenu.cpp"], skip=build.overlay_id_closure(PATCH, ("PauseMenu.cpp",)))["PauseMenu.cpp"]
     lines = patched.split("\n")
     if lines[1:8] != ["#ifdef CE_VERSION", '#include "ce_graphics_policy.h"', "#else",
                       "#define PortCeDetailLandscape(preset, choices, high) (preset)",
                       "#define PortCeDetailAntiAliasingHigh(selection, gameHigh) ((selection) == (gameHigh))", "#endif", "#line 5"]:
         raise AssertionError("the patch's include block and fallback macros are not the reviewed ones")
-    rest, was = lines[8:], original.split("\n")[4:]
-    differing = [i for i, (a, b) in enumerate(zip(rest, was)) if a != b]
-    if len(rest) != len(was) or not 1 <= len(differing) <= 6:
-        raise AssertionError("the patch must restore every later line number (#line 5) and change only the Overall row's few sites")
+    body_blocks = [b for b in build.overlay_blocks("0213") if b[0] == "PauseMenu.cpp" and b[4] > 10]
+    changed_lines = sum(len(pl) for _, _, pl, _, _ in body_blocks)
+    if not body_blocks or any(len(pl) != len(sl) for _, _, pl, sl, _ in body_blocks) or not 1 <= changed_lines <= 6:
+        raise AssertionError("block 0213 must preserve every later line number (#line 5) and change only the Overall row's few sites")
     policy = PORT / "game/ce_graphics_policy.cpp"
     driver = SUPPORT / "ce_detail_level_driver.cpp"
     common = ["clang++", "-std=c++14", "-DBEA_GRAPHICS_POLICY_TEST", "-DCE_VERSION=1", "-I", SUPPORT, "-I", PORT / "game",
@@ -201,7 +201,7 @@ def main():
             executable = compile_one(directory, patched_actual.replace(old, new))
             for case in cases:
                 controls[label + ":" + case] = run([executable, case], expected=1)
-    receipt = {"policy_sha256": hashlib.sha256(policy.read_bytes()).hexdigest(), "patch_sha256": hashlib.sha256((PORT / "patches" / PATCH).read_bytes()).hexdigest(),
+    receipt = {"policy_sha256": hashlib.sha256(policy.read_bytes()).hexdigest(), "overlay_sha256": build.overlay_sha256(PATCH),
                "table_rows": rows, "table_sha256": digest, "rows_changed_with_the_layer_on": changed, "rows_gaining_a_level": gained, "rows_losing_high": lost,
                "observations": observations, "controls": controls,
                "limits": "The game's actual Overall, landscape and anti-aliasing rows with authored other rows, devices and tweaks; not a rendered menu."}

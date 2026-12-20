@@ -435,7 +435,7 @@ def readme(version: str, windows: bool) -> bytes:
         "program/staging folders; set BEA_USER_DIR to its absolute path. Check careers; keep originals and backups.",
         "If the locations or conflicting files are unclear, do not merge or overwrite them; seek help first.",
         "This release's launcher removes no neighbouring paths: verify its package and extract it into a new empty",
-        "folder. See the project README for full migration steps.", ""]
+        "folder. See docs/MIGRATION-0.1.7.md in the project repository for full migration steps.", ""]
     advanced = [
         "Advanced",
         "BEA_GAME_DIR sets the game folder. Without it the launcher finds your Battle Engine Aquila install in Steam's",
@@ -627,7 +627,7 @@ IN_THE_GAME = [
            "Experimental Features to hide) and lets you enable, disable and order installed mods; changes apply the next time you "
            "start the game. You can also edit the mods= line in ce.ini with the game closed. Every file is checked against the "
            "mod's mod.json at start; a mod with a problem is not loaded. The log says why. Windows mods have been exercised under "
-           "Wine; physical Windows NTFS acceptance remains open. See Mods (experimental) in the project README."),
+           "Wine; physical Windows NTFS acceptance remains open. See Mods (experimental) in docs/PLAYER-GUIDE.md."),
     "- A save that fails now says so: after the Pause Menu's Continue, the game's own save error message (\"An error",
     "  occurred during saving.\" in English, and in the language you chose) appears for a few seconds at the bottom of",
     "  the screen, and after a language change in the front end it appears in the usual message box. The career you",
@@ -713,7 +713,7 @@ def help_lines(windows: bool) -> list:
                            "Session Recording. That starts the next time you start Onslaught CE (quit the game, then start it "
                            "again); it puts record_sessions=1 in ce.ini in your user folder. For a faithful 4:3 parity "
                            f"recording without the CE layer, run {launcher} --record-faithful.", README_WIDTH, break_on_hyphens=False),
-            f"While record_sessions=1 is set, each start asks whether to record: Turn recording off there, or starting",
+            "While record_sessions=1 is set, each start asks whether to record: Turn recording off there, or starting",
             f"with {launcher} --no-record, turns it off again.",
             "By default, recording targets 30 frames a second for play and uses the replay clock. Its menus take",
             "the keyboard and mouse, and you can type a career's name. Direct gamepad and flight-stick input is",
@@ -762,6 +762,8 @@ def limitations(windows: bool) -> list:
             "  (--record-faithful) and faithful replays use 4:3.",
             ("- Planned, not in this version yet: additional HUD options and further online match polish." if NETWORK else
              "- Planned, not in this version yet: Internet multiplayer and additional HUD options."),
+            "- v0.1.17.10 is the final 32-bit release for Experimental modes; they retire in v0.2.0 and are planned for the",
+            "  upcoming 64-bit edition.",
             ""]
 
 

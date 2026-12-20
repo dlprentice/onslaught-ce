@@ -26,7 +26,7 @@ CFEPIntro::CFEPIntro()	// FUNCTION: 0x0051b600
 }
 
 //*********************************************************************************
-#pragma auto_inline(off)
+#pragma auto_inline(off) // STAND-IN (inline-budget): keeps CFEPIntro::Reset out of line
 void	CFEPIntro::Reset()	// FUNCTION: 0x0051b610
 {
 	mUnknown0c = FALSE;

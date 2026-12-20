@@ -2318,6 +2318,7 @@ int CeCmdListHostiles(CeCmdHostile *out, int max)
 	const int side = PlayerAllegiance();
 	if (side != 0 && side != 1) return 0;
 	int count = 0;
+	CeEntityWorldLookupScope worldLookupScope;
 	ListIterator<CUnit> it(&WORLD.GetUnitNB());
 	for (CUnit *u = it.First(); u && count < max; u = it.Next())
 	{

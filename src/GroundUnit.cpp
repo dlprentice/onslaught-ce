@@ -72,7 +72,7 @@ void CGroundUnit::InitCollisionSeekingThing(CInitCSThing *init)	// FUNCTION: 0x0
 }
 
 //******************************************************************************************
-// STAND-IN (inline budget): the state accessors (GetFlags, GetUnitData) preserve the nested particle-position and
+// STAND-IN (inline-budget): the state accessors (GetFlags, GetUnitData) preserve the nested particle-position and
 // thruster-iterator call boundaries; either one read as its member is 681 bytes off. The cached velocity is scaled
 // before its X/Y components are copied back; the member Z is unchanged. The friction divisor is retail's reciprocal
 // constant (0.86956525f is 1 / 1.15f).

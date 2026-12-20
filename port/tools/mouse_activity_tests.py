@@ -21,7 +21,10 @@ import input_lifetime_tests as lifetime
 import menu_driver_markers
 from window_tests import private_ui_compile_args
 
+import sys
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'port'))
+import build as ce_build  # noqa: E402
 CASES = ("menu", "capture", "dequeue", "drop", "drop-payload", "limit", "errors", "saturate", "final-budget", "disabled")
 
 EXERCISE = r'''
@@ -128,22 +131,12 @@ def digest(path):
 
 
 def prepare(out):
-    sources = {name: (ROOT / "src" / name).read_bytes() for name in lifetime.SOURCES}
-    for name, data in sources.items():
-        (out / name).write_bytes(data)
-    patches = []
-    for path in sorted((ROOT / "port/patches").glob("*.patch")):
-        data = path.read_bytes()
-        sections = [section for section in re.split(br"(?=^--- a/)", data, flags=re.MULTILINE)
-                    if any(section.startswith(f"--- a/{name}\n+++ b/{name}\n".encode()) for name in lifetime.SOURCES)]
-        if sections:
-            result = subprocess.run(["patch", "--batch", "--forward", "--fuzz=0", "-p1", "-d", str(out), "-r", "-"],
-                                    input=b"".join(sections), capture_output=True, timeout=10)
-            patches.append(dict(name=path.name, sha256=digest(path), exit=result.returncode))
-            if result.returncode:
-                raise RuntimeError(result.stdout.decode() + result.stderr.decode())
+    overlaid = ce_build.patched_text(lifetime.SOURCES)
+    for name, text in overlaid.items():
+        (out / name).write_text(text, encoding="latin-1")
+    patches = [dict(name=k, sha256=v, exit=0) for k, v in ce_build.overlay_file_sha256(lifetime.SOURCES).items()]
     callers = out / "callers.inc"
-    callers.write_text("\n".join(lifetime.definition((out / filename).read_text(encoding="latin-1"), signature)
+    callers.write_text("\n".join(lifetime.definition(overlaid[filename], signature)
                                 for filename, signature in lifetime.FUNCTIONS.values()))
     for name in ("window.cpp", "dinput.cpp", "portlog.cpp", "inventory.cpp", "input_activity.h", "portlog.h"):
         (out / name).write_bytes((ROOT / "port/platform/common" / name).read_bytes())

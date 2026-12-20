@@ -23,9 +23,12 @@ from pathlib import Path
 import re
 import resource
 import subprocess
+import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "port"))
+import build as ce_build  # noqa: E402
 PATCH = "0113-music-stream-second-init.patch"
 HANDLE_PATCH = "0183-music-worker-handle.patch"
 MODES = {"public": ("ce", "faithful", "virtual"), "private": ("private",)}
@@ -41,24 +44,20 @@ def function(text, signature):
 
 
 def music_source(folder, skip):
-    """src/PCMusicStream.cpp with the PCMusicStream.cpp sections of every port patch but `skip`, in number order."""
+    """PCMusicStream.cpp from port/ce-src/ with `skip` applied."""
     folder.mkdir()
-    (folder / "PCMusicStream.cpp").write_bytes((ROOT / "src/PCMusicStream.cpp").read_bytes())
-    applied = {}
-    for patch in sorted((ROOT / "port/patches").glob("*.patch")):
-        if patch.name in (skip or set()):
-            continue
-        sections = [s for s in re.split(r"(?=^--- a/)", patch.read_text(), flags=re.M)
-                    if s.startswith("--- a/PCMusicStream.cpp\n")]
-        if sections:
-            result = subprocess.run(["patch", "--batch", "--fuzz=0", "-p1"], cwd=folder, input="".join(sections),
-                                    capture_output=True, text=True, timeout=10)
-            if result.returncode:
-                raise SystemExit(f"{patch.name} does not apply: {result.stdout}{result.stderr}")
-            applied[patch.name] = sha(patch)
-    code = re.sub(r"^#include[^\n]*\n", "", (folder / "PCMusicStream.cpp").read_text(), flags=re.M)
+    skip = set(skip or ())
+    strip_handle = HANDLE_PATCH in skip
+    skip.discard(HANDLE_PATCH)
+    text = ce_build.patched_text(["PCMusicStream.cpp"], skip=skip)["PCMusicStream.cpp"]
+    if strip_handle:
+        old = "CloseHandle(sThread);	// Port (patch 0183): release the completed worker's handle"
+        assert text.count(old) == 1
+        text = text.replace(old, "(void)0;", 1)
+    (folder / "PCMusicStream.cpp").write_text(text, encoding="latin-1")
+    code = re.sub(r"^#include[^\n]*\n", "", text, flags=re.M)
     (folder / "music.inc").write_text(code)
-    return folder / "music.inc", applied
+    return folder / "music.inc", ce_build.overlay_file_sha256(["PCMusicStream.cpp"])
 
 
 def session_lines(stderr):
@@ -147,7 +146,7 @@ def main():
     admission.write_text(function(ce.read_text(), "bool PortCeLayer()\n{"))
     receipt = {"scope": __doc__, "pins": {str(p.relative_to(ROOT)): sha(p) for p in
                                           (ROOT / "src/PCMusicStream.cpp", driver, portlog, header, ce, Path(__file__))},
-               "patch_present": all((ROOT / "port/patches" / name).is_file() for name in (PATCH, HANDLE_PATCH)),
+               "patch_present": all(ce_build.overlay_files_for_id(name) for name in (PATCH, HANDLE_PATCH)),
                "variants": {}, "commands": [], "cases": [],
                "compiler": subprocess.run([args.compiler, "--version"], capture_output=True, text=True,
                                           check=True).stdout.splitlines()[0]}
@@ -190,7 +189,7 @@ def main():
     print(out / "result.json")
     total = len(receipt["cases"])
     good = sum(case["passed"] for case in receipt["cases"])
-    missing = [name for name in (PATCH, HANDLE_PATCH) if not (ROOT / "port/patches" / name).is_file()]
+    missing = [name for name in (PATCH, HANDLE_PATCH) if not ce_build.overlay_files_for_id(name)]
     print(f"{good}/{total} expected outcomes" + ("" if not missing else f" (missing patches: {', '.join(missing)})"))
     return 0 if good == total else 1
 

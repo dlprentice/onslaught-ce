@@ -33,7 +33,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 FENCE_CPP = ROOT / "port/game/ce_render_fence.cpp"
 CMDMAP_CPP = ROOT / "port/game/ce_cmdmap.cpp"
-PATCH = ROOT / "port/patches/0353-ce-render-pass-fence.patch"
+BLOCK_ID = "0353"
 
 sys.path.insert(0, str(ROOT / "port/tools"))
 from ce_commander_tests import comments_off, without_test  # noqa: E402
@@ -247,12 +247,11 @@ class RenderFenceTests(unittest.TestCase):
             return True, ran.returncode
 
     def test_patch_applies_cleanly_and_leaves_faithful_build_unchanged(self):
-        with tempfile.TemporaryDirectory(prefix="render-fence-patch-") as td:
-            base = Path(td)
-            full = patched(base / "full", ("DXEngine.cpp",))["DXEngine.cpp"]
-            dependent = ("0381-ce-perf-surf-museum-fixes.patch", "0397-ce-audio-pause-museum-shader-fixes.patch", "0398-ce-bugclip-frontend-overlay.patch")
-            with_patch = patched(base / "with", ("DXEngine.cpp",), skip=dependent)["DXEngine.cpp"]
-            without_patch = patched(base / "without", ("DXEngine.cpp",), skip=(PATCH.name, *dependent))["DXEngine.cpp"]
+        sys.path.insert(0, str(ROOT / "port"))
+        import build as ce_build
+        full = ce_build.patched_text(("DXEngine.cpp",))["DXEngine.cpp"]
+        with_patch = full
+        without_patch = ce_build.patched_text(("DXEngine.cpp",), skip=ce_build.overlay_id_closure(BLOCK_ID, ("DXEngine.cpp",)))["DXEngine.cpp"]
         self.assertNotEqual(with_patch, without_patch)
         self.assertEqual(faithful(with_patch), faithful(without_patch))
         self.assertRegex(

@@ -71,7 +71,7 @@ template <class Fn, unsigned N> constexpr bool CeHookWorkerSafe(const CeHookRow<
 	static_assert(CeHookEnded(table), point ": a row without a name or a function, or a table without its end"); \
 	static_assert(CeHookSlotsAscend(table), point ": two handlers claim one slot, or the slots are out of order"); \
 	static_assert(CeHookTagsAre(table, tag), point ": a handler's SIM/RENDER tag is not the point's"); \
-	static constexpr CeHookDispatch table##Dispatch = dispatch
+	__attribute__((unused)) static constexpr CeHookDispatch table##Dispatch = dispatch
 
 bool PortCeLayer();		// port/platform/common/ce.cpp
 

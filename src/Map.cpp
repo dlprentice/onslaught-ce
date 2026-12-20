@@ -221,7 +221,7 @@ void CMap::Deserialize(CChunkReader *c)	// FUNCTION: 0x00491060
 //******************************************************************************************
 // An engine hook with nothing to do on the PC (engine.h). The empty one-argument body is folded into the shared one at
 // 00452b60 (/OPT:ICF); auto-inlining is off around it because retail keeps the call above.
-#pragma auto_inline(off)
+#pragma auto_inline(off) // STAND-IN (inline-budget): keeps empty hook call out of line
 // FUNCTION: 0x00452b60
 void CEngine::Unknown452b60(UBYTE number)
 {

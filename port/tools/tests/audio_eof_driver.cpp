@@ -104,7 +104,8 @@ struct IDirectSoundBuffer {
 };
 static IDirectSoundBuffer buffer,*sBuffer=&buffer;
 static CBaseWaveFileRead*sReader;
-static bool MUSIC_STREAM_FINISHED,sCeStreamLockReady,sCeStreamPending,sCeStreamStopped,sPortRefillDiagnostics;
+static bool MUSIC_STREAM_FINISHED,sCeStreamAdmission,sCeStreamLockReady,sCeStreamPending,sCeStreamStopped,sPortRefillDiagnostics;
+static unsigned sCeConsecutiveOpenFailures;
 static bool sPortRefillOrderKnown,sPortRefillOrderPending; static unsigned sPortRefillExpectedHalf;
 static bool sThreadAwake;static void*sPlayEvent;
 static DWORD sBytesStreamed;static int sSilentHalves;static char sTrackName[4096];

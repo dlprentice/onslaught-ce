@@ -71,7 +71,7 @@ folder yourself wins over a mod.
 ## The limits
 
 - 16 mods on at once; at most 4,096 files in a mod and 8,192 across the mods that are on; at most 1 GiB of files in all.
-- One file is at most 64 MiB unpacked; an added level's archive is at most 8 MiB packed and 32 MiB unpacked.
+- One file is at most 64 MiB unpacked; any added or replaced level archive (`NNN_res_PC.aya`) is at most 8 MiB packed and 32 MiB unpacked.
 - Paths are at most 240 characters, 12 folders deep, with no part over 128 characters.
 
 ## When mods are off
@@ -97,8 +97,7 @@ something was, and 3 when the program has no mod checks (a build with mods off).
   waiting a frame is not possible because the unit's script is deleted the moment it dies. The "started dying" handler of such a unit runs a
   frame later (as far as the code can be read: no run has watched it). Put what must happen when a unit dies in the "started dying" handler, or in a script that watches
   the unit.
-- A mod's world file is checked for size only, and a replaced level archive only as a packed file; a broken one can still crash the
-  game.
+- A mod's loose world file is checked for size only; a broken world body can still crash the game (replaced level archives are walked structurally like added archives).
 
 
 ## Finding installed models and textures

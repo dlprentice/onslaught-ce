@@ -664,9 +664,7 @@ bool		sCtrl = false;
 bool		sTrap = false;
 
 bool	NetKeyTrap(WORD key, KeyEventType event);
-// The key trap as the shell stores it: its type returns nothing, but the game reads a bool from it for every mouse button
-// (src/mouse.cpp MOUSE_TRAP), as the name entry's VKKeyTrap gives. The cast goes through a plain function type.
-pKeyTrapper	NetTrap() { return (pKeyTrapper)(void (*)(void))NetKeyTrap; }
+pKeyTrapper	NetTrap() { return &NetKeyTrap; }
 
 class CCeNetMenu : public CPauseMenu
 {

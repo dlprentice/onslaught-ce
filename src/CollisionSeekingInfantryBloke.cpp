@@ -15,15 +15,15 @@
 //******************************************************************************************
 // A friendly vehicle (not a battle engine) never collides with it. The flag test compares a mask with 1, so it never
 // holds and every pair falls through to the base test (a retail bug, kept).
-// STAND-IN (registers): this seeker's own thing is read into a local before the tests; that is what makes retail keep the
+// STAND-IN (scheduling): this seeker's own thing is read into a local before the tests; that is what makes retail keep the
 // mask in ebx and reuse it as the 1 it compares and returns (00425a40, 00425a45). Called through the cast instead, the
 // function is 64 bytes off.
-BOOL CCollisionSeekingInfantryBloke::Unknown8(CCollisionSeekingThing *other)	// FUNCTION: 0x00425a10
+BOOL CCollisionSeekingInfantryBloke::CanCollideWith(CCollisionSeekingThing *other)	// FUNCTION: 0x00425a10
 {
 	CThing	*thing = other->mForThing;
-	CUnit	*unit = (CUnit *)mForThing;	// STAND-IN (registers), see above
+	CUnit	*unit = (CUnit *)mForThing;	// STAND-IN (scheduling), see above
 	if ((thing->IsA(THING_TYPE_VEHICLE) == TRUE) && (!thing->IsA(THING_TYPE_BATTLE_ENGINE)) &&
 		(unit->IsTargetAlligence(((CUnit *)thing)->mAllegiance) == TRUE))
 		return TRUE;
-	return CCollisionSeekingThing::Unknown8(other);
+	return CCollisionSeekingThing::CanCollideWith(other);
 }

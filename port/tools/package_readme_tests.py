@@ -17,8 +17,12 @@ import zipfile
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-# The project README: public/README.md in this repository, README.md at the root of the exported tree.
+# The project README and split public guides: public/* in this repository, root / docs/* in the exported tree.
 PROJECT_README = ROOT / "public/README.md" if (ROOT / "public/README.md").is_file() else ROOT / "README.md"
+PLAYER_GUIDE = (ROOT / "public/docs/PLAYER-GUIDE.md"
+                if (ROOT / "public/docs/PLAYER-GUIDE.md").is_file() else ROOT / "docs/PLAYER-GUIDE.md")
+BUILDING_GUIDE = (ROOT / "public/docs/BUILDING.md"
+                  if (ROOT / "public/docs/BUILDING.md").is_file() else ROOT / "docs/BUILDING.md")
 spec = importlib.util.spec_from_file_location("ce_package_readme", HERE / "package.py")
 package = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(package)
@@ -234,7 +238,7 @@ class PackageReadmeTests(unittest.TestCase):
         self.assertIn("const int kFreshTerrainDetail = 1;", policy, "Terrain detail distance starts Extended")
         ce = (ROOT / "port/platform/common/ce.cpp").read_text()
         self.assertIn('CE features, enabled by default. Some are still in progress; set a line to 0 or toggle in Experimental Features to turn one off.', ce)
-        public = " ".join(PROJECT_README.read_text().split())
+        public = " ".join(PLAYER_GUIDE.read_text().split())
         self.assertIn("under `[Experimental]` in `ce.ini`", public)
         self.assertIn("**High-detail units** starts at **Yes**", public)
         self.assertIn("**3D distant trees** starts at **No**", public)
@@ -319,7 +323,7 @@ class PackageReadmeTests(unittest.TestCase):
         for project, name in re.findall(r'\b(project )?README\b[^."\n]{0,90}?\bunder ([A-Z][a-z]+(?: [a-z]+)*)[.]', source):
             named.add((name, project))
         self.assertTrue({("Your own music", ""), ("Updates", ""), ("Mods", "")} <= named, named)
-        public = PROJECT_README.read_text()
+        public = PROJECT_README.read_text() + "\n" + PLAYER_GUIDE.read_text()
         for name, project in sorted(named):
             with self.subTest(name=name):
                 if project:
@@ -354,7 +358,8 @@ class PackageReadmeTests(unittest.TestCase):
     def test_network_flavour_readme_carries_the_network_game_labels_and_warnings(self):
         # The page's strings as the compiler joins them (adjacent literals), so the two texts are compared sentence by sentence.
         page = " ".join(re.sub(r'"\s*\n\s*"', "", (ROOT / "port/game/ce_netpages.cpp").read_text()).split())
-        project = " ".join((ROOT / "port/README.md").read_text().split())
+        project = " ".join(((ROOT / "port/README.md").read_text() + "\n" +
+                            (ROOT / "port/docs/port-details.md").read_text()).split())
         not_tested = "Not tested: physical Windows hardware on every router/ISP"
         mismatch = "If the two games ever disagree, the game ends with a message."
         careers = "does not change your careers."
@@ -416,20 +421,23 @@ class PackageReadmeTests(unittest.TestCase):
                 # and the control: the same text with the network compiled in is caught by the same pattern
                 with patch.object(package, "NETWORK", True):
                     self.assertTrue(self.COMPILED_OUT.findall(" ".join(package.readme("0.1.10", windows).decode().split())))
-        # The project README is for players of the download first: before its build sections it names no network game either
-        # (what is off in one is said once, under "Experimental network source builds").
+        # The project README and Player Guide are for players of the download first: before the build sections they name
+        # no network game either (what is off in one is said once, under "Experimental network source builds" in BUILDING.md).
         public = PROJECT_README.read_text()
-        players, builders = public.split("\n## Building from source\n", 1)
-        self.assertEqual(re.findall(r"(?i)network\s+games?", players), [])
-        # by the same pattern, outside the line that lists what is planned and the lines that say they are about an experimental
-        # network source build (the Mods section names what such a build switches off)
-        unplanned = " ".join(line for line in players.splitlines()
-                             if not line.startswith("- Planned, not in this version yet:") and "experimental network source build" not in line)
+        players_readme, _ = public.split("\n## Building from source\n", 1)
         source_notice = "- Default public builds do not offer Internet multiplayer; explicit opt-in network/ICE builds include experimental 2 to 4 player co-op and versus play. Additional HUD options remain planned."
-        unplanned = " ".join(unplanned.split())
-        self.assertIn(source_notice, unplanned)
-        unplanned = unplanned.replace(source_notice, "")
-        self.assertEqual(self.COMPILED_OUT.findall(" ".join(unplanned.split())), [])
+        for label, players in (("README.md", players_readme), ("docs/PLAYER-GUIDE.md", PLAYER_GUIDE.read_text())):
+            with self.subTest(doc=label):
+                self.assertEqual(re.findall(r"(?i)network\s+games?", players), [])
+                # by the same pattern, outside the line that lists what is planned and the lines that say they are about an experimental
+                # network source build (the Mods section names what such a build switches off)
+                unplanned = " ".join(line for line in players.splitlines()
+                                     if not line.startswith("- Planned, not in this version yet:") and "experimental network source build" not in line)
+                unplanned = " ".join(unplanned.split())
+                self.assertIn(source_notice, unplanned)
+                unplanned = unplanned.replace(source_notice, "")
+                self.assertEqual(self.COMPILED_OUT.findall(" ".join(unplanned.split())), [])
+        builders = BUILDING_GUIDE.read_text()
         self.assertIn("### Experimental network source builds", builders)
         section = " ".join(builders.split("### Experimental network source builds", 1)[1].split("\n### ", 1)[0].split())
         self.assertIn("in a network game of such a build the Dodge Button, the console, photo mode and F12 screenshots, your own "
@@ -449,7 +457,7 @@ class PackageReadmeTests(unittest.TestCase):
         self.assertRegex(correction, r"split-screen controls, the earlier roughly \d+ failed requests per frame fell to zero")
         self.assertIn("throughput overlapped the baseline variation", correction)
         self.assertIn("appearance, motion and native Windows execution remain unobserved", correction)
-        public = PROJECT_README.read_text()
+        public = PLAYER_GUIDE.read_text()
         paragraph = " ".join(re.search(r"^\*\*Extended terrain and its reserve\.\*\*.*(?:\n(?!\n).*)*", public, re.M).group(0).split())
         for superseded in ("runs short", "find no free memory", "nearest tier", "170 and 210", "215, one run", "a few megabytes"):
             with self.subTest(superseded=superseded):
@@ -486,7 +494,7 @@ class PackageReadmeTests(unittest.TestCase):
         self.assertIn("read-only", launcher)
         for windows in (False, True):
             self.assertIn("read-only", " ".join(package.readme("0.1.10", windows).decode().split()))
-        self.assertIn("read-only", PROJECT_README.read_text())
+        self.assertIn("read-only", PLAYER_GUIDE.read_text())
 
     def test_readmes_say_what_an_older_commander_line_and_a_museum_visit_now_do(self):
         """Semantic check that Commander live view, V paused map, and Museum save refusal match the READMEs."""
@@ -500,7 +508,7 @@ class PackageReadmeTests(unittest.TestCase):
                 flat = " ".join(package.readme("0.1.10", windows).decode().split())
                 self.assertIn("Press V for the paused tactical map", flat)
                 self.assertIn("Museum Prototype visit is kept out of your career", flat)
-        public = " ".join(PROJECT_README.read_text().replace("`", "").replace("**", "").split())
+        public = " ".join(PLAYER_GUIDE.read_text().replace("`", "").replace("**", "").split())
         self.assertIn("Press V for the paused tactical map", public)
         self.assertIn("Museum Prototype visit is kept out of your career", public)
 

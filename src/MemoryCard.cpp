@@ -6,6 +6,6 @@
 #include "MemoryCard.h"
 
 CMEMORYCARD MEMORYCARD;
-// STAND-IN (link layout): retail's 8 unreferenced .bss bytes at the end of this object; no code in the specimen addresses them (an
+// STAND-IN (link-layout): retail's 8 unreferenced .bss bytes at the end of this object; no code in the specimen addresses them (an
 // end-stage concession, applied 2026-10-16; sized from the data-event alignment measurement).
 char gLinkBss_MemoryCard[8] = { 0 };

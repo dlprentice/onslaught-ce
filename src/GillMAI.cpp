@@ -15,11 +15,11 @@
 
 
 //******************************************************************************************
-void CGillMAI::Unknown9(CEvent *event)	// FUNCTION: 0x0047a2a0
+void CGillMAI::Fight(CEvent *event)	// FUNCTION: 0x0047a2a0
 {
 	if (mForUnit->IsDying())
 		return;
-	Unknown11();
+	ChooseTarget();
 
 	CUnit	*target = mTarget.ToRead();
 	if (target)
@@ -42,7 +42,7 @@ void CGillMAI::Unknown9(CEvent *event)	// FUNCTION: 0x0047a2a0
 }
 
 //******************************************************************************************
-CUnit *CGillMAI::Unknown11()	// FUNCTION: 0x0047a400
+CUnit *CGillMAI::ChooseTarget()	// FUNCTION: 0x0047a400
 {
 	if ((mTarget.ToRead()) && (!mTarget->IsDying()) && (mForUnit->IsLiveUnit(mTarget.ToRead())))
 		return mTarget.ToRead();
@@ -73,7 +73,7 @@ CUnit *CGillMAI::Unknown11()	// FUNCTION: 0x0047a400
 			continue;
 
 		float	score = 1000.0f - distance;
-		mForUnit->Unknown4fb840(unit);
+		mForUnit->SelectWeaponForTarget(unit);
 		if (mForUnit->GetMinRange(unit->GetPos()) <= distance)
 		{
 			if (mForUnit->GetMaxRange(unit->GetPos()) < distance)
@@ -91,10 +91,10 @@ CUnit *CGillMAI::Unknown11()	// FUNCTION: 0x0047a400
 	if (best)
 	{
 		Unknown4ffdd0(best, FALSE);
-		mForUnit->Unknown4fb840(mTarget.ToRead());
+		mForUnit->SelectWeaponForTarget(mTarget.ToRead());
 		if (mForUnit->IsLiveUnit(mTarget.ToRead()))
 		{
-			mTargetInReach = mForUnit->Unknown4fb5a0(mTarget.ToRead());
+			mTargetInReach = mForUnit->IsTargetInReach(mTarget.ToRead());
 			if (mTargetInReach)
 			{
 				mCanFireAtTarget = mForUnit->CanFireAt(mTarget.ToRead(), FALSE);

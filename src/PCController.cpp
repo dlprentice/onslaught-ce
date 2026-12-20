@@ -183,7 +183,7 @@ float CPCController::GetJoyPovY(int pad_number)	// FUNCTION: 0x00514900
 #endif
 
 // Inline functions from headers that this object emits; its vtables and matched code place them.
-// STAND-IN (link layout): retail's 40 unreferenced .bss bytes at the end of this object; no code in the specimen addresses them (an
+// STAND-IN (link-layout): retail's 40 unreferenced .bss bytes at the end of this object; no code in the specimen addresses them (an
 // end-stage concession, applied 2026-10-16; sized from the data-event alignment measurement).
 char gLinkBss_PCController[40] = { 0 };
 // FUNCTION: 0x004f00d0 ??1CPCController@@UAE@XZ

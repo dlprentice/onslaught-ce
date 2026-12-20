@@ -13,7 +13,7 @@ CDXHud	HUD;										// 008aa4e8
 // FUNCTION: 0x00542710 exit:HUD
 // FUNCTION: 0x00542720 ??1CDXHud@@QAE@XZ
 
-#pragma auto_inline(off)
+#pragma auto_inline(off) // STAND-IN (inline-budget): keeps CDXHud::CDXHud out of line
 CDXHud::CDXHud()	// FUNCTION: 0x00542740
 {
 }

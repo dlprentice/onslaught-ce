@@ -19,7 +19,7 @@ CParticleManager	PARTICLE_MANAGER;					// 009c63e8
 // FUNCTION: 0x0054f6d0 exit:PARTICLE_MANAGER
 
 // The global's initializer and exit thunk call these out of line (0054f6b5, 0054f6d5).
-#pragma auto_inline(off)
+#pragma auto_inline(off) // STAND-IN (inline-budget): keeps CParticleManager ctor/dtor out of line
 
 //******************************************************************************************
 CParticleManager::~CParticleManager()	// FUNCTION: 0x0054f6e0
@@ -66,7 +66,7 @@ void	CParticleManager::SetRenderStates()	// FUNCTION: 0x0054f760
 	LT.SRS(D3DRS_ALPHATESTENABLE, TRUE);
 }
 
-// STAND-IN (inline budget): these three inline helpers preserve the retail call boundaries; their names and grouping are
+// STAND-IN (inline-budget): these three inline helpers preserve the retail call boundaries; their names and grouping are
 // ours. Written into RenderOther, the basis setup is 440 bytes off retail (and Vec3::Cross and the basis transform fall
 // out of the file), the descriptor loop 239 and the state restore 281. The basis setup leaves both matrix products, the
 // cross product and both normalizations out of line.

@@ -640,7 +640,7 @@ static void draw_fairly_late_stuff(CPlayer *player, int viewpoint)
 #endif
 }
 
-// STAND-IN (spelling): retail copies the map's fog density through x87 before it reaches SetFogDensity (0053e5d7); Stuart's
+// STAND-IN (operand-order): retail copies the map's fog density through x87 before it reaches SetFogDensity (0053e5d7); Stuart's
 // `float density = MAP.GetFogDensity();` in Render is 1183 bytes off.
 static inline float MapFogDensity(CMap& map)
 {
@@ -741,7 +741,7 @@ HRESULT CDXEngine::Render(int viewpoint)	// FUNCTION: 0x0053e2e0
 
 		// finish setting up the fog
 		RENDERINFO.SetFogColour(MAP.GetFog());
-		RENDERINFO.SetFogDensity(MapFogDensity(MAP));	// STAND-IN (spelling), see MapFogDensity
+		RENDERINFO.SetFogDensity(MapFogDensity(MAP));	// STAND-IN (operand-order), see MapFogDensity
 
 		//********************************************************
 		//** SKY

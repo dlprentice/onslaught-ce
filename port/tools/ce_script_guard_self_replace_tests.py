@@ -20,8 +20,10 @@ from ce_photo_tests import faithful  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 DRIVER = ROOT / "port/tools/tests/ce_script_guard_self_replace_driver.cpp"
-PATCHES = [ROOT / "port/patches/0176-ce-script-vm-guard.patch",
-           ROOT / "port/patches/0182-ce-self-script-replace.patch"]
+import sys
+sys.path.insert(0, str(ROOT / "port"))
+import build as ce_build  # noqa: E402
+BLOCK_IDS = ("0176", "0182")
 
 
 def run(args, **kwargs):
@@ -39,12 +41,11 @@ class SelfReplacementCandidate(unittest.TestCase):
         source.mkdir(parents=True)
         for name in ("IScript.cpp", "IScript.h", "vm.cpp"):
             shutil.copyfile(ROOT / "src/MissionScript" / name, source / name)
-        for name in ("game.cpp", "world.cpp"):
-            shutil.copyfile(ROOT / "src" / name, cls.out / "src" / name)
-        for patch in PATCHES:
-            result = run(["patch", "--batch", "--fuzz=0", "-p1", "-i", patch], cwd=cls.out / "src")
-            if result.returncode or "fuzz" in result.stdout.lower():
-                raise AssertionError(result.stdout + result.stderr)
+        overlaid = ce_build.patched_text(["MissionScript/IScript.cpp", "MissionScript/IScript.h", "MissionScript/vm.cpp", "game.cpp", "world.cpp"], only=BLOCK_IDS)
+        for rel, text in overlaid.items():
+            dst = cls.out / "src" / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            dst.write_text(text, encoding="latin1")
 
         script = (source / "IScript.cpp").read_text(encoding="latin1")
         vm = (source / "vm.cpp").read_text(encoding="latin1")
@@ -100,7 +101,7 @@ class SelfReplacementCandidate(unittest.TestCase):
     def test_inactive_conditional_text_matches_original(self):
         # Compare nonempty faithful text, not compiled binary or runtime parity.
         for name in ("IScript.cpp", "vm.cpp"):
-            before = (ROOT / "src/MissionScript" / name).read_text(encoding="latin1")
+            before = ce_build.patched_text(["MissionScript/" + name], sealed=True)["MissionScript/" + name]
             nonempty = lambda text: [line for line in faithful(text).splitlines() if line.strip()]
             self.assertEqual(nonempty(before), nonempty(self.patched[name]), name)
 

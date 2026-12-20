@@ -14,9 +14,8 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "port"))
 import build  # noqa: E402
-PATCHES = ROOT / "port/patches"
-DRIVER = ROOT / "port/tools/ce_palette_driver.cpp"
-FAKE = ROOT / "port/tools/ce_palette_fake.h"
+DRIVER = ROOT / "port/tools/tests/ce_palette_driver.cpp"
+FAKE = ROOT / "port/tools/tests/ce_palette_fake.h"
 PALETTE = ROOT / "port/game/ce_palette.cpp"
 CONSOLE_H = ROOT / "port/game/ce_console.h"
 MUSIC_H = ROOT / "port/game/ce_music.h"
@@ -61,19 +60,10 @@ def mirror_text(name):
 
 def patched(out, names):
     """The mirror's copies of names with every port patch's section for them applied in the build's order, at fuzz 0."""
-    for name in names:
-        (out / name).write_bytes(mirror_text(name))
-    for patch in sorted(PATCHES.glob("*.patch")):
-        parts = sections(patch.read_text(encoding="latin1"))
-        for name in names:
-            if name in parts:
-                (out / "section.patch").write_text(parts[name], encoding="latin1")
-                applied = subprocess.run(["patch", "--batch", "--fuzz=0", "-p1", "-i", "section.patch"], cwd=out,
-                                         capture_output=True, text=True, timeout=10, preexec_fn=no_core)
-                if applied.returncode or "fuzz" in applied.stdout.lower():
-                    raise AssertionError(f"{patch.name} {name}: {applied.stdout}{applied.stderr}")
-    # The text a public build compiles: the CE console and palette do not depend on the network, whose hooks (build.network_view) are out.
-    return {name: build.network_view((out / name).read_text(encoding="latin1"), off=True) for name in names}
+    texts = build.patched_text(names, network=False)
+    for name, text in texts.items():
+        (out / name).write_text(text, encoding="latin1")
+    return texts
 
 
 class PaletteTests(unittest.TestCase):

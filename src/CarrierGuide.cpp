@@ -17,7 +17,7 @@ static inline void WrapAngle(float &a)
 		a += PI_M2;
 }
 
-// STAND-IN (ids) for CCarrierGuide::Unknown3 below: the bank angle's turn gap through a forced-inline helper whose
+// STAND-IN (compiler-ids) for CCarrierGuide::Unknown3 below: the bank angle's turn gap through a forced-inline helper whose
 // eighteen named float locals take symbol ids. Retail's Elevation loads d.Z, then d.Y, and squares d.Y first
 // (00422251..0042225f). VC6 squares the CSE temporary with the higher key first, the key being 3 * (id << 6) + 0x47 in
 // 16 bits. d.Y's temporary is numbered at its first load, in the distance, and d.Z's later; without the helper they
@@ -66,18 +66,18 @@ static __forceinline float TurnGap(float gap)
 // steering test recomputes the magnitude: the compare then reads the common temporary, which dies under distance and
 // pushes distance off the x87 stack (C2's LIFO test) into Elevation's slot (esp+0x10, 00422273). With the stored
 // distance tested instead: 16/16.
-// Matched with three code-neutral STAND-INs:
-// - STAND-IN (budget): the roll is an if/else. The second MagnitudeXY site spends 47 of the inline budget, and
+// Matched with three code-neutral stand-ins:
+// - STAND-IN (inline-budget): the roll is an if/else. The second MagnitudeXY site spends 47 of the inline budget, and
 //   Elevation's nested Magnitude (60) is then inlined only when the own size reaches 570: the if/else adds 11 over the
 //   ternary (own size 574, budget 61 at the site; with the ternary 563, budget 58, Magnitude out of line, 15/15). The
 //   earlier fit's brace pairs are not needed (twice and the plain if/else alone give 0/6 at own size 571).
-// - STAND-IN (ids): the pitch reads d.Z through `const FVector &v = d;`, declared after the distance.
+// - STAND-IN (compiler-ids): the pitch reads d.Z through `const FVector &v = d;`, declared after the distance.
 //   Written d.Z, it is the front-end symbol s9 (key 0x0120), which ranks right * d's Z product (0x3fe7) under the Y
 //   product (0x9b47) and makes Elevation load d.Y first, where retail multiplies the Z terms first (004221a7) and loads
 //   d.Z first (00422251); through the reference d.Z is a field symbol numbered after d.Y's. Without it: 15/21 with the
 //   earlier fit's braces keeping the budget (the reference's local adds 5 to the own size; at 569 Magnitude is denied,
 //   59 < 60). Declared at the pitch, after the yaw test: 11/11.
-// - STAND-IN (ids): TurnGap above, eighteen float copies of the turn gap that number Elevation's d.Y temporary above
+// - STAND-IN (compiler-ids): TurnGap above, eighteen float copies of the turn gap that number Elevation's d.Y temporary above
 //   d.Z's. Without it: 11/11.
 // The second MagnitudeXY site and TurnGap are the only inline decisions added to the plain form's.
 // Specimen: BEA.exe.original.backup, SHA-256 74154bfae14ddc8ecb87a0766f5bc381c7b7f1ab334ed7a753040eda1e1e7750.
@@ -92,7 +92,7 @@ void CCarrierGuide::Unknown3()	// FUNCTION: 0x00421f90
 	FVector	d = GetDestination() - GetUnit()->GetPos();
 	float	yaw = GetUnit()->GetCurrentOrientation().mYaw;
 	float	distance = d.MagnitudeXY();
-	const FVector	&v = d;	// STAND-IN (ids), see above
+	const FVector	&v = d;	// STAND-IN (compiler-ids), see above
 	if (d.MagnitudeXY() > 2.0f)
 		yaw = d.Azimuth();
 	float	pitch = (float)atan2(v.Z, distance);
@@ -110,10 +110,10 @@ void CCarrierGuide::Unknown3()	// FUNCTION: 0x00421f90
 	WrapAngle(pitch);
 
 	// bank into the turn, at most PI/8
-	float	diff = TurnGap(AngleDifference(current, yaw));	// STAND-IN (ids), see TurnGap
+	float	diff = TurnGap(AngleDifference(current, yaw));	// STAND-IN (compiler-ids), see TurnGap
 	if (diff > PI / 8)
 		diff = PI / 8;
-	float	roll;	// STAND-IN (budget): an if/else, see above
+	float	roll;	// STAND-IN (inline-budget): an if/else, see above
 	if ((right * d) < 0.0)
 		roll = diff;
 	else

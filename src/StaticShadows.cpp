@@ -289,7 +289,7 @@ inline CStaticShadow::~CStaticShadow()
 	}
 }
 
-// STAND-IN (StaticShadows-only helpers; their original owners and spellings are unknown, replace them when a source form
+// STAND-IN (operand-order): StaticShadows-only helpers; their original owners and spellings are unknown, replace them when a source form
 // gives Build the same symbol ids). ShadowTrace forwards each corner's trace to CMap::Unknown490a40 (00490a40) with
 // the result in a local: the forwarding inline is evidenced by the inliner's budget (each corner carries one free site
 // of size <= 40 between CLine's constructor and destructor), and the local adds eight inline field-pool symbols that
@@ -323,7 +323,7 @@ static inline FVector ShadowScale(const FVector &a, float f) { return FVector(a.
 // Matched (from field-pool measurements). The corners' product orders and the
 // inverse's rows follow C2's kind 4/5 field-pool symbol ids: ori's Row[2]/Row[1] fields must be created at 0x89a (the
 // CSE pass's late field batch), corner 4's first rank-pass field below 0x800 and corner 5's at or above 0x808 (a
-// diagnostic C2 adding those symbols compiled the earlier source byte-identical). The STAND-INs that supply them, all
+// diagnostic C2 adding those symbols compiled the earlier source byte-identical). The stand-ins that supply them, all
 // consumed values with no code of their own (measured with the inline budget pinned to retail's own size 3301):
 // - per corner, the hit and the line through named pointers (`FVector *hit`, `CLine *pl`): 16 import-time symbols;
 // - ShadowTrace's local and the three reference helpers above: 8 inline and 12 rank-pass symbols;
@@ -380,9 +380,9 @@ void CStaticShadow::Build()	// FUNCTION: 0x004ec2f0
 				hits[0] = FVector(c.X, c.Y, MAP.Collide(c));
 			else
 			{
-				FVector	*hit = hits;				// STAND-IN (ids; every corner, see above Build)
-				CLine	line = CLine(c, l500 + c);	// STAND-IN (own size; every corner)
-				CLine	*pl = &line;				// STAND-IN (ids; every corner)
+				FVector	*hit = hits;				// STAND-IN (compiler-ids)
+				CLine	line = CLine(c, l500 + c);	// STAND-IN (inline-budget)
+				CLine	*pl = &line;				// STAND-IN (compiler-ids)
 				ShadowTrace(pl, hit, FALSE);
 			}
 			c = centre + ori * FVector( ax, -ay, -az);
@@ -540,15 +540,15 @@ void CStaticShadow::Build()	// FUNCTION: 0x004ec2f0
 						for (SINT px = 0; px < 64; px++)
 						{
 							BOOL	hit = FALSE;
-							FVector	p = FVector(px * 0.125f + fx, y, 0.0f);	// STAND-IN (own size, see above Build)
+							FVector	p = FVector(px * 0.125f + fx, y, 0.0f);	// STAND-IN (operand-order)
 							p.Z = MAP.Collide(p);
 
 							FMatrix	pori;
 							FVector	ppos;
 							part->GetWorldTransforms(0, 0, 0, mThing, &pori, &ppos, false, FALSE, 0);
 							FMatrix	inv = pori.Inverse();
-							FVector	lstart = ShadowMul(inv, FVector(p) - ppos);	// STAND-IN (ids: the copy of p)
-							FVector	ldir = FMatrix(inv) * light;	// STAND-IN (ids: the copy of inv)
+							FVector	lstart = ShadowMul(inv, FVector(p) - ppos);	// STAND-IN (compiler-ids)
+							FVector	ldir = FMatrix(inv) * light;	// STAND-IN (compiler-ids)
 							FVector	lend = ShadowSub(lstart, ShadowScale(ldir, 500.0f));
 
 							CPolyBucketVertex	*tri[3];

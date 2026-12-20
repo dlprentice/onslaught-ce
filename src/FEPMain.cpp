@@ -373,7 +373,7 @@ void	CFEPMain::Process(EFEPState state)	// FUNCTION: 0x00462640
 }
 
 //*********************************************************************************
-// STAND-IN (spelling): the centre is FEPGoodies' magic-offset pattern (its RenderPreCommon keeps it commented out) with
+// STAND-IN (operand-order): the centre is FEPGoodies' magic-offset pattern (its RenderPreCommon keeps it commented out) with
 // both offsets 0: retail keeps the shared `magic * scale` product in dest's slot (the store of 0 at 00462c01) and subtracts
 // it from memory twice; the plain centre (window size / 2) is 121 bytes off. The alpha is worked out inside the call's
 // colour argument, after x (00462c4d).
@@ -434,7 +434,7 @@ void	CFEPMain::Render(float transition, EFrontEndPage dest)	// FUNCTION: 0x00462
 {
 	RENDERINFO.SetFogEnabled(false);
 
-	// STAND-IN (frame slots): y is the strip's position here and the menu rows' below: one variable (retail keeps both at
+	// STAND-IN (frame-layout): y is the strip's position here and the menu rows' below: one variable (retail keeps both at
 	// esp+0x10; a separate strip variable is 124 bytes off). `scale` below is likewise one slot (esp+0x14).
 	float	y = 175.f - (float)fmod(FRONTEND.GetCounter() * 0.3f, 350.0);
 	DWORD	col = BlendAlpha2(0x3fffffff, SINT(RangeTransition(transition, 0.75f, 1.f) * 255.f));

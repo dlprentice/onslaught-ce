@@ -230,23 +230,12 @@ def main() -> int:
     composition = {"requested": args.museum_worktree is not None}
     if baseline_passed and args.museum_worktree:
         museum = args.museum_worktree.resolve()
-        museum_patch = museum / "port/patches/0221-ce-museum-save-fence.patch"
-        editor_patch = ROOT / "port/patches/0222-ce-editor-save-fence.patch"
-        before = build.patched_text(["Career.cpp"], skip=(editor_patch.name,))["Career.cpp"]
         folder = copy_fixture("museum-composition")
-        target = folder / "Career.cpp"
-        target.write_text(before)
-        applied = []
-        for patch in (museum_patch, editor_patch):
-            ran = subprocess.run(["patch", "--batch", "--fuzz=0", "-p1", "-i", str(patch)],
-                                 cwd=folder, capture_output=True)
-            (folder / (patch.stem + ".stdout")).write_bytes(ran.stdout)
-            (folder / (patch.stem + ".stderr")).write_bytes(ran.stderr)
-            applied.append(ran.returncode == 0)
+        composed_career = build.patched_text(["Career.cpp"], root=museum)["Career.cpp"]
+        applied = ["ce_hook_save_gate(CE_SAVE_CAREER, this, dest, sizeof(CCareer));" in composed_career]
         composition["patches_applied"] = applied
-        composition["patch_sha256"] = {patch.name: sha(patch) for patch in (museum_patch, editor_patch)}
+        composition["patch_sha256"] = build.overlay_file_sha256(["Career.cpp"], root=museum)
         if all(applied):
-            composed_career = target.read_text()
             serializer(folder, composed_career)
             engine = (museum / "port/game/ce_museum_visit_engine.cpp").read_text()
             helper = definition(engine, "CopyCareerOptions").replace("CopyCareerOptions", "MuseumCopyCareerOptions")
@@ -282,7 +271,7 @@ def main() -> int:
               ROOT / "port/tools/tests/ce_editor_lifecycle_driver.cpp",
               ROOT / "port/tools/tests/ce_editor_playtest_driver.cpp",
               ROOT / "port/tools/tests/ce_editor_save_fixture.h",
-              ROOT / "port/patches/0313-ce-hook-save-gate.patch"]
+              *build.overlay_files_for_id("0313")]
     receipt = {"passed": passed, "scope": "Actual i386 career serializers and editor lifecycle; authored data only",
                "baseline": baseline, "causal_controls": controls, "composition": composition,
                "declaration_linkage": linkage,

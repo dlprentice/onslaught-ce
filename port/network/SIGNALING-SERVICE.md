@@ -4,7 +4,7 @@ Status: closed-pair source verified locally against pinned loopback `workerd` HT
 Last updated: 2026-11-22
 Summary: fixed two-player routes, signed accountless pair admission, private issuer binding, loopback `workerd` SQLite Durable Object HTTP verification, deterministic dashboard bundles, profile-local invitation discovery, and in-game Online Co-op route/stage status UI compose offline; live Cloudflare deployment and native Windows runtime acceptance remain separate.
 
-> Operator quick-start guide: see [docs/cloudflare-free-signaling-setup.md](../../docs/cloudflare-free-signaling-setup.md) for deploying the free Cloudflare Worker + SQLite Durable Object + TURN setup with fail-closed limits (`1` active pair, `<= 24` approvals/UTC day, `<= 96` issuance permits/UTC day).
+> Operator setup: see [closed_signaling/README.md](../services/closed_signaling/README.md) (with [wrangler.toml](../services/closed_signaling/wrangler.toml) and [issuer.wrangler.toml](../services/closed_signaling/issuer.wrangler.toml)) for the free Cloudflare Worker + SQLite Durable Object + TURN setup with fail-closed limits (`1` active pair, `<= 24` approvals/UTC day, `<= 96` issuance permits/UTC day).
 
 ## Decision and existing boundary
 

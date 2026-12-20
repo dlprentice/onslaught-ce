@@ -19,9 +19,9 @@
 
 //******************************************************************************************
 // A waypoint step: it takes the next waypoint within 4, and fights once it can reach a target. The target case has its
-// own fight call and returns; a stopped unit and one with no waypoint share the call at the end (CUnitAI::Unknown8's
+// own fight call and returns; a stopped unit and one with no waypoint share the call at the end (CUnitAI::FollowWaypoints's
 // structure, 004feac0), which gives retail's block order and the stop arm's registers.
-// STAND-IN: the target read passed to Unknown4fb5a0 is `(waypoint ? mTarget : mTarget)`, two
+// STAND-IN (scheduling): the target read passed to IsTargetInReach is `(waypoint ? mTarget : mTarget)`, two
 // identical arms. Retail keeps the reloaded waypoint in edi (00445822 `mov edi,[edi]`), the register of the
 // &mWaypoint address web it is read through, so that address web (priority 21) must be coloured before the reloaded
 // waypoint; plain, the waypoint scores 22, goes first and takes eax (node count: one counted node more in block 0 or 3,
@@ -30,7 +30,7 @@
 // value then ends in the target test, that block counts one node fewer (5 -> 4) and the waypoint scores 20. The code
 // still reads mTarget once (eax for both the test and the push). Other conditions there do the same (event, mMode,
 // mForUnit). Plain form: 42 instructions differ, registers only. Which source Stuart wrote is unknown.
-void CDiveBomberAI::Unknown8(CEvent *event)	// FUNCTION: 0x004457d0
+void CDiveBomberAI::FollowWaypoints(CEvent *event)	// FUNCTION: 0x004457d0
 {
 	CThing	*waypoint = mWaypoint.ToRead();
 	if (waypoint)
@@ -42,11 +42,11 @@ void CDiveBomberAI::Unknown8(CEvent *event)	// FUNCTION: 0x004457d0
 		if (waypoint)
 		{
 			mForUnit->GoToPoint(waypoint->GetPos(), FALSE);
-			Unknown4();
-			// STAND-IN (spelling): the target is read through a conditional with two identical arms; plain `mTarget.ToRead()` is 27 bytes off.
-			if ((mTarget.ToRead()) && (mForUnit->Unknown4fb5a0((waypoint ? mTarget : mTarget).ToRead())))
+			UpdateTarget();
+			// STAND-IN (operand-order): the target is read through a conditional with two identical arms; plain `mTarget.ToRead()` is 27 bytes off.
+			if ((mTarget.ToRead()) && (mForUnit->IsTargetInReach((waypoint ? mTarget : mTarget).ToRead())))
 			{
-				Unknown6();
+				StartFighting();
 				return;
 			}
 		}
@@ -59,12 +59,12 @@ void CDiveBomberAI::Unknown8(CEvent *event)	// FUNCTION: 0x004457d0
 	if (waypoint)
 		EVENT_MANAGER.AddEvent(3001, this, EVENT_MANAGER.GetTime() + (GAME.FloatRandom() * 0.1f + 0.1f), START_OF_FRAME, NULL, (CScheduledEvent *)event);
 	else
-		Unknown6();
+		StartFighting();
 }
 
 //******************************************************************************************
 // A fighting step: it keeps within 90 of an escorted battle engine, then attacks by its mode.
-void CDiveBomberAI::Unknown9(CEvent *event)	// FUNCTION: 0x00445900
+void CDiveBomberAI::Fight(CEvent *event)	// FUNCTION: 0x00445900
 {
 	if ((!mAIMode) || (mForUnit->IsDying()))
 		return;
@@ -85,18 +85,18 @@ void CDiveBomberAI::Unknown9(CEvent *event)	// FUNCTION: 0x00445900
 			}
 			else
 			{
-				Unknown4();
+				UpdateTarget();
 				if ((distance < 15.0f) && (!mTarget.ToRead()))
 					mForUnit->Stop();
 			}
 		}
 	}
 	else
-		Unknown4();
+		UpdateTarget();
 
 	if (mTarget.ToRead())
 	{
-		mForUnit->Unknown4fb840(mTarget.ToRead());
+		mForUnit->SelectWeaponForTarget(mTarget.ToRead());
 		CWeapon	*weapon = mForUnit->mCurrentWeapon;
 		if (weapon)
 		{
@@ -132,7 +132,7 @@ next:
 // away 150 from it. An inline helper on the evidence of the inline-budget rule (the inline-budget simulator): with this arm as a helper
 // the compiler calls operator-, Normalise and operator+ out of line inside the flee, as retail does (00445c60, 00445c69,
 // 00445cac), and Attack emits retail's out-of-line vector functions (0040d120, 00406d50, 00401ee0; with the order
-// below also the constructor 00401ec0), all four matching. STAND-IN (spelling, no code): the scaling is written out per
+// below also the constructor 00401ec0), all four matching. STAND-IN (operand-order): the scaling is written out per
 // component through a named float. Retail expands it (00445c6e), but this helper's nested budget is under 40, so
 // `away *= 150.0f` (operator*=, 45) would be a call; the named float gives the helper the size Attack's budget needs
 // (210, see Attack). What Stuart wrote here is unknown.
@@ -157,7 +157,7 @@ inline void CDiveBomberAI::Retreat()
 // The target's radius, or its parent's when it is a component; mode 2 reads it the same way. A helper on the same kind
 // of evidence: it lowers Attack's own size (and so its inline budget) and raises its spending by the helper's size,
 // which is the shift the simulation needs for the flee and the dive start to be decided as retail's are; with the block
-// written out the budget stays 1272 and nearly every site of both arms expands. STAND-IN (spelling, no code): the
+// written out the budget stays 1272 and nearly every site of both arms expands. STAND-IN (operand-order): the
 // explicit comparisons and the nested, braced tests give the helper the size Attack's budget needs (128, see Attack);
 // mode 2's spelling here is 115.
 inline float CDiveBomberAI::TargetRadius()
@@ -191,7 +191,7 @@ float CDiveBomberAI::Attack()	// FUNCTION: 0x00445ad0
 {
 	float	delay = GAME.FloatRandom() * 0.5f + 0.5f;
 	if ((mTarget.ToRead()) && (mUnknown68))
-		delay = Unknown3();
+		delay = FireAtTarget();
 
 	CUnit	*target = mTarget.ToRead();
 	if (target)
@@ -230,7 +230,7 @@ float CDiveBomberAI::Attack()	// FUNCTION: 0x00445ad0
 	}
 
 	mUnknown68 = FALSE;
-	if (Unknown5())
+	if (StartFollowingWaypoints())
 		return 0;
 	if (!mForUnit->GetUnitDataUnknown120())
 		mForUnit->Stop();
@@ -246,7 +246,7 @@ float CDiveBomberAI::Unknown445f40()	// FUNCTION: 0x00445f40
 {
 	float	delay = GAME.FloatRandom() * 0.5f + 0.5f;
 	if (mTarget.ToRead())
-		delay = Unknown3();
+		delay = FireAtTarget();
 
 	CUnit	*target = mTarget.ToRead();
 	if (target)
@@ -273,7 +273,7 @@ float CDiveBomberAI::Unknown445f40()	// FUNCTION: 0x00445f40
 		return delay;
 	}
 
-	if (Unknown5())
+	if (StartFollowingWaypoints())
 		return 0;
 	mForUnit->Stop();
 	return delay;
@@ -289,7 +289,7 @@ float CDiveBomberAI::Unknown446150()	// FUNCTION: 0x00446150
 {
 	float	delay = GAME.FloatRandom() * 0.5f + 0.5f;
 	if (mTarget.ToRead())
-		delay = Unknown3();
+		delay = FireAtTarget();
 
 	if (mTarget.ToRead())
 	{
@@ -328,7 +328,7 @@ float CDiveBomberAI::Unknown446150()	// FUNCTION: 0x00446150
 	}
 
 	mUnknown68 = FALSE;
-	if (Unknown5())
+	if (StartFollowingWaypoints())
 		return 0;
 	if (!mForUnit->GetUnitDataUnknown120())
 		mForUnit->Stop();
@@ -354,13 +354,13 @@ void CDiveBomberAI::Unknown446400()	// FUNCTION: 0x00446400
 // only while it can fire at its target. Each mode owns its cleanup and assigns the common return value. This
 // preserves retail's x87 delay lifetime and its mode-0 jump into mode 2's firing tail (004466f8). The default
 // still returns an unset delay, as the retail load at 00446676 does.
-float CDiveBomberAI::Unknown3()	// FUNCTION: 0x00446480
+float CDiveBomberAI::FireAtTarget()	// FUNCTION: 0x00446480
 {
 	float	delay;
 	switch (mMode)
 	{
 	case 0:
-		Unknown4();
+		UpdateTarget();
 		if (mForUnit->Unknown84())
 		{
 			mForUnit->WeaponUnknown509140((SINT)mTarget.ToRead(), (SINT)&mAimPos);
@@ -409,7 +409,7 @@ float CDiveBomberAI::Unknown3()	// FUNCTION: 0x00446480
 		break;
 
 	case 2:
-		Unknown4();
+		UpdateTarget();
 		if (mForUnit->Unknown84())
 		{
 			mForUnit->WeaponUnknown509140((SINT)mTarget.ToRead(), (SINT)&mAimPos);

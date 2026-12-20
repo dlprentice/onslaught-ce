@@ -11,8 +11,8 @@ class CGroundAttackAI : public CUnitAI
 {
 public:
 	CGroundAttackAI(CUnit *unit, CInitThing *init) : CUnitAI(unit, init) { PullAway(); }
-	virtual void	Unknown8(CEvent *event);		// 8 (0047b570)
-	virtual void	Unknown9(CEvent *event);		// 9 (0047b6d0)
+	virtual void	FollowWaypoints(CEvent *event);		// 8 (0047b570)
+	virtual void	Fight(CEvent *event);		// 9 (0047b6d0)
 			void	PullAway();						// 0047bab0
 
 	BOOL			mAttacking;						// +0x60

@@ -42,7 +42,7 @@ def fixture(out: Path):
     project_path = ROOT / 'port/game/ce_project.cpp'
     source = source_path.read_text()
     start = source.index('struct EditorGameAccess : CGame')
-    end = source.index('bool EditorTrap(WORD key, int event);', start) + len('bool EditorTrap(WORD key, int event);')
+    end = source.index(';', source.index('bool EditorTrap(', start)) + 1
     (out / 'editor-declarations.private.inc').write_text(source[start:end] + '\n')
     names = (
         'SamePoint', 'EditorBounds', 'EditorFit', 'EditorStartView', 'SourceName', 'EditorNote', 'EditorNoticeSettle', 'EditorToolEnabled', 'EditorScrollFiles', 'Point', 'Vector', 'EditorStandAbove', 'EditorStartClearance', 'EditorPlayerStartFit', 'EditorPlayerStartSupported', 'EditorStartRefusal', 'NativePosition', 'EditorPtrHash', 'EditorNameHash', 'EditorInvalidateActorMap', 'EditorRebuildActorMap', 'EditorSyncActorMap', 'EditorLookupRenderable', 'LiveActor', 'ApplyOne', 'EditorStartStandsOn', 'EditorBeginMove',
@@ -73,7 +73,7 @@ def fixture(out: Path):
     b = actor.index('#endif', a) + len('#endif')
     (out / 'editor-render-translation.private.inc').write_text(actor[a:b] + '\n')
     base = (ROOT / 'port/tools/tests/ce_editor_lifecycle_driver.cpp').read_text()
-    engine, rest = base.split('bool EditorTrap(WORD,int){return true;}\n', 1)
+    engine, rest = base.split('bool EditorTrap(WORD,KeyEventType){return true;}\n', 1)
     common = rest.split('#include "editor-lifecycle.private.inc"\n', 1)[1].split('int main(', 1)[0]
     (out / 'editor-playtest-engine.private.inc').write_text(engine)
     (out / 'editor-playtest-common.private.inc').write_text(common)
@@ -261,7 +261,7 @@ def main() -> int:
     receipt = {'passed': passed, 'scope': __doc__, 'baseline': baseline, 'causal_controls': controls,
                'sha256': {str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest()
                           for p in (source_path, source_path.with_suffix('.h'), project_path, project_path.with_suffix('.h'),
-                                    driver, Path(__file__).resolve(), ROOT / 'port/patches/0206-native-editor-lifecycle.patch')}}
+                                    driver, Path(__file__).resolve(), *build.overlay_files_for_id('0206'))}}
     (out / 'RESULT.private.json').write_text(json.dumps(receipt, indent=2) + '\n')
     print('native editor saved-revision play test:', 'PASS' if passed else 'FAIL', '|', out)
     return 0 if passed else 1

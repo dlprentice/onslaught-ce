@@ -93,7 +93,7 @@ void CCollisionSeekingThing::Unknown6(CCollisionSeekingThing *other)	// FUNCTION
 
 	CGeneralVolume *volume;
 	if (level <= ECL_APPROX_GEOMETRY_SHAPES)
-		volume = Unknown7();
+		volume = GetCollisionVolume();
 	else
 	{
 		volume = mCollisionMeshVolume;
@@ -102,7 +102,7 @@ void CCollisionSeekingThing::Unknown6(CCollisionSeekingThing *other)	// FUNCTION
 	}
 	CGeneralVolume *otherVolume;
 	if (otherLevel <= ECL_APPROX_GEOMETRY_SHAPES)
-		otherVolume = other->Unknown7();
+		otherVolume = other->GetCollisionVolume();
 	else
 	{
 		otherVolume = other->mCollisionMeshVolume;
@@ -136,12 +136,12 @@ void CCollisionSeekingThing::Unknown6(CCollisionSeekingThing *other)	// FUNCTION
 		if (GetRadius() > other->GetRadius())
 		{
 			((CMeshCollisionVolume *)volume)->mUnknown18 = TRUE;
-			otherVolume = other->Unknown7();
+			otherVolume = other->GetCollisionVolume();
 		}
 		else
 		{
 			((CMeshCollisionVolume *)otherVolume)->mUnknown18 = TRUE;
-			volume = Unknown7();
+			volume = GetCollisionVolume();
 		}
 	}
 	// The level is no longer needed; retain the collision result across the two admission checks.
@@ -169,7 +169,7 @@ void CCollisionSeekingThing::Unknown6(CCollisionSeekingThing *other)	// FUNCTION
 	}
 }
 
-BOOL CCollisionSeekingThing::Unknown8(CCollisionSeekingThing *other)	// FUNCTION: 0x00426900
+BOOL CCollisionSeekingThing::CanCollideWith(CCollisionSeekingThing *other)	// FUNCTION: 0x00426900
 {
 	return !(other->mForThing->GetThingType() & mNotSeekCollisionWithBF);
 }

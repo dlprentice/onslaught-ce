@@ -1,7 +1,7 @@
 // DXMeshRenderer.cpp: reconstructed from the object between DXMemoryManager.obj and DXMeshVB.obj
 // (00549480..0054bf7f): the PC mesh renderer's core. The name is ours (the object sorts between the two); Stuart's
 // release has no copy.
-// STAND-IN compatibility: this translation unit retains the measured private inline definitions.
+// STAND-IN (inline-budget) compatibility: this translation unit retains the measured private inline definitions.
 // Their class layouts and external names are unchanged; the shared math header remains current for other files.
 // This is a pinned-VC6 object match, not a claim of portable C++ or recovered original helper ownership.
 // Numeric costs below describe the cited controls; the combined form matches the entire RMC section and references.
@@ -53,18 +53,18 @@ extern SINT		gMeshRendererAnim;			// 00704e5c
 // - The hand-drawn vertex loop keeps the vertex in esi and the colour in edi in retail and reloads the texture
 //   table at each use; ours forms table + index * 36 once and that temporary takes the register. Not the alias-id
 //   cap: a C2 copy with the field-class limit lowered by 0..1000 (0x1071b0e5) leaves this function unchanged.
-// - The morph block's set position st is the fraction t scaled by a factor that is zero (`float zero = 0;` at the top
-//   of the block, `st = t * zero`): the zero reaches st only through the global optimizer's propagation and folds
-//   after it, so st stays a variable that retail stores (`fld 0.0; fst [st]`, 00549688..0054968e) and passes to floor
-//   as an eight-byte copy pushed from memory (00549692..0054969f), where a plain `st = 0` pushes two zero dwords. That
-//   also gives retail's frame size (0x1e54). The skinned block's st is the same product (its own zero): there st has
-//   two definitions, so retail stores the folded zero as an integer move and reloads it for floor (0054a5cb..0054a5dd). Retail additionally computes t and stores it into the copy's slot
-//   (0054967c..00549682, a store nothing reads): here t is still removed before the fold. The address-escape probe on
-//   t gave masked shape 257 against 281 on the old form (on st 269, on both 255).
+// - The skinned block's set position st is the fraction t scaled by a late-folded zero (`float zero = 0;` at the top
+//   of the block, `st = t * zero`): zero reaches st only through global propagation and folds after it, so st keeps
+//   two definitions and retail stores the folded zero as an integer move before reloading it for floor (0054a5cb..0054a5dd).
+//   The morph block now uses Stuart's natural af1/af2/vffrac/aframe calculation (see RenderMeshCore below) instead of
+//   the earlier zero-product stand-in, reproducing both the store at 00549688..0054968e and retail's 0x1e54 frame size.
+//   Note: on the skinned fallback path (part->mNumVFrames <= 1 or anim < 0), local t is left uninitialized before
+//   GetWorldTransforms as a pinned-VC6 stack-slot concession matching retail's uninitialized slot read (see line 692).
+//   (Historical pre-match probe note superseded by the matched form below.)
 // - The bone loop's rest and now matrices zero their padding with two chained assignments each: retail stores _34,
 //   _24, _14 and then _43, _42, _41 (0054ae98..0054aecf, 0054aeec..0054af23), right to left.
-// PRIVATE STAND-IN (one-operand spelling): each exact native-first multiplicand
-// receives one bracket, as the accepted weapon1f96ed49 mechanism. No locals/copies.
+// STAND-IN (operand-order): each exact native-first multiplicand
+// receives one bracket, as in weapon.cpp's accepted mechanism. No locals/copies.
 // Specimen-derived operation contexts. The original helper ownership is unknown.
 // Every helper returns a real existing product, with native per-cell associations.
 // The shadow volume's facing test is Stuart's dot product (v->mSmoothNormal * extrusionvector) < 0 (DrawMeshPart).
@@ -83,17 +83,17 @@ static inline FVector MeshDirectionProduct(const FMatrix &inverse, const FVector
 
 static inline void PublishHandNormal(FVector &normal, const FMatrix &m, const CFVF_GTEX &vertex)
 {
- normal.X = (((vertex.mNY * m.Row[0].Y)) + (vertex.mNX * m.Row[0].X)) + (vertex.mNZ * m.Row[0].Z); // PRIVATE STAND-IN grouping: native first Yproduct; original spelling unknown.
+ normal.X = (((vertex.mNY * m.Row[0].Y)) + (vertex.mNX * m.Row[0].X)) + (vertex.mNZ * m.Row[0].Z); // STAND-IN (operand-order) grouping: native first Yproduct; original spelling unknown.
  normal.Y = (((vertex.mNX * m.Row[1].X)) + (vertex.mNZ * m.Row[1].Z)) + (vertex.mNY * m.Row[1].Y);
  normal.Z = (((vertex.mNZ * m.Row[2].Z)) + (vertex.mNX * m.Row[2].X)) + (vertex.mNY * m.Row[2].Y);
 }
 
-// STAND-IN RECONSTRUCTION (disabled block; a last-resort concession for RMC and Load): the check called
+// STAND-IN (compiler-ids): the check called
 // from the disabled block at the end of RenderMeshCore. Its products are inlined and then removed with the block, so it emits
 // no code; what it leaves are the inline symbols, the ~0x1c0 ids retail's text had before the bone loop's field fold
 // (rmc-id-landscape: the fold start is the cumulative live-symbol count; retail's operand loads need it 0x921 -> ~0xae0+).
 // The contents are our reconstruction; the original disabled code is unknown.
-// STAND-IN (operand rank): the bone loop's two orientation products, FMatrix::operator* written out as
+// STAND-IN (operand-order): the bone loop's two orientation products, FMatrix::operator* written out as
 // file-local copies (an exact copy is code- and id-identical). Six row-0 sums carry a (double) on single factors: no code
 // (the products stay in x87 registers), but the conversion raises those products' rank keys, so their terms are added in
 // retail's order (0054ab..: decoded bone-loop operand slots 70 -> 42, shape unchanged). Same products and associations;
@@ -107,7 +107,7 @@ static inline FMatrix MeshRestProduct(const FMatrix &a, const FMatrix &m)
 		FVector(a.Row[2].X * m.Row[0].X + a.Row[2].Y * m.Row[1].X + a.Row[2].Z * m.Row[2].X, a.Row[2].X * m.Row[0].Y + a.Row[2].Y * m.Row[1].Y + a.Row[2].Z * m.Row[2].Y, a.Row[2].X * m.Row[0].Z + a.Row[2].Y * m.Row[1].Z + a.Row[2].Z * m.Row[2].Z));
 }
 
-// STAND-IN (operand rank): the animated orientation product, as stated above MeshRestProduct.
+// STAND-IN (operand-order): the animated orientation product, as stated above MeshRestProduct.
 static inline FMatrix MeshAnimProduct(const FMatrix &a, const FMatrix &m)
 {
 	return FMatrix(
@@ -116,7 +116,7 @@ static inline FMatrix MeshAnimProduct(const FMatrix &a, const FMatrix &m)
 		FVector(a.Row[2].X * m.Row[0].X + a.Row[2].Y * m.Row[1].X + a.Row[2].Z * m.Row[2].X, a.Row[2].X * m.Row[0].Y + a.Row[2].Y * m.Row[1].Y + a.Row[2].Z * m.Row[2].Y, a.Row[2].X * m.Row[0].Z + a.Row[2].Y * m.Row[1].Z + a.Row[2].Z * m.Row[2].Z));
 }
 
-// STAND-IN accessor: the rest matrix's first element read through a const-reference accessor. Named in
+// STAND-IN (inline-budget) accessor: the rest matrix's first element read through a const-reference accessor. Named in
 // RenderMeshCore's own text, rori.Row[0].X would take an early front-end id; read here, it first appears when the accessor is
 // inlined and takes a late id (0x6fb on 9acb1213), inside the window [0x6be, 0x7ff] mod 0x800 where its rank key sits above the
 // inverse copies' and its product key wraps below the other two terms. The three rest elements of column X then load rori
@@ -125,14 +125,14 @@ static inline FMatrix MeshAnimProduct(const FMatrix &a, const FMatrix &m)
 // element through an accessor is unknown.
 static inline float MeshOriginX(const FMatrix &m) { return m.Row[0].X; }
 
-// STAND-IN RECONSTRUCTION: the check named above MeshRestProduct; called only inside the disabled block at the
+// STAND-IN (compiler-ids): the check named above MeshRestProduct; called only inside the disabled block at the
 // end of RenderMeshCore, so it emits no code. Contents ours; the original is unknown.
 static inline void MeshCheckOrientation(const FMatrix &m)
 {
 	FMatrix	a = m * m;
 }
 
-// PRIVATE STAND-IN (operand rank; re-fitted 2026-10-15): row 1's first two terms take a float
+// STAND-IN (operand-order): row 1's first two terms take a float
 // conversion and its third product a (double) factor. No code (x87 registers; the (double) rank lever of SpawnRound), but
 // the conversion temps move the product's rank keys so position.X loads first (fld/fmul at 00549f64) and give retail's
 // mode-7 copy-out schedule (00549f45..00549fd5). With Stuart's mode-2 locals (swidth..stheight, below) the (double) sits
@@ -147,182 +147,182 @@ static inline FVector MeshHandPositionProduct(const FMatrix &m, const CFVF_GTEXP
         ((position.Y * m.Row[2].Y) + (position.Z * m.Row[2].Z)) + (position.X * m.Row[2].X));
 }
 
-// STAND-IN: 163 finite loops reuse l/layers and are completely discarded by the pinned VC6 optimizer.
+// STAND-IN (compiler-ids): 163 zero-trip loops (l<0) reuse l and are completely discarded by VC6.
 // Together they supply 163 SR values (160 before the morph block took Stuart's text, 2026-10-15: his frame block
 // numbers the vertex loop's induction temporaries three ids earlier); field numbering is controlled separately.
 // The following triangle loop reinitializes l before reading it. These are a compiler fit, not recovered source.
 // Remove only with a replacement preserving the complete section and relocations; the pre-device base misses 3 SIB bytes.
 static __forceinline void MeshNumberingLoops(SINT &l, SINT &count) {
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
-for (l=0; l<count; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
+for (l=0; l<0; l++) ;
 }
-// STAND-IN: forty named fields and seven unused sinks place the compiler symbol pools without emitted code.
-// In the pre-balanced control, eight sinks leave 22 actual differing bone bytes (22/36/26); seven leave four (4/6/8).
-// IMPORTANT: the automatic record below is deliberately uninitialized; these discarded SINT reads trigger C4700.
-// Their elimination is verified for the pinned optimizer, not a claim of defined portable C++. Automatic zero-init
-// changes three operand pairs (0/12/31); address-only sinks give 20/114/104; static zero-init gives 12/20/16.
-// Retain this explicit concession until a defined source form reproduces the complete section and references.
+// STAND-IN (compiler-ids): forty named fields and seven unused sinks behind if (0) place the compiler symbol pools
+// without emitted code or runtime execution. In the pre-balanced control, eight sinks leave 22 differing bone bytes
+// (22/36/26); seven leave four (4/6/8). Guarding the call with if (0) eliminates VC6 warning C4700 while keeping the
+// exact pinned-VC6 symbol ids. Automatic zero-init changes three operand pairs (0/12/31); address-only sinks give
+// 20/114/104; static zero-init gives 12/20/16.
+// Retain until a natural source form reproduces the complete section and relocations.
 struct RmcSymbolPad
 {
 	SINT f0, f1, f2, f3, f4, f5, f6, f7;
@@ -332,7 +332,7 @@ struct RmcSymbolPad
 	SINT f32, f33, f34, f35, f36, f37, f38, f39;
 };
 static __forceinline void ReadRmcSymbolPad(const RmcSymbolPad &r) { SINT p0=r.f0; SINT p1=r.f1; SINT p2=r.f2; SINT p3=r.f3; SINT p4=r.f4; SINT p5=r.f5; SINT p6=r.f6; p6=r.f7; p6=r.f8; p6=r.f9; p6=r.f10; p6=r.f11; p6=r.f12; p6=r.f13; p6=r.f14; p6=r.f15; p6=r.f16; p6=r.f17; p6=r.f18; p6=r.f19; p6=r.f20; p6=r.f21; p6=r.f22; p6=r.f23; p6=r.f24; p6=r.f25; p6=r.f26; p6=r.f27; p6=r.f28; p6=r.f29; p6=r.f30; p6=r.f31; p6=r.f32; p6=r.f33; p6=r.f34; p6=r.f35; p6=r.f36; p6=r.f37; p6=r.f38; p6=r.f39; }
-// STAND-IN: private FMatrix/vector product for the rest position, with one product group moved from X to Y.
+// STAND-IN (operand-order): private FMatrix/vector product for the rest position, with one product group moved from X to Y.
 // Plain ownership alone is whole-object neutral and leaves four instruction bytes (4/6/8). Adding a Y group fixes
 // that pair but adds three compiler values and disturbs later code (26/40/286). Moving X's group instead keeps
 // 3147 values and restores the entire section (0/0/0 on f2fd1503); the original spelling/ownership is unknown.
@@ -342,7 +342,7 @@ static inline FVector MeshRestPositionProduct(const FMatrix &a, const FVector &v
                    (a.Row[1].X * v.X) + (a.Row[1].Y * v.Y) + (a.Row[1].Z * v.Z),
                    (a.Row[2].X * v.X) + (a.Row[2].Y * v.Y) + (a.Row[2].Z * v.Z));
 }
-// STAND-IN: a private copy of the actual inverse operations exposes the return local for the unused Y expression.
+// STAND-IN (operand-order): a private copy of the actual inverse operations exposes the return local for the unused Y expression.
 // The plain copy is whole-object neutral; the member expression changes projection timing, not the emitted math.
 // Its interaction with the field/loop devices and rest-position grouping is part of the pinned compiler fit.
 static inline FMatrix MeshBoneInverse(const FMatrix &m)
@@ -350,7 +350,7 @@ static inline FMatrix MeshBoneInverse(const FMatrix &m)
     FMatrix r = m.Cofactors();
     r.TransposeInPlace();
     r /= m.Determinant();
-    // STAND-IN: create the Y member projection early; no value read or instruction survives.
+    // STAND-IN (compiler-ids): create the Y member projection early; no value read or instruction survives.
     (void)r.Row[0].Y;
     return r;
 }
@@ -454,7 +454,7 @@ void CMeshRenderer::RenderMeshCore(FVector pos, FMatrix *ori, CMeshPart *part, I
 				if ((b & 8) == 8)
 					time = gMeshRendererFrame;
 				CAnimMode	*ma = &part->mBaseMesh->mAnimModes[anim];
-				// STAND-IN (temporary numbering): the two brackets are no-code IL nodes that take one CSE value each.
+				// STAND-IN (compiler-ids): the two brackets are no-code IL nodes that take one CSE value each.
 				// With Stuart's morph frame block the morph blend's second element-address temporary sits two ids short of the
 				// parity that loads f first (549f64..); a burn of two value ids anywhere from the frame block's end to about id 0x1000
 				// restores it, and this is the one float expression in that window. Original spelling unknown.
@@ -481,7 +481,7 @@ void CMeshRenderer::RenderMeshCore(FVector pos, FMatrix *ori, CMeshPart *part, I
 				sheight = (float)ENGINE.GetCurrentViewportWidth();
 				twidth = (float)vb->mTexture->mWidth;
 				theight = (float)vb->mTexture->GetHeight();
-				// STAND-IN (no-code brackets): the two division brackets are IL nodes that take ids; Stuart's
+				// STAND-IN (operand-order): the two division brackets are IL nodes that take ids; Stuart's
 				// text has none. Without both 16 16 26, without either one 8 8 14 (the mode-7 copy-out and the bone loop move).
 				stwidth = (swidth / twidth);
 				stheight = (sheight / theight);
@@ -545,7 +545,7 @@ void CMeshRenderer::RenderMeshCore(FVector pos, FMatrix *ori, CMeshPart *part, I
 						vert.mV = vert.mPos.Y / 10.0f;
 					}
 
-					// STAND-IN (symbol position): one initialised dead local, no code, where our `DWORD col` stood before
+					// STAND-IN (compiler-ids): one initialised dead local, no code, where our `DWORD col` stood before
 					// the alpha computation took Stuart's text (which has no col). Without it every later front-end symbol sits one id
 					// earlier and the rest product's row-1 sum adds its terms in another order (0 4 8). Contents ours.
 					SINT	dc0 = 0;
@@ -654,7 +654,7 @@ void CMeshRenderer::RenderMeshCore(FVector pos, FMatrix *ori, CMeshPart *part, I
 	{
 		// skinned: each vertex through the bones it follows
 		D3DXMATRIX	bones[100];	// Stuart's bonemat, declared in this block (DrawMeshPart)
-		float	zero = 0;	// STAND-IN (late zero): see the morph/skinned st note at the top of this file
+		float	zero = 0;	// STAND-IN (operand-order): see the morph/skinned st note at the top of this file
 		SINT	anim = -1;
 		float	time = 0;
 		if (thing)
@@ -689,14 +689,14 @@ void CMeshRenderer::RenderMeshCore(FVector pos, FMatrix *ori, CMeshPart *part, I
 		{
 			f0 = 0;
 			f1 = 0;
-			time = 0; // Nativefallback owner; fraction remains indeterminate, no runtimeclaim.
+			time = 0; // STAND-IN (frame-layout): pinned-VC6 slot concession; local t stays uninitialized on fallback.
 			s0 = SINT(floor(0.0));
 			st = 1.0f;
 		}
 		FVector	*positions = part->mPVertices[s0];
 		floor(st);
 
-		// PRIVATE STAND-IN: palette preparation is one actual pose/inverse lifetime phase.
+		// STAND-IN (frame-layout): palette preparation is one actual pose/inverse lifetime phase.
 		// None of these local pose/inverse values is read by later GPU/CPU vertex work.
 		{
 		FMatrix	pori;
@@ -711,7 +711,7 @@ void CMeshRenderer::RenderMeshCore(FVector pos, FMatrix *ori, CMeshPart *part, I
 			FVector	rpos, apos;
 			part->mBones[i]->GetWorldTransforms(0, 0, 0, NULL, &rori, &rpos, true, false, false);
 			part->mBones[i]->GetWorldTransforms(f0, f1, t, thing, &aori, &apos, true, true, false);
-			// STAND-IN RECONSTRUCTION (disabled block; a last-resort concession for RMC and Load, as at the end of this
+			// STAND-IN (compiler-ids): disabled block; a last-resort concession for RMC and Load, as at the end of this
 			// function): it emits no code. Its names number the two orientations' fields one id apart, in this order, before the
 			// fills below would number them three apart (one statement each). The products' operand ranks read those ids: every
 			// animated term and both position products take retail's order, and the rest product all but row 1's Z element and
@@ -809,7 +809,7 @@ void CMeshRenderer::RenderMeshCore(FVector pos, FMatrix *ori, CMeshPart *part, I
 				vert.mPos.X = 0.0f;
 				vert.mPos.Y = 0.0f;
 				vert.mPos.Z = 0.0f;
-				// STAND-IN (frame classes): each arm that normalises writes its own Normalise() instead of one call
+				// STAND-IN (frame-layout): each arm that normalises writes its own Normalise() instead of one call
 				// behind a flag. The frame packer counts the references of both inline copies (the skin vertex's 70 -> 80) before C2's
 				// jump pass cross-jumps them into the single copy retail has after the three-bone arm's copy-out; that puts the 36-byte
 				// skin/viewport slot class ahead of the 16-byte hand-normal class, as in retail's frame. The weighted arm tests `any`
@@ -832,7 +832,7 @@ void CMeshRenderer::RenderMeshCore(FVector pos, FMatrix *ori, CMeshPart *part, I
 							vert.mNZ += n.z;
 						}
 						*(D3DXVECTOR3 *)&vert.mPos = D3DXVECTOR3(&vert.mPos.X) / 3.0f;
-						((FVector *)&vert.mNX)->NormaliseXYZ(); // STAND-IN: explicit-double XYZ normalization retains retail operand order; original spelling unknown.
+						((FVector *)&vert.mNX)->NormaliseXYZ(); // STAND-IN (operand-order): explicit-double XYZ normalization retains retail operand order; original spelling unknown.
 					}
 					else
 					{
@@ -865,7 +865,7 @@ void CMeshRenderer::RenderMeshCore(FVector pos, FMatrix *ori, CMeshPart *part, I
 						}
 					}
 					if (any)
-						((FVector *)&vert.mNX)->NormaliseXYZ(); // STAND-IN: explicit-double XYZ normalization retains retail operand order; original spelling unknown.
+						((FVector *)&vert.mNX)->NormaliseXYZ(); // STAND-IN (operand-order): explicit-double XYZ normalization retains retail operand order; original spelling unknown.
 					else
 					{
 						vert.mPos.X = sp.x;
@@ -918,18 +918,18 @@ void CMeshRenderer::RenderMeshCore(FVector pos, FMatrix *ori, CMeshPart *part, I
 		TRACE(str);
 	}
 
-	// STAND-IN RECONSTRUCTION (disabled block): the original authors leave disabled code in place behind if (0)
+	// STAND-IN (compiler-ids): the original authors leave disabled code in place behind if (0)
 	// (references/Onslaught DXMemBuffer.cpp:421, `if (0)//!THREADED && ...`). This block's contents are ours and unknown in
 	// the original: a debug check of the part's orientation and of each bone matrix (row lengths, row dot products, the
 	// translation). It emits no code; its declarations and the inlined check give the symbol count retail's bone products
 	// were numbered after (decisions of all 84 retail inline sites unchanged; strict FP ledger 143/143). One local fewer than
 	// before the skin loop got its second Normalise (2026-10-14): that inline expansion adds a symbol of its own.
-	// STAND-IN (symbol count): one initialised dead local, no code. It stands where the weighted arm's
+	// STAND-IN (compiler-ids): one initialised dead local, no code. It stands where the weighted arm's
 	// four locals (the volatile normal references and their product) stood before that arm took Stuart's text, and was three
 	// until Stuart's mode-2 locals supplied two symbols of their own: with the end block at five floats it keeps the bone loop's
 	// field symbols on retail's ids (0 0 0; none 6 48 45, two or three 18 30 22). Contents ours.
 	{ SINT d0 = 0; }
-	{ RmcSymbolPad pr; ReadRmcSymbolPad(pr); }
+	if (0) { RmcSymbolPad pr; ReadRmcSymbolPad(pr); }
 	LT.SRS(D3DRS_ALPHABLENDENABLE, TRUE);
 }
 
@@ -946,15 +946,11 @@ float	WrapUnit(float v);				// 004b5250 (MeshRenderer.cpp)
 float	AbsFloat(float v);				// 004b52a0
 
 // A part drawn flat on the screen, scaled so its bounding box fills it, each triangle shaded by the angle between its
-// normal and a light from (1, 1, 1). Nothing calls it (name ours).
-// STAND-IN (an explicit concession): the unreachable AdjustFrame call below
-// never executes. Taking &t preserves its address escape in VC6's intermediate representation; the call
-// is removed, while retail's otherwise-unused fraction store at 0054b8e9 remains. Forming tri from the
-// table before adding i reproduces the table load order at 0054b9ed. The full compiled section and every
-// relocation match; this is a documented reconstruction concession, not recovered original source.
-// The original operation taking t's address is unknown. With the unreachable call removed and the
-// original &part->mTriangles[i] form, the whole check yields 1904 bytes against retail's 1912, with
-// 1440 differing bytes (10 exact object annotations); this stand-in yields 11 exact annotations.
+// normal and a light from (1, 1, 1). Nothing calls it (name ours; Stuart's DrawMeshPart/RenderMeshPart2D frame block
+// supplies the af1/af2/vffrac/aframe calculation below, which naturally preserves retail's fraction store at 0054b8e9
+// without any unreachable address escape).
+// STAND-IN (scheduling): forming tri from part->mTriangles before adding i reproduces retail's table load order at
+// 0054b9ed (plain &part->mTriangles[i] swaps two loads, 9 bytes differ).
 void RenderPart2D(CMeshPart *part, IRenderableThing *thing, SINT)	// FUNCTION: 0x0054b800
 {
 	char	str[256];
@@ -977,14 +973,18 @@ void RenderPart2D(CMeshPart *part, IRenderableThing *thing, SINT)	// FUNCTION: 0
 			time = ma->mStart + time;
 			if (mc)
 				mc->AdjustFrame(part, &time);
-			(void)SINT(floor(time));
-			float	fl = (float)floor(time);
-			float	t = time - fl;
-			if (0) mc->AdjustFrame(part, &t);
-			s0 = SINT(floor(0.0));
+			SINT	vf1 = (SINT(floor(time))) % part->mNumVFrames;
+			SINT	vf2 = vf1 + 1;
+			if (vf2 > ma->mLast) vf2 = ma->mStart;
+			float	af1 = 0.f;
+			float	af2 = 0.f;
+			if (af2 < af1) af2 = float(SINT(floor(af1)) + 1);
+			float	vfwhole = floorf(time);
+			float	vffrac = time - vfwhole;
+			float	aframe = (af2 * vffrac) + (af1 * (1 - vffrac));
+			s0 = SINT(floor(aframe));
 			s1 = s0 + 1;
-			if (s1 > SINT(floor(0.0)))
-				s1 = SINT(floor(0.0));
+			if (s1 > SINT(floor(0.f))) s1 = SINT(floor(0.f));
 			s1 = s0;
 			st = 1.0f;
 		}

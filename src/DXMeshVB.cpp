@@ -536,7 +536,7 @@ HRESULT CDXMeshVB::InitDeviceObjects()	// FUNCTION: 0x0054d210
 
 //******************************************************************************************
 // Both loops index pieces[i], so the first loop's pointer is set after its guard (0054d426), as in retail.
-// STAND-IN: the second loop's delete arm re-reads the pointer under a sign test,
+// STAND-IN (control-flow): the second loop's delete arm re-reads the pointer under a sign test,
 // `if ((SINT)piece < 0) piece = pieces[i];`. C2's CSE turns it into the self-copy `piece = piece`; the test reuses the
 // null test's compare, and the copy and its branch are deleted after register allocation, so no code is emitted. At
 // allocation the arm adds two loop-2 blocks (3x2, 2x2) where loop 2's pointer IV and `this` are live without
@@ -572,7 +572,7 @@ HRESULT CDXMeshVB::DeleteDeviceObjects()	// FUNCTION: 0x0054d3f0
 		{
 			CMeshVBPiece	*piece = pieces[i];
 			if ((SINT)piece < 0)
-				piece = pieces[i];	// STAND-IN: the same pointer again (see above)
+				piece = pieces[i];	// STAND-IN (control-flow): the same pointer again (see above)
 			delete piece;
 			pieces[i] = NULL;
 		}
@@ -931,6 +931,6 @@ void CDXMeshVB::Load(CChunkReader *c, BOOL skinned)	// FUNCTION: 0x0054e160
 		}
 	}
 }
-// STAND-IN (link layout): retail's 24 unreferenced .bss bytes at the end of this object; no code in the specimen addresses them (an
+// STAND-IN (link-layout): retail's 24 unreferenced .bss bytes at the end of this object; no code in the specimen addresses them (an
 // end-stage concession, applied 2026-10-16; sized from the data-event alignment measurement).
 char gLinkBss_DXMeshVB[24] = { 0 };

@@ -1,7 +1,7 @@
 // PCMusic.cpp: the PC's music device (not in Stuart's release; rebuilt from the retail object, 005151b0..005154a8).
 
 #include "common.h"
-class CPCMusic;class CMusicMenu;	// STAND-IN (end-stage RTTI order): retail's ??_R4 order implies these type records were created in this order (an unidentified header mention); found by an RTTI-order search
+class CPCMusic;class CMusicMenu;	// STAND-IN (rtti-order): retail's ??_R4 order implies these type records were created in this order (an unidentified header mention); found by an RTTI-order search
 #include "music.h"
 #include "Platform.h"
 #include "mathsconst.h"		// FUNCTION: 0x005151d0 init:ZERO_FVECTOR
@@ -68,6 +68,6 @@ void CPCMusic::DeviceAddDirectoryExtsToPlaylist(char *dir,char *ext)	// FUNCTION
 	}
 	FindClose(h);
 }
-// STAND-IN (link layout): retail's 1488 unreferenced .bss bytes at the end of this object; no code in the specimen addresses them (an
+// STAND-IN (link-layout): retail's 1488 unreferenced .bss bytes at the end of this object; no code in the specimen addresses them (an
 // end-stage concession, applied 2026-10-16; sized from the data-event alignment measurement).
 char gLinkBss_PCMusic[1488] = { 0 };

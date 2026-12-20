@@ -17,7 +17,12 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 PORT = ROOT / "port"
-MODULE = PORT / "game/ce_playunit.cpp"
+MODULE = PORT / "game/ce_playunit_weapons.cpp"
+PLAYUNIT_FILES = ("ce_playunit_weapons.cpp", "ce_playunit_drive.cpp", "ce_playunit.cpp", "ce_playunit_camera.cpp", "ce_playunit_render.cpp")
+
+
+def read_playunit():
+    return "\n".join((PORT / "game" / n).read_text() for n in PLAYUNIT_FILES)
 BEGIN = "// ---- free fire (begin)"
 END = "// ---- free fire (end)"
 
@@ -209,6 +214,7 @@ static CePlayUnitCameraRig gUnitViewRig = {};
 static bool gUnitViewMade = false;
 static float gUnitViewAimStart = 0.f;
 static CePlayUnitCameraPose gUnitViewLastPose = {};
+static void TestRecordReticle(const float *, bool) {}
 @REGION@
 static int failed = 0, checks = 0;
 static void check(bool ok, const char *name) { ++checks; if (!ok) { ++failed; std::printf("FAIL %s\n", name); } }
@@ -368,7 +374,7 @@ class FreeFire(unittest.TestCase):
         cls.tmp = tempfile.TemporaryDirectory(dir=parent)
         cls.scratch = Path(cls.tmp.name)
         cls.region = production_region()
-        cls.module = MODULE.read_text()
+        cls.module = read_playunit()
 
     @classmethod
     def tearDownClass(cls):
@@ -452,7 +458,7 @@ class FreeFire(unittest.TestCase):
             self.assertEqual(region.count(call), 1, f"{call} is made once in the region")
         self.assertEqual(code.count("WeaponUnknown509140("), 1, "the module calls the weapon's aim in one place")
         self.assertEqual(code.count("->Unknown86()"), 1)
-        for banned in ("mAI", "mTarget", "FloatRandom", "rand(", "GetTargetablePos", "Unknown3()", "Unknown4fb840"):
+        for banned in ("mAI", "mTarget", "FloatRandom", "rand(", "GetTargetablePos", "FireAtTarget()", "SelectWeaponForTarget"):
             self.assertNotIn(banned, region, f"free fire touches {banned}")
         # the held input and the gate stand in the tick that calls the region
         tick = code[code.index("void FireTick("):code.index("void Drive(")]
@@ -463,7 +469,7 @@ class FreeFire(unittest.TestCase):
         self.assertEqual(drive.count("FireTick(u, in.fire);"), 1, "the held input of this tick is what the fire tick is given")
         self.assertEqual(code.count("FireTick("), 2, "one definition, one call")
         # the stock handler stays as the fallback, only for a held fire the free path did not take
-        self.assertIn("u->mAI->CUnitAI::Unknown3();", tick)
+        self.assertIn("u->mAI->CUnitAI::FireAtTarget();", tick)
         self.assertRegex(tick, r"return;\n\t}\n\tif \(held && u->mAI\)")
 
     def test_the_test_only_control_is_compiled_out_of_shipped_builds(self):

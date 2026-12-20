@@ -16,11 +16,11 @@
 // FUNCTION: 0x004d20f0 init:ID_FMATRIX
 
 //******************************************************************************************
-void CPlaneAI::Unknown9(CEvent *event)	// FUNCTION: 0x004d21c0
+void CPlaneAI::Fight(CEvent *event)	// FUNCTION: 0x004d21c0
 {
 	if (mForUnit->IsDying())
 		return;
-	Unknown3();
+	FireAtTarget();
 
 	CPlayer			*player;
 	CBattleEngine	*be;
@@ -53,7 +53,7 @@ void CPlaneAI::Unknown9(CEvent *event)	// FUNCTION: 0x004d21c0
 				mUnknown60 = 0;
 			}
 			else
-				band = mForUnit->Unknown4fb670(mTarget.ToRead());
+				band = mForUnit->CompareTargetRange(mTarget.ToRead());
 		}
 		else
 		{
@@ -79,7 +79,7 @@ void CPlaneAI::Unknown9(CEvent *event)	// FUNCTION: 0x004d21c0
 	{
 		((CPlane *)mForUnit)->CloseWings();
 		mUnknown60 = 0;
-		if (Unknown5())
+		if (StartFollowingWaypoints())
 			return;
 		if (!mForUnit->GetUnitDataUnknown120())
 			mForUnit->Stop();
@@ -92,7 +92,7 @@ void CPlaneAI::Unknown9(CEvent *event)	// FUNCTION: 0x004d21c0
 // one (/OPT:ICF) and the annotation names the survivor.
 
 // FUNCTION: 0x004164b0
-void CPlaneAI::Unknown8(CEvent *event)
+void CPlaneAI::FollowWaypoints(CEvent *event)
 {
 	if (mWaypoint.ToRead())
 	{
@@ -102,10 +102,10 @@ void CPlaneAI::Unknown8(CEvent *event)
 			FVector	d = mWaypoint->GetPos() - mForUnit->GetPos();
 			if (d.MagnitudeXY() < 4.0f)
 				mWaypoint = ((CWaypoint *)mWaypoint.ToRead())->mNext.ToRead();
-			Unknown3();
+			FireAtTarget();
 		}
 		EVENT_MANAGER.AddEvent(3001, this, EVENT_MANAGER.GetTime() + 1.0f, START_OF_FRAME, NULL, (CScheduledEvent *)event);
 	}
 	else
-		Unknown6();
+		StartFighting();
 }

@@ -88,29 +88,20 @@ def main():
     try:
         source_dir = out / "source"
         source_dir.mkdir()
-        for name in FILES:
-            (source_dir / name).write_bytes(mirror_text(args.source_root, name))
-        before = None
-        for patch in sorted((args.source_root / "port/patches").glob("*.patch")):
-            if patch.name == CORRECTION:
-                before = {name: (source_dir / name).read_text(encoding="latin-1") for name in FILES}
-            raw = patch.read_bytes()
-            sections = [s for s in re.split(br"(?=^--- a/)", raw, flags=re.M)
-                        if any(s.startswith(f"--- a/{n}\n+++ b/{n}\n".encode()) for n in FILES)]
-            if not sections:
-                continue
-            proc = subprocess.run(["patch", "--batch", "--forward", "--fuzz=0", "-p1", "-d", str(source_dir), "-r", "-"],
-                                  input=b"".join(sections), capture_output=True, timeout=10)
-            receipt["patches"].append({"name": patch.name, "sha256": sha(raw), "exit": proc.returncode,
-                                       "output": (proc.stdout + proc.stderr).decode(errors="replace")})
-            if proc.returncode:
-                raise RuntimeError(f"patch failed: {patch.name}")
-        if before is None:
-            raise RuntimeError("correction absent: cannot create the required old-source negative control")
-        after = {name: (source_dir / name).read_text(encoding="latin-1") for name in FILES}
-        # The text a public build compiles: the close-handling callers do not depend on the network, whose hooks are out (build.network_view).
-        before = {name: build.network_view(text, off=True) for name, text in before.items()}
-        after = {name: build.network_view(text, off=True) for name, text in after.items()}
+        receipt["overlays"] = build.overlay_file_sha256(FILES, root=args.source_root)
+        after = build.patched_text(FILES, network=False, root=args.source_root)
+        for name, text in after.items():
+            (source_dir / name).write_text(text, encoding="latin-1")
+        before = dict(after)
+        before["game.cpp"] = build.patched_text(["game.cpp"], skip=("0060",), network=False, root=args.source_root)["game.cpp"]
+        fmv = before["DXFMV.cpp"]
+        for old_line in (
+            "\tif (PortCeQuitRequested()) return TRUE;\n",
+            "\t\tif (PortCeQuitRequested()) { mQuit = TRUE; break; }\n",
+        ):
+            assert fmv.count(old_line) == 1, f"expected 0060 hook in DXFMV.cpp: {old_line!r}"
+            fmv = fmv.replace(old_line, "", 1)
+        before["DXFMV.cpp"] = fmv
         ce = (args.source_root / "port/platform/common/ce.cpp").read_text()
         driver_path = args.source_root / "port/tools/tests/close_caller_driver.cpp"
         driver_text = driver_path.read_text()

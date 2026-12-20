@@ -1,4 +1,4 @@
-// STAND-IN: private mesh-only copy of the reconstructed maths layer.
+// STAND-IN (operand-order): private mesh-only copy of the reconstructed maths layer.
 // Original BEA maths.h was not supplied. The two private products below are
 // revisitable compiler-shape concessions for CMesh::Load 004a5b70, not recovered
 // original source and not a portable floating-point equivalence claim.
@@ -72,7 +72,7 @@ public:
 	// Unbracketed. Brackets are IL tuples that move scheduling regions (see MakeRotationF): on the first two terms they
 	// matched MakeFromDirection 0049e4b0 until Normalise's terms were bracketed, after which they cost CFallingTree's
 	// constructor 004f5f60; a bracket on the third term changes the out-of-line copy 00411a60.
-// STAND-IN for DropshipGuide 00448930 only: its actual forward receiver is const,
+// STAND-IN (scheduling) for DropshipGuide 00448930 only: its actual forward receiver is const,
 // while its side receiver is mutable. These copied cross operations and scalar-field
 // groups reproduce the different retail operand load orders without reassociation,
 // added emitted operations or layout changes. Original overload ownership and spelling
@@ -108,7 +108,7 @@ public:
 #endif
 	float	MagnitudeXY() const { return sqrtf((X * X) + (Y * Y)); }	// the bracketed terms are an FPU value barrier: the faddp stays before a following integer test
 #ifdef MCMECH_CPP
-	// PRIVATE STAND-IN (CMCMech::UpdateBone 00499e30, leg step distance): MagnitudeXY with only Y*Y bracketed, so the
+	// STAND-IN (operand-order) [CMCMech::UpdateBone 00499e30, leg step distance]: MagnitudeXY with only Y*Y bracketed, so the
 	// X square's faddp has no no-code node before it (0049aa4c). Same operations; a separate member because MagnitudeXY's
 	// own body is what fourteen other matched functions need. Original spelling unknown.
 	float	MagnitudeXYLate() const { return sqrtf(X * X + (Y * Y)); }
@@ -178,7 +178,7 @@ public:
 	// trig values: when two angles are the same constant (CFEPGoodies::Render's MakeRotationF(0, 0, 0) and
 	// (0, 0.5f, 0), 0045ee05 and 0045ef36) the optimizer merges the equal cosf/sinf values and drops their brackets
 	// with them, while the rows' brackets stay. The spelling is a reproduction of retail's tuple count, not retail's
-	// text. Stand-in by a ruling of October 2: Stuart's GPL release has no maths.h,
+	// text. STAND-IN (operand-order): tuple-count brackets (Stuart's GPL release has no maths.h,
 	// so this body's text is lost, and bracket fitting stays confined to it. Without the brackets 18 matches go, and with
 	// every triple or double bracket reduced to one level 17 (all but 004060b0): the exact tuple count is load-bearing
 	// (natural-form review 2026-10-15: 004011e0 00404210 004060b0 00410c50 00413360 00419b00 004250f0 004505b0 0045cde0
@@ -301,7 +301,7 @@ public:
 							   Row[2].X * m.Row[0].Y + Row[2].Y * m.Row[1].Y + Row[2].Z * m.Row[2].Y,
 							   Row[2].X * m.Row[0].Z + Row[2].Y * m.Row[1].Z + Row[2].Z * m.Row[2].Z));
 	}
-	// STAND-IN: two consumed-sum groups couple late bookkeeping to the input promotions.
+	// STAND-IN (operand-order): two consumed-sum groups couple late bookkeeping to the input promotions.
 	// On committed 23ae0697, removing ONLY the Row0.Y group or ONLY the Row0.Z
 	// group gives 266 differing Load bytes and loses 11 main-reference FP trees
 	// (frame 0x83c and all 38 prior mesh matches retained). Removing BOTH gives
@@ -320,7 +320,7 @@ public:
 							   Row[2].X * m.Row[0].Y + Row[2].Y * m.Row[1].Y + Row[2].Z * m.Row[2].Y,
 							   Row[2].X * m.Row[0].Z + Row[2].Y * m.Row[1].Z + Row[2].Z * m.Row[2].Z));
 	}
-	// STAND-IN: private second-product copy with four explicit input promotions.
+	// STAND-IN (operand-order): private second-product copy with four explicit input promotions.
 	// Each (double) is a separate concession; original spelling is unknown.
 	// Single-removal costs on committed 23ae0697, retaining the other three
 	// casts and both third-product groups (notation: input -> output column):

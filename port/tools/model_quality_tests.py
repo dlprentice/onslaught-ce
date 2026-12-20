@@ -100,11 +100,15 @@ class Policy(unittest.TestCase):
         self.passed("diagnostics", env={"BEA_PORT_MODEL_QUALITY_LOG": "1"})
 
     def test_patch_splits_units_and_trees_cleanly(self):
-        patch = (ROOT / "port/patches/0208-ce-full-models.patch").read_text()
-        rtmesh = patch.split("--- a/rtmesh.cpp\n", 1)[1].split("--- a/RTTree.cpp\n", 1)[0]
-        rttree = patch.split("--- a/RTTree.cpp\n", 1)[1].split("--- a/gcgamut.cpp\n", 1)[0]
-        gamut = patch.split("--- a/gcgamut.cpp\n", 1)[1].split("--- a/DXTrees.cpp\n", 1)[0]
-        dxtrees = patch.split("--- a/DXTrees.cpp\n", 1)[1].split("--- a/game.cpp\n", 1)[0]
+        sys.path.insert(0, str(ROOT / "port"))
+        import build
+        by_file = {}
+        for rel, _, port_lines, _, _ in build.overlay_blocks("0208"):
+            by_file[rel] = by_file.get(rel, "") + "".join(port_lines)
+        rtmesh = by_file["rtmesh.cpp"]
+        rttree = by_file["RTTree.cpp"]
+        gamut = by_file["gcgamut.cpp"]
+        dxtrees = by_file["DXTrees.cpp"]
         self.assertIn("CeUnitModelsQualityEnabled()", rtmesh)
         self.assertIn("!gMirrorPass && CeUnitModelsQualityEnabled()", rtmesh)
         self.assertNotIn("CeTreeModelsQualityEnabled()", rtmesh)
@@ -321,8 +325,10 @@ int main() {
         # Compile the actual overlay predicate against authored Boolean inputs.
         # This caught a native failure: treating the original early-return guard
         # as a draw guard removed every tree in Full models mode.
-        patch = (ROOT / "port/patches/0208-ce-full-models.patch").read_text()
-        section = patch.split("--- a/RTTree.cpp\n", 1)[1].split("--- a/gcgamut.cpp\n", 1)[0]
+        sys.path.insert(0, str(ROOT / "port"))
+        import build
+        diff = build.overlay_diff_text("0208")
+        section = diff.split("--- a/RTTree.cpp\n", 1)[1].split("--- a/", 1)[0]
         before, after = [], []
         lines = section.splitlines()
         for i, line in enumerate(lines):
@@ -333,7 +339,8 @@ int main() {
                 before.append(match[2])
             elif "CeTreeModelsQualityEnabled" in match[2]:
                 after.append(match[2])
-                self.assertEqual(lines[i+1].strip(), "return;")
+                rttree_full = build.patched_text(["RTTree.cpp"])["RTTree.cpp"]
+                self.assertIn(f"if ({match[2]})\n\t\treturn;", rttree_full)
         self.assertEqual(len(before), 1)
         self.assertEqual(len(after), 1)
         original, current = before[0], after[0]

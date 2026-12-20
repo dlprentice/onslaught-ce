@@ -193,7 +193,7 @@ void CTree::Hit(CThing *other_thing, CCollisionReport *report)	// FUNCTION: 0x00
 }
 
 //******************************************************************************************
-// STAND-IN (address form; labelled 2026-10-15, UpdateFallingTree is a near miss: relocations only). The falling
+// STAND-IN (scheduling). The falling
 // tree's direction, as a reference. Retail forms its address once and reads both components through it
 // (add eax,0xc; fld [eax]; fld [eax+4], 004f6d6e..): a reference whose definition contains the load of mFalling stays a
 // variable, where one built from GetFalling()'s result folds into displacements ([eax+0xc], [eax+0x10]). Name ours.
@@ -204,7 +204,7 @@ static inline FVector &FallingDir(CTree *t)
 }
 
 //******************************************************************************************
-// STAND-IN (inline budget; labelled 2026-10-15): stands in for the depth of the falling tree's turn: retail
+// STAND-IN (inline-budget): stands in for the depth of the falling tree's turn: retail
 // calls FMatrix::operator* out of line here (0040d320), which a top-level expansion never does (48 statements of padding before it leave it inline). It reads the member at
 // each use, as retail does: the product's argument comes from the pointer loaded for the angle block (004f6e2b), and the
 // destination is loaded again after the call (004f6f48); a CFallingTree parameter would be one variable live across the

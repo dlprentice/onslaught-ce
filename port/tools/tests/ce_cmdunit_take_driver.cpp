@@ -11,7 +11,7 @@ static int releases=0,selectionChecks=0;
 struct CUnit{CSquad squad;int GetThingNumber(){return 7;}CSquad* GetSquad(){return &squad;}int GetAIState(){return owned?3:9;}};
 static CPlayer player;static CBattleEngine engine;static CCONTROLLER controller;static CUnit actor;
 static bool gPathDrive=false,gDriveGuide=false,gOnFoot=false,gFootNormalSquad=false,gDeliveryAssigned=false,gRelaxedAssigned=false,gFootFirstPerson=false;
-static void* gFootRenderedView=nullptr;static int gFireState=0,gLastNotedState=0,gThing=0,gPrevAI=0;
+static void* gFootRenderedView=nullptr;static float gChildMissileNextFireTime=0.f;static int gFireState=0,gLastNotedState=0,gThing=0,gPrevAI=0;
 static uint32_t gUnitHandle=0;
 static uint32_t CeEntityHandleFor(const CUnit* u){return u?1u:0u;}
 static CUnit* gUnit=nullptr;static CSquad* gPreviousSquad=nullptr;static const int* gLaw=nullptr;

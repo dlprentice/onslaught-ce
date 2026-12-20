@@ -161,7 +161,7 @@ static inline SINT FindToken(char *name)
 // label's reference list from its head: the first plain jump is the anchor, and each later jump with the same tail
 // moves into it (after one merge of more than 20 bytes, any length). The list is built by prepending each jump as it is
 // made (0x107038d5), and the IL reader makes the returns' jumps in source order, so the last return made anchors.
-// STAND-IN (cross-jump order): the int and name-fixup cases return through `goto ok` and
+// STAND-IN (scheduling): the int and name-fixup cases return through `goto ok` and
 // `goto nf` to returns after the switch, which makes their jumps to the exit the newest two: int's heads the list and
 // name-fixup's comes before the float-reference case's. Patched-C2 permutations of the exit list measured the rule: int
 // first and name-fixup directly before the float-reference case give 0/0/0 ([int, name-fixup, float-ref, string,
@@ -450,6 +450,6 @@ void CTokenArchive::WriteFloatRef(SINT token, CFloatRef *ref)	// FUNCTION: 0x004
 	else
 		sprintf(line, "%s %f NONE\r\n", GetTokenName(token), ref->mValue);
 }
-// STAND-IN (link layout): retail's 8200 unreferenced .bss bytes at the end of this object; no code in the specimen addresses them (an
+// STAND-IN (link-layout): retail's 8200 unreferenced .bss bytes at the end of this object; no code in the specimen addresses them (an
 // end-stage concession, applied 2026-10-16; sized from the data-event alignment measurement).
 char gLinkBss_TokenArchive[8200] = { 0 };

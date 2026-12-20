@@ -98,7 +98,7 @@ static inline void	RangeColour(CPDColourRange *cr, float f, CParticle *p, UBYTE 
 	}
 }
 
-// STAND-IN (frame slots, see RenderSprites): RangeColour for RenderSprites' two calls, with t declared once for both
+// STAND-IN (frame-layout): RangeColour for RenderSprites' two calls, with t declared once for both
 // transition halves. Each expansion's two t's are then one symbol that C2's stack packer (0x1074b617) counts at 12
 // references, ahead of g's 7, so b and the t's share a slot and g shares the u's, as in retail (frame slot 0x18: the
 // second call's f, the t's and b, 004c64fd, 004c652d, 004c6809, 004c6abc; slot 0x1c: the u's and g, 004c6540,
@@ -146,7 +146,7 @@ static inline void	SpriteRangeColour(CPDColourRange *cr, float f, CParticle *p, 
 
 
 // The particle's frame of an animated texture: its corners in the table of frame corners.
-// STAND-IN (inline budget): see RenderSprites. The block is written as a helper, which moves its own size out of the
+// STAND-IN (inline-budget): see RenderSprites. The block is written as a helper, which moves its own size out of the
 // function and into one inline expansion.
 static inline void	SetFrameUVs(CPDSimpleSprite *pd, CParticle *p)
 {
@@ -157,7 +157,7 @@ static inline void	SetFrameUVs(CPDSimpleSprite *pd, CParticle *p)
 	p->mV1 = uv[3];
 }
 
-// STAND-IN (spellings, see RenderSprites): file-local readers of the drawing's matrices, reached through static_cast
+// STAND-IN (operand-order): file-local readers of the drawing's matrices, reached through static_cast
 // as CCylinder's FOrderVector and CWeapon::SpawnRound's FSpawnOri are. They add no member and compute what maths.h's
 // operators compute.
 // - ColumnX: the X column with the constructor's arguments read straight from the matrix. maths.h's GetColumnX
@@ -193,7 +193,7 @@ struct FSpriteMatrix : public FMatrix
 };
 #define SPRITE_MATRIX(m)	static_cast<const FSpriteMatrix &>(m)
 
-// STAND-IN (ids), see RenderSprites: case 2's particle orientation passes through 16 chained reference copies. Each
+// STAND-IN (compiler-ids), see RenderSprites: case 2's particle orientation passes through 16 chained reference copies. Each
 // copy is consumed by the next and the last is returned, so it emits no code; each takes one inline-time symbol id
 // (forced inlining spends no inline budget). FMatrix::operator*'s matrix parameter then takes the fresh id 0x6f7
 // where it took the recycled 0x40c (C2's id log, an id simulator): m.Row[0].X is read through that symbol (the
@@ -209,7 +209,7 @@ static __forceinline const FMatrix	&OriIds(const FMatrix &m)
 	return c15;
 }
 
-// STAND-IN (spelling, see RenderSprites): the visibility test's squared distance with Y's and Z's squares in
+// STAND-IN (operand-order): the visibility test's squared distance with Y's and Z's squares in
 // parentheses and X's bare. Retail adds Z's and Y's squares first and X's last (004c5ff3..004c6005); maths.h's
 // MagnitudeSq, all three in parentheses, orders them X, Z, Y by the products' rank keys. The parentheses are no-code
 // tuples; with FSpriteMatrix::ColumnY's pair they keep maths.h's count, which numbers the later common-subexpression
@@ -223,7 +223,7 @@ struct FSpriteVector : public FVector
 	float	MagnitudeSqXZ() const { return (X * X) + Y * Y + (Z * Z); }
 };
 
-// STAND-IN (ids), see RenderSprites: the frame number passes through 142 chained integer copies. Each copy is consumed
+// STAND-IN (compiler-ids), see RenderSprites: the frame number passes through 142 chained integer copies. Each copy is consumed
 // by the next and the last is returned, so it emits no code; each takes one inline-time symbol id, and forced inlining
 // spends no inline budget.
 static __forceinline SINT	FrameIds(SINT x)
@@ -265,24 +265,24 @@ static __forceinline SINT	FrameIds(SINT x)
 // columns through accessors and negate them: retail calls both constructors of each axis (004c6d93..
 // 004c6f45). Case 2's one call per axis (004c70fc, 004c716a, 004c71d4) is a nested constructor, so the else arm's
 // FVector(0, 0, -1.f) (004c71ed..004c7205) and case 3's constants stay top-level sites that a falling budget expands.
-// STAND-IN (spellings): the up and X columns, case 2's scaled columns and the drawn position's matrix product go
+// STAND-IN (operand-order): the up and X columns, case 2's scaled columns and the drawn position's matrix product go
 // through FSpriteMatrix above (what each reproduces is listed there).
-// STAND-IN (ids): case 2's particle orientation goes through OriIds above (16 consumed reference copies), which gives
+// STAND-IN (compiler-ids): case 2's particle orientation goes through OriIds above (16 consumed reference copies), which gives
 // maths.h's matrix product retail's term order without a scheduler node.
-// STAND-IN (inline budget): the animated frame's corners go through SetFrameUVs above. Retail's one-level reads (the
+// STAND-IN (inline-budget): the animated frame's corners go through SetFrameUVs above. Retail's one-level reads (the
 // back vector, case 2's columns) inline fewer and smaller sites before case 2's matrix product, and the budget left at
 // case 3's constants must stay between 47 and 93; the helper moves the block's size into one expansion, and invlife's
 // if/else then fits (alpha's and x's conditional expressions emit the same code as if/else).
-// STAND-IN (ids): FrameIds above, 142 consumed integer copies of the frame number. The field symbols the global
+// STAND-IN (compiler-ids): FrameIds above, 142 consumed integer copies of the frame number. The field symbols the global
 // optimizer folds late (pass 6 for arguments, 9 for this) number from a counter shared with the earlier symbols:
 // retail's facing normal multiplies forori's terms first (004c6843..004c69d5) because its matrix's fields are
 // numbered from 0x800 up (wrapped keys below forori's), and the copies put them there (the 27 products of that block
 // and the drawn position's and case 1's sums follow; 138..146 copies keep the other blocks).
-// STAND-IN (spelling): the visibility test's squared distance goes through FSpriteVector above, and its r * r is in
+// STAND-IN (operand-order): the visibility test's squared distance goes through FSpriteVector above, and its r * r is in
 // parentheses: the no-code tuple waits for the multiply and takes the idle cycle after Y's square, so the reload of
 // this fills the one after X's square (004c6001), as in retail. The 2D size's squared distance gives the tuple back
 // (FSpriteVector::MagnitudeSqXZ).
-// STAND-IN (frame slots): the colour comes from SpriteRangeColour above, RangeColour with one t for both transition
+// STAND-IN (frame-layout): the colour comes from SpriteRangeColour above, RangeColour with one t for both transition
 // halves. The stack packer takes its symbols by size, then by counted references: with each expansion's two t's one
 // symbol (12 references) the t's come before g (7) and start the class that the second call's f and b join, and g
 // then starts the class that the u's join, as retail keeps them (b and the t's at 0x18, g and the u's at 0x1c). With
@@ -297,8 +297,8 @@ void	CPDSimpleSprite::RenderSprites(bool a)	// FUNCTION: 0x004c5d50
 
 	FVector	campos = ENGINE.GetCamera()->GetPos();
 	FMatrix	cori = ENGINE.GetCamera()->GetOrientation();
-	FVector	up = SPRITE_MATRIX(cori).ColumnY();	// STAND-IN
-	SINT	frame = FrameIds(PARTICLE_MANAGER.mFrame & 15);	// STAND-IN (ids)
+	FVector	up = SPRITE_MATRIX(cori).ColumnY();	// STAND-IN (operand-order)
+	SINT	frame = FrameIds(PARTICLE_MANAGER.mFrame & 15);	// STAND-IN (compiler-ids)
 	SINT	visflag = ENGINE.mCurrentViewpoint ? 0x20 : 0x10;
 	SINT	testflag = ENGINE.mCurrentViewpoint ? 0x80 : 0x40;
 	float	invlife;
@@ -335,7 +335,7 @@ void	CPDSimpleSprite::RenderSprites(bool a)	// FUNCTION: 0x004c5d50
 					pos += forpos;
 				FVector	d = campos - pos;
 				float	r = p->mRadius;
-				if (((r * r) / static_cast<const FSpriteVector &>(d).MagnitudeSq() > 9.7656248e-6f) || m2D)	// STAND-IN
+				if (((r * r) / static_cast<const FSpriteVector &>(d).MagnitudeSq() > 9.7656248e-6f) || m2D)	// STAND-IN (operand-order)
 				{
 					p->mUnknown7E |= visflag;
 					vis = 1;
@@ -356,7 +356,7 @@ void	CPDSimpleSprite::RenderSprites(bool a)	// FUNCTION: 0x004c5d50
 			if (m2D)
 			{
 				FVector	d = campos - p->mPos;
-				float	dd = static_cast<const FSpriteVector &>(d).MagnitudeSqXZ();	// STAND-IN
+				float	dd = static_cast<const FSpriteVector &>(d).MagnitudeSqXZ();	// STAND-IN (operand-order)
 				if (dd > 1.f)
 					p->mRenderRadius = (float)sqrt(dd) * radius;
 			}
@@ -365,12 +365,12 @@ void	CPDSimpleSprite::RenderSprites(bool a)	// FUNCTION: 0x004c5d50
 			if (f)
 			{
 				if (hasori)
-					p->mRenderPos = SPRITE_MATRIX(forori).MulRP(p->mRenderPos);	// STAND-IN
+					p->mRenderPos = SPRITE_MATRIX(forori).MulRP(p->mRenderPos);	// STAND-IN (operand-order)
 				p->mRenderPos += forpos;
 			}
 
 			if (mAnimType)
-				SetFrameUVs(this, p);	// STAND-IN (inline budget)
+				SetFrameUVs(this, p);	// STAND-IN (inline-budget)
 
 			// the colour, by age
 			UBYTE	cr, cg, cb;
@@ -379,9 +379,9 @@ void	CPDSimpleSprite::RenderSprites(bool a)	// FUNCTION: 0x004c5d50
 			if (range)
 			{
 				if (mLife == 0)
-					SpriteRangeColour(range, 1.f, p, cr, cg, cb);	// STAND-IN (frame slots)
+					SpriteRangeColour(range, 1.f, p, cr, cg, cb);	// STAND-IN (frame-layout)
 				else
-					SpriteRangeColour(range, (mLife - p->mLife) * invlife, p, cr, cg, cb);	// STAND-IN (frame slots)
+					SpriteRangeColour(range, (mLife - p->mLife) * invlife, p, cr, cg, cb);	// STAND-IN (frame-layout)
 				r = cr;
 				g = cg;
 				b = cb;
@@ -455,12 +455,12 @@ void	CPDSimpleSprite::RenderSprites(bool a)	// FUNCTION: 0x004c5d50
 				if (hasori)
 				{
 					FMatrix	ori = forori * p->mOrientation;
-					p->mAxisX = -SPRITE_MATRIX(ori).ColumnX();	// STAND-IN
+					p->mAxisX = -SPRITE_MATRIX(ori).ColumnX();	// STAND-IN (operand-order)
 					p->mAxisY = -ori.GetColumnY();
 				}
 				else
 				{
-					p->mAxisX = -SPRITE_MATRIX(p->mOrientation).ColumnX();	// STAND-IN
+					p->mAxisX = -SPRITE_MATRIX(p->mOrientation).ColumnX();	// STAND-IN (operand-order)
 					p->mAxisY = -p->mOrientation.GetColumnY();
 				}
 				break;
@@ -468,13 +468,13 @@ void	CPDSimpleSprite::RenderSprites(bool a)	// FUNCTION: 0x004c5d50
 			case 2:		// its X, and its Z down
 				if (hasori)
 				{
-					FMatrix	ori = forori * OriIds(p->mOrientation);	// STAND-IN (ids)
-					p->mAxisX = SPRITE_MATRIX(ori).ScaledColumnX(-1.f);	// STAND-IN
-					p->mAxisY = SPRITE_MATRIX(ori).ScaledColumnZ(-1.f);	// STAND-IN
+					FMatrix	ori = forori * OriIds(p->mOrientation);	// STAND-IN (compiler-ids)
+					p->mAxisX = SPRITE_MATRIX(ori).ScaledColumnX(-1.f);	// STAND-IN (operand-order)
+					p->mAxisY = SPRITE_MATRIX(ori).ScaledColumnZ(-1.f);	// STAND-IN (operand-order)
 				}
 				else
 				{
-					p->mAxisX = SPRITE_MATRIX(p->mOrientation).ScaledColumnX(-1.f);	// STAND-IN
+					p->mAxisX = SPRITE_MATRIX(p->mOrientation).ScaledColumnX(-1.f);	// STAND-IN (operand-order)
 					p->mAxisY = p->mOrientation * FVector(0, 0, -1.f);
 				}
 				break;
@@ -908,7 +908,7 @@ void	CPDMesh::Unknown11(CParticle *p)	// FUNCTION: 0x004c8ce0
 // CPDPMesh (the procedural mesh particle): a self-contained block.
 
 // A fraction a / b (name ours).
-// STAND-IN (entering main only with a complete match). Plain form: LifeColour's second half
+// STAND-IN (frame-layout). Plain form: LifeColour's second half
 // divides in place (`float d = (f - ...) / (1.f - ...);`). Effect: the helper's expansion adds ids before the frame of
 // reference product, which the life fraction's three stores (see Unknown11) otherwise shift: without it six of the
 // product's sums take other orders (anchored 31). Original: unknown. Replace it when a form that gives life its
@@ -925,7 +925,7 @@ static inline float Frac(float a, float b)
 // t is declared once for both transition halves, as in the mesh rows' colour (MeshRangeColour): one symbol, which the
 // stack packer places in retail's slot 0 class with the life fraction (its stores 004c9147, 004c9220;
 // 2026-10-10).
-// STAND-IN (entering main only with a complete match). Plain form: `t = (f - ...) / (1.f - ...)`
+// STAND-IN (compiler-ids). Plain form: `t = (f - ...) / (1.f - ...)`
 // with no d. Effect: d is a copy consumed by t, so the expansion keeps the three locals the separate t's gave it, and
 // the FoR product's inline symbols keep their ids: without d the product's sum at 004c964b takes its terms in another
 // order (one tree lost, anchored 10). Original: unknown (another symbol may have held the count). Replace it when a
@@ -1010,7 +1010,7 @@ static inline void	MeshRangeColour(CPDColourRange *cr, float f, CParticle *p, UB
 }
 
 // The ripple test's check of the effect name's initials (name ours).
-// STAND-IN (inline budget, entering main only with a complete match). Plain form: the checks
+// STAND-IN (inline-budget). Plain form: the checks
 // written out in the sphere's && chain. Effect: the helper's expansion (49 units) spends inline budget before the
 // sphere's ori * FVector(w) and takes the checks out of Unknown11's own size; with the sphere's ring point through
 // w.Set (44 units), that pays for the life fraction's three stores: the M*V site has 194 left of 186..232 (365 without
@@ -1023,7 +1023,7 @@ static inline bool IsBlastInitials(const CParticleDescriptor *pd)
 }
 
 // A point count divided for distance, never under 4 (name ours). Open question: the source's real helpers.
-// STAND-IN (inline budget; labelled 2026-10-15): FewerPoints, ModColour and AddGrid below are helpers whose
+// STAND-IN (inline-budget): FewerPoints, ModColour and AddGrid below are helpers whose
 // role is the budget. Written out in place: FewerPoints score 220/1272/6196 (and 00406d50 lost), ModColour
 // 86/630/5755, AddGrid 159/797/5836 (and 00406d50 lost). Replace them when the budget comes out right without them.
 // The inline budget (inline logger, 2026-10-10): the sphere's `ori * FVector(w)` (186 units) must expand with
@@ -1139,7 +1139,7 @@ void	CPDPMesh::Unknown11(CParticle *p)	// FUNCTION: 0x004c9000
 	CPDColourRange	*cr = (CPDColourRange *)mColourRange2;
 	if (cr)
 	{
-		// STAND-IN (entering main only with a complete match). Plain form: `float life =
+		// STAND-IN (operand-order). Plain form: `float life =
 		// (mLife - p->mLife) / mLife;`. Effect: the store is written in three identical arms, which C2 merges after
 		// register allocation (0x10758522); the tests branch on the flags of the `cr` test and go with them. The stack
 		// packer counts all three stores: life has 12 references and joins retail's slot 0 class with the sphere's numrad
@@ -1230,8 +1230,8 @@ void	CPDPMesh::Unknown11(CParticle *p)	// FUNCTION: 0x004c9000
 
 				for (j = 0; j < numrad + 1; j++)
 				{
-					// STAND-IN (a revisitable compiler concession, entering main only with a
-					// complete match). Plain form: none; the fields are first named where they are used, the frame rows in
+					// STAND-IN (compiler-ids): a revisitable compiler stand-in, kept only for the
+					// complete match. Plain form: none; the fields are first named where they are used, the frame rows in
 					// w.Set's arguments and the position in the vertex temporary's (be9a4b8a: score 8/1066/5737,
 					// anchored 11). Effect: the dead mention numbers the frame's Y column, then its Row[1].Z, Row[1].X,
 					// Row[2].Z, Row[2].X and Row[0].Z, before the ring point's X and Z, so the ring point outranks them and
@@ -1260,7 +1260,7 @@ void	CPDPMesh::Unknown11(CParticle *p)	// FUNCTION: 0x004c9000
 					// the ring point goes into w through Set, so w's fields are first named after the frame rows (by the
 					// mention above and the vertex temporary below): the sphere's rotation, which reads them, then loads w.X
 					// before Row[1].X and Row[2].X as retail's (004c9f76, 004c9f9e).
-					// STAND-IN (an explicit concession): r0 is read for X only while Z is named
+					// STAND-IN (compiler-ids): r0 is read for X only while Z is named
 					// directly, an id shift rather than a spelling a programmer would choose; it enters main only as part
 					// of a complete match. The plain `ori.Row[0].X * s` (28eded23) measures score 64/1214/5620,
 					// anchored 58 (49/1199/5620 and 50 with r0). Through r0 the function's text never names
@@ -1301,7 +1301,7 @@ void	CPDPMesh::Unknown11(CParticle *p)	// FUNCTION: 0x004c9000
 			SParticleVertex	vert;
 			SINT	first = mTexture->GetNextVertex();
 			SINT	numax, numrad, i, j;
-			// STAND-IN (an explicit concession): each value is bracketed, and inside latstart and
+			// STAND-IN (operand-order): each value is bracketed, and inside latstart and
 			// latend so is the conversion to radians. The brackets emit no code (the function keeps the same 1875
 			// instructions); they add seven IL tuples, which end the scheduler's first 81-tuple region two tuples before
 			// lonend's GetValue call (scheduler log, regionprobe-style probes), the same kind of concession as CalcLODs'
@@ -1325,7 +1325,7 @@ void	CPDPMesh::Unknown11(CParticle *p)	// FUNCTION: 0x004c9000
 			// `campos - pos` they swap and d.Z stays on the x87 stack). Retail keeps dist and range in memory: X² is stored
 			// once and read by both sums (004c984b), dist is stored after its sum (004c9861) and reloaded for size
 			// (004c988f), and range, never read, is still computed and stored (004c987d).
-			// STAND-IN: the dead `if (0)` call takes both addresses, which keeps them in memory, and
+			// STAND-IN (frame-layout): the dead `if (0)` call takes both addresses, which keeps them in memory, and
 			// the block, which ends after the ripple test (KeyOn's call is the next real call), limits that to retail's
 			// lifetimes: the frame stays 0x150 (escaped at the case's or the function's scope it is 0x154 or 0x158; in a
 			// block with no call after it the escape does nothing). No real construct is known: no retail call takes either
@@ -1417,7 +1417,7 @@ void	CPDPMesh::Unknown11(CParticle *p)	// FUNCTION: 0x004c9000
 						float	nv = (lat * (1.f / PI) + 1.f) * s - radius * 0.2f;
 						w *= SampleNoise(nv, -nu - radius * 0.2f) * SampleNoise(radius * 0.2f + nu, nv) + 1.f;
 					}
-					// STAND-IN: FVector(w) is a copy whose role is to move compiler ids, not
+					// STAND-IN (operand-order): FVector(w) is a copy whose role is to move compiler ids, not
 					// retail ownership proven on its own. VC6 folds the copy away, but its field symbols are numbered
 					// after the inlining, so the CSE pass's name for the product's X lands at 0x842 (rank key 0x0841,
 					// below pos.X's 0x3420) and the X sum loads pos first as retail's (004c9fee). The plain

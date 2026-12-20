@@ -23,7 +23,7 @@
 // orientation, Init 00402b75).
 // FUNCTION: 0x00402d20 ??0FVector@@QAE@XZ
 
-// The position of a mesh emitter. STAND-IN: its orientation is a one-element array. Retail builds it through the vector
+// The position of a mesh emitter. STAND-IN (inline-budget): its orientation is a one-element array. Retail builds it through the vector
 // constructor iterator (Init 00402b75, 00402c3d), which CRenderThing's own position-only form does not; a plain
 // `FMatrix ori;` local makes Init 22 shape / 34 instruction / 336 byte differences, and ZERO_FVECTOR for the
 // comparisons changes the relocations (retail compares with a temporary FVector(0, 0, 0)).

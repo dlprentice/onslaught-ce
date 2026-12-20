@@ -233,11 +233,11 @@ void	CInfluenceMap::Update()
 // distances twenty times, sets each node's influence, and comes round again in a second or two.
 // Matches together with InfluenceMap.h's GetNearestNode declaring best_dist before best (the header half, proposed
 // separately; without it the two initialisations swap, 40 bytes).
-// STAND-IN (call-list fit, consumed values): retail's inline budget runs out sooner, calling the node reset
+// STAND-IN (inline-budget): retail's inline budget runs out sooner, calling the node reset
 // loop's, both thing lists' and the ten spreading passes' link walks' First and Next out of line (0048b8ef, 0048b941,
 // 0048bdbe). The file-local accessors below (real field reads) and the SumLinks helper give the body the extra sites
 // that put every call where retail's is. Which real accesses were accessors is open.
-// STAND-IN (spelling, no code): the bracket in `(ThreatOf(n, 0)) + ThreatBOf(n, 0)` is an x87 node that keeps
+// STAND-IN (operand-order): the bracket in `(ThreatOf(n, 0)) + ThreatBOf(n, 0)` is an x87 node that keeps
 // mThreat[0] the first operand of the empty-node test (fld [edi+0x9c] at 0048bd90).
 // Before these changes the direct-field main form c3b9d8f2 compared 1792 bytes with 1611 nonrelocated differences;
 // this is the whole previous form, not an isolated accessor ablation. Reversing only the proposed header order

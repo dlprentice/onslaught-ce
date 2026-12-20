@@ -219,7 +219,7 @@ inline void CPolyBucket::SetTriangle(SINT index, SINT a, SINT b, SINT c)
 // retail loads the second vertex first and the third only after the first test. The triangle loop nests its body
 // under that test instead of `continue` (as CInfluenceMap::Build's thing loops): the latch forms its own split
 // region, which places the spill and reload code as retail's.
-// STAND-IN: the doubled brackets in the two grid-size floorf arguments are bracket tuples that number mHeight's
+// STAND-IN (operand-order): the doubled brackets in the two grid-size floorf arguments are bracket tuples that number mHeight's
 // address temporary above mWidth's (the memset's mHeight * mWidth operand order) while mWidth's stays above y's
 // (the cell index's mWidth * y). Without them, or with the plain floor, one of the two orders flips.
 // Original spelling is unknown; replace with a supported natural form only if the complete match survives.
@@ -243,7 +243,7 @@ bool CPolyBucket::Build(CMeshPart *part)
 	if (scale > mPacking.mScale)
 		mPacking.mScale = scale;
 	mCellSizeXY = 1.f;
-	mWidth = (SINT)floorf((width / mCellSizeXY)) + 1;		// STAND-IN: doubled brackets (see above)
+	mWidth = (SINT)floorf((width / mCellSizeXY)) + 1;		// STAND-IN (operand-order): doubled brackets (see above)
 	mHeight = (SINT)floorf((height / mCellSizeXY)) + 1;
 #line 359
 	mCells = new(MEMTYPE_POLYBUCKET) CPolyBucketIndexList *[mHeight * mWidth];
@@ -836,6 +836,6 @@ char *StrCopyN(char *dst, char *src, SINT n)	// FUNCTION: 0x004d6240
 	}
 	return start;
 }
-// STAND-IN (link layout): retail's 6112 unreferenced .bss bytes at the end of this object; no code in the specimen addresses them (an
+// STAND-IN (link-layout): retail's 6112 unreferenced .bss bytes at the end of this object; no code in the specimen addresses them (an
 // end-stage concession, applied 2026-10-16; sized from the data-event alignment measurement).
 char gLinkBss_PolyBucket[6112] = { 0 };

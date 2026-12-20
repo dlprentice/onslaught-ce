@@ -632,17 +632,6 @@ static bool FaceNormal(const Vertex &a, const Vertex &b, const Vertex &c,
     return true;
 }
 
-void Triangle(const Vertex &a, const Vertex &b, const Vertex &c) {
-    if (!gPtr) return;
-    const Material m = gPtr->current == kMatAuto ? ColourMaterial(a.colour) : gPtr->current;
-    float nx, ny, nz;
-    if (!FaceNormal(a, b, c, &nx, &ny, &nz)) return;
-    const uint32_t i0 = AddLitVertex(a.x, a.y, a.z, nx, ny, nz, m, a.colour);
-    const uint32_t i1 = AddLitVertex(b.x, b.y, b.z, nx, ny, nz, m, b.colour);
-    const uint32_t i2 = AddLitVertex(c.x, c.y, c.z, nx, ny, nz, m, c.colour);
-    if (!gPtr->overflow) AddLitTriangle(i0, i1, i2, m);
-}
-
 // Indexed quad: emits 4 shared vertices and 2 triangles (6 indices).
 void Quad(Vertex a, Vertex b, Vertex c, Vertex d) {
     if (!gPtr) return;
@@ -728,7 +717,7 @@ void Stand(CeHallPoint stop, unsigned number) {
     Box(p,0.60f,0.16f,z-1.62f,0.13f,kBrass,kLight);
     Panel(p,z,number);
 }
-const DWORD kIvory = 0xffe6e9df, kCeramic = 0xfff3f2df, kGlassFrame = 0xff9ebeb8;
+const DWORD kIvory = 0xffe6e9df, kCeramic = 0xfff3f2df;
 
 void FittedBox(CeHallPoint p, float halfWidth, float halfDepth, float lift, float height,
                DWORD face = kIvory, DWORD cap = kCeramic) {

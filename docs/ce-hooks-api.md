@@ -18,12 +18,12 @@ This document is the contributor reference for the Community Edition (CE) **comp
 
 - **Major version (`CE_HOOKS_API_VERSION_MAJOR`)**: increments on breaking signature, struct layout, enum value, or dispatch-contract changes.
 - **Minor version (`CE_HOOKS_API_VERSION_MINOR`)**: increments on backwards-compatible additions (new hook points or appended enum values).
-- **Compile-time verification**: `port/game/ce_hooks.cpp` asserts `CE_HOOKS_API_VERSION` and `CE_HOOKS_POINT_COUNT`, and `port/tools/ce_hooks_tests.py` verifies exact parity across the header, table, host stubs, weak test stubs, and patch sites.
+- **Compile-time verification**: `port/game/ce_hooks.cpp` asserts `CE_HOOKS_API_VERSION` and `CE_HOOKS_POINT_COUNT`, and `port/tools/ce_hooks_tests.py` verifies exact parity across the header, table, host stubs, weak test stubs, and `port/ce-src/` overlay sites.
 - **Zero-overhead private builds**: when `CE_VERSION` is not defined, every `ce_hook_*` compiles to an empty/passthrough function (`ce_hook_key_capture` returns `false`, `ce_hook_command_push` returns `false`, `ce_hook_render_camera` returns `camera`, `ce_hook_hud_focus` returns `be`, `ce_hook_spawner_trigger` leaves `trigger->allow == true`).
 
 ## 2. Architecture & Invariants
 
-Every engine touchpoint goes through **one numbered patch per hook point** (`port/patches/03xx-ce-hook-<name>.patch`), calling a single `ce_hook_<name>(...)` entrypoint. Handler wiring lives in **one compiled static table** in `port/game/ce_hooks.cpp` — no runtime registration, no static initializer ordering bugs, and no link-order surprises.
+Every engine touchpoint lives in a **numbered overlay block inside `port/ce-src/`** (`#ifndef BEA_SEALED /* ce: NNNN */`), calling a single `ce_hook_<name>(...)` entrypoint. Handler wiring lives in **one compiled static table** in `port/game/ce_hooks.cpp` — no runtime registration, no static initializer ordering bugs, and no link-order surprises.
 
 ### 2.1 `SIM` vs `RENDER` Write-Fence
 
@@ -60,7 +60,7 @@ Each table row declares:
 
 ## 3. Complete Hook Point Reference (25 Points)
 
-| # | Point | Tag | Dispatch | Patch | Engine Site(s) | Signature |
+| # | Point | Tag | Dispatch | CE Block | Engine Site(s) | Signature |
 |---|---|---|---|---|---|---|
 | 1 | `boot` | `SIM` | `ORDERED_BROADCAST` | `0301` | `ltshell.cpp` `WinMain` (after `MEM_MANAGER.Init`, before options read) | `void ce_hook_boot()` |
 | 2 | `exit` | `SIM` | `ORDERED_BROADCAST` | `0302` | `ltshell.cpp` `PCLTShell::MainLoop` (`CE_EXIT_SHELL`) & `ExitCode` (`CE_EXIT_ATEXIT`) | `void ce_hook_exit(CeHookExitSite site)` |
@@ -273,11 +273,11 @@ static void DrawTacticalPass(const CeRenderPass *pass)
 2. **Adding a new hook point**:
    - Bump `CE_HOOKS_API_VERSION_MINOR` (or `MAJOR` if breaking) and `CE_HOOKS_POINT_COUNT` in `port/game/ce_hooks.h`.
    - Add the declaration to `port/game/ce_hooks.h`, both CE and private definitions + table + `CE_HOOK_CHECK` to `port/game/ce_hooks.cpp`, inert host stub to `port/game/ce_hooks_host_stubs.h`, and weak test stub to `port/tools/tests/ce_weak_stubs.cpp`.
-   - Create one clean patch `port/patches/03XX-ce-hook-<name>.patch` using symmetric unchanged context (`lead <= trail`, zero overlap with non-`03` patches so `IndependenceTests` passes without adding `DEPENDS`).
+   - Edit the target file's materialized overlay in `port/ce-src/<File>.cpp` (copying from `src/<File>.cpp` if not yet present), wrapping the hook call in `#ifndef BEA_SEALED /* ce: 08XX */ ... #endif` (use block IDs in the `0800–0899` public PR range; never add SPDX headers inside `port/ce-src/`).
    - Register the point in `POINTS`, `SITES`, `DISPATCH`, `TABLE_MUTANTS`, and runtime tests in `port/tools/ce_hooks_tests.py`.
    - Run:
      ```bash
      python3 -B port/tools/ce_hooks_tests.py -v
-     python3 -B port/tools/patch_shape_tests.py
+     python3 -B port/tools/ce_src_parity_tests.py
      python3 -B port/tools/patch_control_body_tests.py
      ```

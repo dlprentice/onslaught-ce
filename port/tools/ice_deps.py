@@ -162,10 +162,32 @@ def recipe(target):
     return cmd, env
 
 
+def normalize_configure(cmd, env):
+    """Replace checkout and dependency roots with stable placeholders so configure_sha256 is path-independent."""
+    pairs = [(str(deps.DATA), "<BEA_PORT_DATA>"), (str(deps.PORT), "<PORT>")]
+    if deps.SYSROOT:
+        pairs.append((str(deps.SYSROOT), "<SYSROOT>"))
+    for raw in list(pairs):
+        resolved = str(Path(raw[0]).resolve())
+        if resolved != raw[0]:
+            pairs.append((resolved, raw[1]))
+    pairs.sort(key=lambda item: len(item[0]), reverse=True)
+
+    def norm(value):
+        text = str(value)
+        for prefix, token in pairs:
+            if prefix:
+                text = text.replace(prefix, token)
+        return text
+
+    return [norm(item) for item in cmd], {k: norm(v) for k, v in env.items()}
+
+
 def expected(target):
     row = pin()
     top, source = checked_source()
     cmd, env = recipe(target)
+    norm_cmd, norm_env = normalize_configure(cmd, env)
     tools = deps.lock()
     names = ["cmake", "llvm" if target == "linux" else "llvm-mingw"]
     if target == "linux" and deps.SYSROOT:
@@ -174,7 +196,7 @@ def expected(target):
                 source_patches=source["source_patches"], source_tree_sha256=source["source_tree_sha256"],
                 toolchain={name: tools[name]["sha"] for name in names},
                 recipe_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
-                configure_sha256=hashlib.sha256(json.dumps([cmd, env], sort_keys=True).encode()).hexdigest())
+                configure_sha256=hashlib.sha256(json.dumps([norm_cmd, norm_env], sort_keys=True).encode()).hexdigest())
 
 
 def artifacts(target):

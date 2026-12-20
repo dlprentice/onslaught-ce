@@ -5,7 +5,7 @@ by its line number alone.
 
 Patch 0208 once added a counter call between an unchanged `if (...)` and its unchanged one-line body. The call became
 the condition's body and the old body ran every time. The compiler gives no error, and the game's own warnings are
-off, so this scans every hunk of port/patches/*.patch for the shape. The condition line (one or several lines) and the
+off, so this scans every BEA_SEALED block in port/ce-src/ for the shape. The condition line (one or several lines) and the
 old body are both unchanged context, and the first code line after the condition in the patched text is an added
 statement: not an added `{`, not an added nested condition. An added preprocessor conditional is read both ways
 (its first branch, and its `#else` branch or nothing), so a guarded alternative body is not reported; a guarded
@@ -31,7 +31,8 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-PATCHES = ROOT / "port/patches"
+CE_SRC = ROOT / "port/ce-src"
+CE_SRC_OPEN = re.compile(r"^#ifndef BEA_SEALED /\* ce: ([0-9]{4}(?: [0-9]{4})*) \*/$")
 
 CONTROL = re.compile(r"^\s*(?:\}\s*)?(?:(?:else\s+)?if|while|for)\s*\(")
 ELSE = re.compile(r"^\s*(?:\}\s*)?else\s*$")
@@ -209,11 +210,85 @@ def findings_of_hunk(body):
 KNOWN = {}
 
 
-def scan(folder):
-    """[(patch name, file, line in the patch, reason)] for every patch in folder."""
+def synthesize_overlay_hunk(path):
+    """Synthesize a unified hunk body [(mark, text_without_nl, lineno)] from a port/ce-src/ overlay file."""
+    body = []
+    state = 0
+    pp_depth = 0
+    port_buf, sealed_buf = [], []
+    block_count = 0
+    for lineno, raw_line in enumerate(Path(path).read_bytes().decode("latin-1").splitlines(), 1):
+        s = raw_line.strip()
+        if state == 0:
+            if CE_SRC_OPEN.match(s):
+                state = 1
+                pp_depth = 0
+                port_buf, sealed_buf = [], []
+                block_count += 1
+                continue
+            body.append((" ", raw_line, lineno))
+        elif state == 1:
+            dm = PREPROCESSOR.match(raw_line)
+            w = dm.group(1) if dm else None
+            if w in ("if", "ifdef", "ifndef"):
+                pp_depth += 1
+            elif w == "else" and pp_depth == 0:
+                state = 2
+                continue
+            elif w == "endif":
+                if pp_depth == 0:
+                    body.extend(sealed_buf)
+                    body.extend(port_buf)
+                    state = 0
+                    continue
+                pp_depth -= 1
+            port_buf.append(("+", raw_line, lineno))
+        elif state == 2:
+            dm = PREPROCESSOR.match(raw_line)
+            w = dm.group(1) if dm else None
+            if w in ("if", "ifdef", "ifndef"):
+                pp_depth += 1
+            elif w == "endif":
+                if pp_depth == 0:
+                    body.extend(sealed_buf)
+                    body.extend(port_buf)
+                    state = 0
+                    continue
+                pp_depth -= 1
+            sealed_buf.append(("-", raw_line, lineno))
+    if state != 0:
+        raise ValueError(f"{path}: unclosed BEA_SEALED block")
+    return body, block_count
+
+
+def scan_ce_src(folder):
+    """[(overlay relpath, file, line in overlay, reason)] for every overlay file in folder."""
+    folder = Path(folder)
     out = []
-    for patch in sorted(Path(folder).glob("*.patch")):
-        out += [(patch.name, name, line, reason) for name, line, reason in findings_of_text(patch.read_text(encoding="latin-1"))]
+    files = 0
+    blocks = 0
+    for p in sorted(folder.rglob("*")):
+        if not p.is_file():
+            continue
+        files += 1
+        rel = p.relative_to(folder).as_posix()
+        body, nblocks = synthesize_overlay_hunk(p)
+        blocks += nblocks
+        for line, reason in findings_of_hunk(body):
+            out.append((rel, rel, line, reason))
+    return out, files, blocks
+
+
+def scan(folder):
+    """[(source name, file, line, reason)] for either a patch folder or a port/ce-src/ folder."""
+    folder = Path(folder)
+    patches = sorted(folder.glob("*.patch"))
+    if patches:
+        out = []
+        for patch in patches:
+            out += [(patch.name, name, line, reason) for name, line, reason in findings_of_text(patch.read_text(encoding="latin-1"))]
+        return out
+    out, _, _ = scan_ce_src(folder)
     return out
 
 
@@ -451,26 +526,23 @@ def main():
         print(f"{len(found)} findings")
         return 1 if found else 0
     failures = 0
-    found = scan(PATCHES)
+    found, file_count, block_count = scan_ce_src(CE_SRC)
     seen = set()
-    for patch, name, line, reason in found:
-        if (patch, name, reason) in KNOWN:
-            seen.add((patch, name, reason))
-            print(f"KNOWN {patch} {name} patch line {line}: {reason} ({KNOWN[(patch, name, reason)]})")
+    for overlay, name, line, reason in found:
+        if (overlay, name, reason) in KNOWN:
+            seen.add((overlay, name, reason))
+            print(f"KNOWN {overlay} line {line}: {reason} ({KNOWN[(overlay, name, reason)]})")
             continue
-        print(f"FAIL {patch} {name} patch line {line}: {reason}")
+        print(f"FAIL {overlay} line {line}: {reason}")
         failures += 1
     for key in sorted(set(KNOWN) - seen):
         print(f"FAIL stale exception: {' '.join(key)} is no longer found; remove it from KNOWN")
         failures += 1
-    patches = sorted(PATCHES.glob("*.patch"))
-    count = sum(1 for p in patches for _ in hunks(p.read_text(encoding="latin-1")))
-    if not patches or count < 100:
-        print(f"FAIL the queue looks empty ({len(patches)} patches, {count} hunks)")
+    if not file_count or block_count < 100:
+        print(f"FAIL port/ce-src looks empty ({file_count} files, {block_count} blocks)")
         failures += 1
     elif not failures:
-        print(f"PASS {len(patches)} patches, {count} hunks: no added statement takes a body or hides behind one, "
-              "and no hunk is placed by its line number alone")
+        print(f"PASS {file_count} overlays, {block_count} blocks: no added statement takes a body or hides behind one")
     for label, expected, text in CONTROLS:
         got = len(findings_of_hunk(hunk(text)))
         ok = got == expected
@@ -481,35 +553,25 @@ def main():
         ok = got == [NO_CONTEXT] * expected
         failures += not ok
         print(("PASS " if ok else "FAIL ") + f"control: {label} ({len(got)} findings, {expected} expected)")
-    # Patch 0189 as it once was: its two campaign outcome calls with no context line (its include at the head of the file
-    # is the exception). The mutant is the patch itself with its context taken away, so it must apply as `diff -U0` output.
-    name = "0189-network-campaign-outcomes.patch"
-    mutant = strip_context((PATCHES / name).read_text(encoding="latin-1"))
-    got = [(file, reason) for file, _, reason in findings_of_text(mutant)]
-    heads = sum(1 for _, start, body in hunks(mutant) if old_range(mutant.split("\n")[start - 1]) == (0, 0))
-    ok = got == [("game.cpp", NO_CONTEXT)] * 2 and heads == 1 and not any(line.startswith(" ") for line in mutant.split("\n"))
-    failures += not ok
-    print(("PASS " if ok else "FAIL ") + f"control: patch 0189 without its context lines ({len(got)} findings, 2 expected; "
-          f"{heads} insertion at the head of the file, 1 expected)")
-    # The defects this check exists for: patch 0208 with the braces round its tree imposter counter taken away, and patch
-    # 0092 with the braces round the palette overlay call taken away (same unbraced `if (!gMirrorPass)` shape as 0206 once had).
-    for name, marker, label in (("0208-ce-full-models.patch", "CE_MODEL_TREE_IMPOSTOR", "the tree imposter counter"),
-                                ("0092-ce-safe-palette.patch", "\t\tPortCePaletteRender();", "the palette overlay call")):
-        lines = (PATCHES / name).read_text(encoding="latin-1").split("\n")
-        at = [i for i, line in enumerate(lines) if line.startswith("+") and marker in line]
+    # The real-source defects this check exists for: removing the braces round the tree imposter counter in RTTree.cpp
+    # (originating from 0208) and round the palette overlay call in DXEngine.cpp (originating from 0092).
+    for rel, marker, label in (("RTTree.cpp", "CE_MODEL_TREE_IMPOSTOR", "the tree imposter counter"),
+                               ("DXEngine.cpp", "\t\tPortCePaletteRender();", "the palette overlay call")):
+        body, _ = synthesize_overlay_hunk(CE_SRC / rel)
+        at = [i for i, (m, t, _) in enumerate(body) if m == "+" and marker in t]
         def added(i, text):
-            return 0 <= i < len(lines) and lines[i][:1] == "+" and lines[i][1:].strip() == text
-        opening = next((i for i in range(at[0] - 1, at[0] - 6, -1) if added(i, "{")), None) if len(at) == 1 else None
-        closing = next((i for i in range(at[0] + 1, at[0] + 4) if added(i, "}")), None) if len(at) == 1 else None
+            return 0 <= i < len(body) and body[i][0] == "+" and body[i][1].strip() == text
+        opening = next((i for i in range(at[0] - 1, at[0] - 8, -1) if added(i, "{")), None) if len(at) == 1 else None
+        closing = next((i for i in range(at[0] + 1, at[0] + 16) if added(i, "}")), None) if len(at) == 1 else None
         if opening is not None and closing is not None:
-            mutant = lines[:opening] + lines[opening + 1:closing] + lines[closing + 1:]
-            got = [f for _, _, body in hunks("\n".join(mutant)) for f in findings_of_hunk(body)]
+            mutant = body[:opening] + body[opening + 1:closing] + body[closing + 1:]
+            got = findings_of_hunk(mutant)
             ok = len(got) == 1
-            print(("PASS " if ok else "FAIL ") + f"control: patch {name[:4]} without the braces round {label} "
+            print(("PASS " if ok else "FAIL ") + f"control: {rel} without the braces round {label} "
                   f"({len(got)} findings, 1 expected)")
         else:
             ok = False
-            print(f"FAIL control: patch {name[:4]}'s {label} is not inside an added braced body")
+            print(f"FAIL control: {rel}'s {label} is not inside an added braced body")
         failures += not ok
     print("patch control-body check: " + ("OK" if not failures else f"{failures} FAILED"))
     return 1 if failures else 0

@@ -390,7 +390,14 @@ public:
 	virtual FMatrix GetOrientation() { return mOrientation; }
 	virtual FVector GetOldPos() { return mOldPos; }
 	virtual FMatrix GetOldOrientation() { return mOldOrientation; }
+#if defined(__clang__)
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wignored-qualifiers"
+#endif
 	virtual const float GetZoom() { return 1.0f; }
+#if defined(__clang__)
+#pragma clang diagnostic pop
+#endif
 	virtual bool GetShowHUD() { return true; }
 
 	void Reset() { mInitialised = false; }
@@ -469,7 +476,9 @@ bool					gHasOpposingAnchor = false;
 FVector					gOpposingAnchorPos;
 FMatrix					gOpposingAnchorOri;
 float					gOpposingAnchorYaw = 0.0f;
+#ifndef CE_NETWORK_OFF
 bool					gRelocatedOnlineP1 = false;
+#endif
 int						gWinningTeam = -1;
 int						gAuxCoopLossTicks = 0;
 int						gAuxCoopLossReason = 0;
@@ -622,7 +631,9 @@ void ResetState()
 	gAnchorFwdX = 0.0f;
 	gAnchorFwdY = 1.0f;
 	gHasOpposingAnchor = false;
+#ifndef CE_NETWORK_OFF
 	gRelocatedOnlineP1 = false;
+#endif
 	gWinningTeam = -1;
 	gOverviewCam.Reset();
 }
@@ -1792,7 +1803,9 @@ extern "C" int PortCeMultiBeHandleDeath(void *battleEnginePtr)
 	const int idx = IndexOfEngine(be);
 	if (idx >= 0 && gIsAux[idx])
 	{
+#ifndef CE_NETWORK_OFF
 		const FVector deathPos = be->GetPos();
+#endif
 		bool shouldRespawn = true;
 #ifndef CE_NETWORK_OFF
 		if (OnlineMatchActive())

@@ -342,7 +342,7 @@ class ModStarterLiveE2ETests(unittest.TestCase):
             user_dir.mkdir(parents=True)
             self._create_example_mod(user_dir)
             (user_dir / "ce.ini").write_text(
-                "network_game=0\nextras=0\ncatalogue=0\nmods_menu=1\nmods=ce-example-starter\n",
+                "network_game=0\nextras=0\ncatalogue=0\nmods_menu=1\nmods=ce-example-starter\nretirement_notice_011710=1\n",
                 encoding="ascii",
             )
 
@@ -369,6 +369,7 @@ class ModStarterLiveE2ETests(unittest.TestCase):
             self.assertEqual(0, proc.returncode, log)
             self.assertIn("1 active, 1 game files replaced", log)
             self.assertIn('active 1: ce-example-starter "CE Example Starter"', log)
+            self.assertIn("mods page: opened (1 listed)", log)
             self.assertTrue(ppm_path.is_file(), f"screenshot not written:\n{log}")
 
             width, height, rgb = read_ppm(ppm_path)

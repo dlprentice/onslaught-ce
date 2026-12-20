@@ -21,6 +21,7 @@ PORT = ROOT / "port"
 GAME_INC = PORT / "game"
 STUBS_SRC = PORT / "tools/tests/ce_weak_stubs.cpp"
 HOOKS_HDR = GAME_INC / "ce_hooks.h"
+OPTIONAL_INC = GAME_INC / "ce_optional.inc"
 DEFAULT_CACHE = ROOT / "local-data/port/test-cc-cache"
 
 
@@ -47,6 +48,9 @@ def _stubs_key(cxx_path: str, std: str, m32: bool, stubs_src: Path, hooks_hdr: P
     h.update(stubs_src.read_bytes())
     h.update(b"\0")
     h.update(hooks_hdr.read_bytes())
+    if OPTIONAL_INC.is_file():
+        h.update(b"\0")
+        h.update(OPTIONAL_INC.read_bytes())
     return h.hexdigest()[:16]
 
 

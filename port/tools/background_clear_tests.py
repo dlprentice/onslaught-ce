@@ -17,8 +17,11 @@ import shlex
 import subprocess
 import tempfile
 
+import sys
 ROOT = Path(__file__).resolve().parents[2]
-PATCH = '0072-ce-clear-uncovered-background.patch'
+sys.path.insert(0, str(ROOT / 'port'))
+import build as port_build  # noqa: E402
+BLOCK_ID = '0072'
 
 CPP = r'''
 #include <algorithm>
@@ -118,17 +121,15 @@ def main():
     resource.setrlimit(resource.RLIMIT_CORE,(0,0))
     parent=ROOT/'local-data/port/background-clear-tests';parent.mkdir(parents=True,exist_ok=True)
     out=Path(tempfile.mkdtemp(prefix='run-',dir=parent))
-    files=['src/DXEngine.cpp','src/DXKempyCube.cpp','src/BattleEngine.cpp','src/d3dapp.cpp','port/platform/public/d3dapp.cpp','port/platform/common/ce.cpp','port/patches/'+PATCH,'port/tools/background_clear_tests.py']
+    files=['src/DXEngine.cpp','src/DXKempyCube.cpp','src/BattleEngine.cpp','src/d3dapp.cpp','port/platform/public/d3dapp.cpp','port/platform/common/ce.cpp','port/ce-src/DXEngine.cpp','port/tools/background_clear_tests.py']
     receipt={'passed':False,'inputs':{},'commands':[],'cases':[],'limits':['Host controlled D3D clear/viewport and poison surface; no rendered GPU pixels or reporter reproduction.','Water clipping counterexample at height1000 is not an admitted ordinary-flight state; height150 control proves sky opening alone insufficient.','Faithful backbuffer residue remains unchanged; CE-only behavior gives uncovered pixels the existing background only after a successful Clear. Device/Clear failure status behavior is intentionally unchanged.']}
     try:
         files=[rel for rel in files if rel!='src/d3dapp.cpp' or (ROOT/rel).is_file()]   # the private SDK host, where this tree holds it
         for rel in files:
             p=out/rel;p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes((ROOT/rel).read_bytes());receipt['inputs'][rel]=hashlib.sha256(p.read_bytes()).hexdigest()
-        raw=(out/'src/DXEngine.cpp').read_text()
-        result=subprocess.run(['patch','--batch','--forward','--fuzz=0','-p1','-i',str(out/'port/patches'/PATCH)],cwd=out/'src',capture_output=True,text=True,timeout=10)
-        (out/'patch.log').write_text(result.stdout+result.stderr)
-        if result.returncode or 'fuzz' in result.stdout:raise ValueError('patch not admitted exactly')
-        fixed=(out/'src/DXEngine.cpp').read_text()
+        raw=port_build.patched_text(['DXEngine.cpp'], sealed=True)['DXEngine.cpp']
+        fixed=port_build.patched_text(['DXEngine.cpp'], only=(BLOCK_ID,))['DXEngine.cpp']
+        (out/'src/DXEngine.cpp').write_text(fixed, encoding='latin-1')
         sky=(out/'src/DXKempyCube.cpp').read_text()
         definitions='\n'.join(re.findall(r'^#define KC_.*$',sky,re.M))
         vertices=re.search(r'static float\s+sVerts\[20\]\[5\] =\n\{.*?\n\};',sky,re.S)

@@ -10,7 +10,7 @@
 // FUNCTION: 0x00421ce0 init:ID_FMATRIX
 
 //******************************************************************************************
-void CCarrierAI::Unknown12()	// FUNCTION: 0x00421db0
+void CCarrierAI::FlyToWaypoint()	// FUNCTION: 0x00421db0
 {
 	CThing	*waypoint = mWaypoint.ToRead();
 	if (!waypoint)

@@ -193,7 +193,7 @@ bool CPCSoundManager::DeviceInit()	// FUNCTION: 0x005169b0
 
 		if (CLIPARAMS.m3DSoundMethod == -1)
 		{
-			if (caps.dwFreeHw3DStaticBuffers > 30)	// STAND-IN (layout; review F 2026-10-15): identical arms; one store loses 005169b0
+			if (caps.dwFreeHw3DStaticBuffers > 30)	// STAND-IN (control-flow): identical arms; one store loses 005169b0
 				m3DSoundMethod = 2;
 			else
 				m3DSoundMethod = 2;
@@ -461,7 +461,7 @@ CSample *CPCSoundManager::LoadSampleFromBuffer(CMEMBUFFER *mb,BOOL music,CSample
 	void	*data = CreateSoundBuffer(&s->mDSBuffer, size);
 	if (data)
 	{
-		SADPCMState	state;	// STAND-IN (order; review F 2026-10-15): zeroed through a DWORD store (both arms); the two field stores lose 005172a0
+		SADPCMState	state;	// STAND-IN (operand-order): zeroed through a DWORD store (both arms); the two field stores lose 005172a0
 		if (CLIPARAMS.mSoundRate == 0)
 		{
 			*(DWORD *)&state = 0;
@@ -846,7 +846,7 @@ int CPCSoundManager::FindFreeChannel()	// FUNCTION: 0x00517cb0
 			se=se->mNextEvent;
 		}
 
-		if (ok & (!mDSBuffer[i]))	// STAND-IN (layout; review F 2026-10-15): bitwise and; `ok && !mDSBuffer[i]` loses 00517cb0
+		if (ok & (!mDSBuffer[i]))	// STAND-IN (control-flow): bitwise and; `ok && !mDSBuffer[i]` loses 00517cb0
 			return(i);
 	}
 

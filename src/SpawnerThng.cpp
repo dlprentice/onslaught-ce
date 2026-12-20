@@ -419,7 +419,7 @@ BOOL CSpawner::Unknown4e4420()	// FUNCTION: 0x004e4420
 }
 
 // DoSpawn calls it out of line (004e3c9b).
-#pragma auto_inline(off)
+#pragma auto_inline(off) // STAND-IN (inline-budget): keeps Unknown4e4430 out of line
 BOOL CSpawner::Unknown4e4430()	// FUNCTION: 0x004e4430
 {
 	if (!mData || ((mUnknown3D8 >= mData->mAmount) && !mData->mInfinite))

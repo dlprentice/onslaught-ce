@@ -16,7 +16,7 @@
 // FUNCTION: 0x004229d0 init:ID_FMATRIX
 
 //******************************************************************************************
-void CCarverAI::Unknown8(CEvent *event)	// FUNCTION: 0x00422aa0
+void CCarverAI::FollowWaypoints(CEvent *event)	// FUNCTION: 0x00422aa0
 {
 	if (mWaypoint.ToRead())
 	{
@@ -26,25 +26,25 @@ void CCarverAI::Unknown8(CEvent *event)	// FUNCTION: 0x00422aa0
 			FVector	d = mWaypoint->GetPos() - mForUnit->GetPos();
 			if (d.MagnitudeXY() < 4.0f)
 				mWaypoint = ((CWaypoint *)mWaypoint.ToRead())->mNext.ToRead();
-			Unknown3();
+			FireAtTarget();
 		}
 		EVENT_MANAGER.AddEvent(3001, this, EVENT_MANAGER.GetTime() + 1.0f, START_OF_FRAME, NULL, (CScheduledEvent *)event);
 		((CCarver *)mForUnit)->CloseWings();
 	}
 	else
 	{
-		Unknown6();
+		StartFighting();
 		((CCarver *)mForUnit)->CloseWings();
 	}
 }
 
 //******************************************************************************************
-void CCarverAI::Unknown9(CEvent *event)	// FUNCTION: 0x00422b90
+void CCarverAI::Fight(CEvent *event)	// FUNCTION: 0x00422b90
 {
 	if (mForUnit->IsDying())
 		return;
 	CheckRounds();
-	Unknown3();
+	FireAtTarget();
 
 	CUnit	*target = mTarget.ToRead();
 	if (target)
@@ -60,7 +60,7 @@ void CCarverAI::Unknown9(CEvent *event)	// FUNCTION: 0x00422b90
 				mAttacking = FALSE;
 			}
 			else
-				band = mForUnit->Unknown4fb670(mTarget.ToRead());
+				band = mForUnit->CompareTargetRange(mTarget.ToRead());
 		}
 		else
 		{
@@ -91,7 +91,7 @@ void CCarverAI::Unknown9(CEvent *event)	// FUNCTION: 0x00422b90
 	{
 		((CCarver *)mForUnit)->CloseWings();
 		mAttacking = FALSE;
-		if (Unknown5())
+		if (StartFollowingWaypoints())
 			return;
 		if (!mForUnit->GetUnitDataUnknown120())
 			mForUnit->Stop();

@@ -23,7 +23,7 @@ CSquad::CSquad()	// FUNCTION: 0x004e5da0
 // FUNCTION: 0x004e5e00 ?SetAIState@CSquad@@UAEXW4EAIState@@@Z
 // FUNCTION: 0x004e5e50 ??_GCSquad@@UAEPAXI@Z
 
-// STAND-IN (helper; review F 2026-10-15): Init spawns through this file-local helper where IncreaseThingCounter writes the
+// STAND-IN (inline-budget): Init spawns through this file-local helper where IncreaseThingCounter writes the
 // call out; written out in Init too, 004e5e70 and the object's GenericSPtrSet::First/Next copies are lost.
 static inline CThing *SpawnThingByName(char *name)
 {

@@ -24,7 +24,7 @@ constexpr float kLeft=kWallX, kRight=kWallX+16.0f, kFront=-3.0f, kBack=19.0f;
 constexpr float kScreenX=kWallX+8.0f, kScreenY=18.42f, kScreenZ=-5.0f;
 constexpr float kConsoleX=kWallX+3.5f, kConsoleY=5.1f;
 // Seat n (0 to 5) of a row: three on each side of the centre aisle.
-inline float SeatX(unsigned n) { return kWallX+1.65f+(n%3)*1.5f+(n/3)*8.0f; }
+inline float SeatX(unsigned n) { const unsigned side = n / 3; return kWallX+1.65f+float(n%3)*1.5f+float(side)*8.0f; }
 constexpr float kScreenHalfW=6.1f, kScreenHalfH=3.43f;
 inline bool Range(float p,float lo,float hi) { return p>=lo && p<=hi; }
 inline bool Interior(float side,float depth) {

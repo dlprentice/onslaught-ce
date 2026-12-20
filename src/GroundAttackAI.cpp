@@ -27,14 +27,14 @@ static inline void Attack(CGroundAttackAI *ai)
 
 //******************************************************************************************
 // A waypoint step, as CDiveBomberAI's. The reloaded waypoint is tested twice: first to go to it or stop (Stop,
-// Unknown82), then for Unknown4 and the target test; a fight, a stopped unit and one with no waypoint make the one
-// Unknown6 call. At register allocation C2 keeps that order: the stop arm sits between GoToPoint and Unknown4, so its
+// Unknown82), then for UpdateTarget and the target test; a fight, a stopped unit and one with no waypoint make the one
+// StartFighting call. At register allocation C2 keeps that order: the stop arm sits between GoToPoint and UpdateTarget, so its
 // vtable loads (Stop's, deleted afterwards because eax already holds it from 0047b5c9, and Unknown82's in edx) take
-// their scratch picks there, and Unknown6's load follows Unknown4's: edx, then eax and ecx for the reschedule's event
-// and lea (0047b64e, 0047b659), as in retail. The final layout pass then moves the Unknown4 part up behind GoToPoint
-// and copies the small Unknown6 block into the stop arm (0047b628). Matched. The stop arm
-// in a flag chain after the fight call loaded its own Unknown6 vtable right after Unknown82's, into eax.
-void CGroundAttackAI::Unknown8(CEvent *event)	// FUNCTION: 0x0047b570
+// their scratch picks there, and StartFighting's load follows UpdateTarget's: edx, then eax and ecx for the reschedule's event
+// and lea (0047b64e, 0047b659), as in retail. The final layout pass then moves the UpdateTarget part up behind GoToPoint
+// and copies the small StartFighting block into the stop arm (0047b628). Matched. The stop arm
+// in a flag chain after the fight call loaded its own StartFighting vtable right after Unknown82's, into eax.
+void CGroundAttackAI::FollowWaypoints(CEvent *event)	// FUNCTION: 0x0047b570
 {
 	CThing	*waypoint = mWaypoint.ToRead();
 	BOOL	fight = TRUE;
@@ -53,12 +53,12 @@ void CGroundAttackAI::Unknown8(CEvent *event)	// FUNCTION: 0x0047b570
 		}
 		if (waypoint)
 		{
-			Unknown4();
-			fight = ((mTarget.ToRead()) && (mForUnit->Unknown4fb5a0(mTarget.ToRead())));
+			UpdateTarget();
+			fight = ((mTarget.ToRead()) && (mForUnit->IsTargetInReach(mTarget.ToRead())));
 		}
 	}
 	if (fight)
-		Unknown6();
+		StartFighting();
 	else
 		EVENT_MANAGER.AddEvent(3001, this, EVENT_MANAGER.GetTime() + (GAME.FloatRandom() * 0.1f + 0.1f), START_OF_FRAME, NULL, (CScheduledEvent *)event);
 	Attack(this);
@@ -68,12 +68,12 @@ void CGroundAttackAI::Unknown8(CEvent *event)	// FUNCTION: 0x0047b570
 // The bracketed components of the GoToPoint offsets are values of their own (README 'How a value is read'), which places
 // the argument's setup as retail. The gap's offset is taken from a copy of the aim, which orders the squared terms of its
 // magnitude as retail does (0047b82e; found by a readform pass); the guide call keeps the aim itself.
-void CGroundAttackAI::Unknown9(CEvent *event)	// FUNCTION: 0x0047b6d0
+void CGroundAttackAI::Fight(CEvent *event)	// FUNCTION: 0x0047b6d0
 {
 	if ((!mAIMode) || (mForUnit->IsDying()))
 		return;
 	if (mTarget.ToRead())
-		Unknown3();
+		FireAtTarget();
 
 	if (mForUnit->GetUnitDataUnknown120())
 	{
@@ -87,14 +87,14 @@ void CGroundAttackAI::Unknown9(CEvent *event)	// FUNCTION: 0x0047b6d0
 				mForUnit->GoToPoint(be->GetPos(), FALSE);
 			else
 			{
-				Unknown4();
+				UpdateTarget();
 				if ((distance < 15.0f) && (!mTarget.ToRead()))
 					mForUnit->Stop();
 			}
 		}
 	}
 	else
-		Unknown4();
+		UpdateTarget();
 
 	if (mTarget.ToRead())
 	{
@@ -127,7 +127,7 @@ void CGroundAttackAI::Unknown9(CEvent *event)	// FUNCTION: 0x0047b6d0
 	else
 	{
 		mAttacking = FALSE;
-		if (Unknown5())
+		if (StartFollowingWaypoints())
 			return;
 		if (!mForUnit->GetUnitDataUnknown120())
 			mForUnit->Stop();

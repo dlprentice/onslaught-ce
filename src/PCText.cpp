@@ -11,7 +11,7 @@
 // languages 1..4 and other languages jumping back to it) keeps the shared English texts in language 0's block, as
 // retail does. A forward goto (tried from language 0's switch) reverses the list and moves every owner; all the gotos
 // here go backwards. Language 4's "PAUSA" (0x7c) and "TILDE" (0x85) are in id order, so languages 3 and 1 keep them.
-// STAND-IN (cross-jump order): retail keeps four texts language 0 shares with English (0x19,
+// STAND-IN (scheduling): retail keeps four texts language 0 shares with English (0x19,
 // 0x21, 0x41, 0xef) in the English block. Their English copies are returns inside language 0's switch, just before
 // language 0's own case, reached by goto from the English switch. Their jumps are made between language 0's previous
 // case and its own, so each anchors and language 0's own copy moves into it, and layout places them in the English

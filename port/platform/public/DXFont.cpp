@@ -129,13 +129,18 @@ float	Steepen(float a)
 // and clear texels' colours are not worked out (the result is the same as working them out, which the tests compare).
 void	CrispUpsample(const void *src, int srcPitch, int w, int h, int cell, void *dst, int dstPitch)
 {
+	if (cell <= 0 || w <= 0 || h <= 0)
+		return;
 	const int	cols = cell * CRISP_SCALE;
-	float		*wide = new float[4 * cell * cols];			// per row of the cell: alpha, alpha * red, * green, * blue (widened)
-	int			*firstTab = new int[cols];					// the cubic's leftmost texel and its four weights for each output texel of a cell
-	float		*weightTab = new float[4 * cols];
+	float		*wide = new float[4 * cell * cols]();		// per row of the cell: alpha, alpha * red, * green, * blue (widened)
+	int			*firstTab = new int[cols]();				// the cubic's leftmost texel and its four weights for each output texel of a cell
+	float		*weightTab = new float[4 * cols]();
+	memset(firstTab, 0, (size_t)cols * sizeof(int));
+	memset(weightTab, 0, (size_t)(4 * cols) * sizeof(float));
 	for (int o = 0; o < cols; o++)
 		CrispWeights(o, &firstTab[o], &weightTab[4 * o]);
-	bool		*rowInk = new bool[cell];					// whether a row of the cell has any texel with alpha
+	bool		*rowInk = new bool[cell]();					// whether a row of the cell has any texel with alpha
+	memset(rowInk, 0, (size_t)cell * sizeof(bool));
 	for (int cy = 0; cy < h; cy += cell)
 		for (int cx = 0; cx < w; cx += cell)
 		{

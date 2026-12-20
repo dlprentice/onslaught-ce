@@ -150,7 +150,7 @@ static inline DWORD ScaledAlphaBits(DWORD col, SINT alpha)
 // one bx and one y: retail keeps both cases' bx in one stack slot (0044da11, 0044dc9a) and both y in another (0044da32,
 // 0044dcb6), which the line loop's c0 shares (0044d867). With a bx and a y per case the slot packer swaps c0's slot
 // with the line pointer's and bottom's.
-// STAND-IN: each colour is computed as `c = (mBeingDisplayed) ? ScaledAlphaBits(col, mAlpha) :
+// STAND-IN (control-flow): each colour is computed as `c = (mBeingDisplayed) ? ScaledAlphaBits(col, mAlpha) :
 // ScaledAlphaBits(col, mAlpha); c |= (col & 0x00ffffff);`, two identical arms. Retail builds each scaled alpha in the
 // colour variable's own register and ors the colour bits into it (back at 0044d710: `mov ebx,eax; shr ebx,0x18;
 // imul ebx,ecx; ... and bl,0x0; shl ebx,0x10; or ebx,eax`; text edi, highlight ebp, grey eax with its colour in edx).
@@ -169,17 +169,17 @@ void	CFEMessBox::Render()	// FUNCTION: 0x0044d6f0
 	if (!mBeingDisplayed)
 		return;
 
-	DWORD	back = (mBeingDisplayed) ? ScaledAlphaBits(mBackColour, mAlpha) : ScaledAlphaBits(mBackColour, mAlpha);	// STAND-IN
+	DWORD	back = (mBeingDisplayed) ? ScaledAlphaBits(mBackColour, mAlpha) : ScaledAlphaBits(mBackColour, mAlpha);	// STAND-IN (control-flow)
 	back |= (mBackColour & 0x00ffffff);
 	float	left = mX - (mWidth * 0.5f);
-	DWORD	text = (mBeingDisplayed) ? ScaledAlphaBits(mTextColour, mAlpha) : ScaledAlphaBits(mTextColour, mAlpha);	// STAND-IN
+	DWORD	text = (mBeingDisplayed) ? ScaledAlphaBits(mTextColour, mAlpha) : ScaledAlphaBits(mTextColour, mAlpha);	// STAND-IN (control-flow)
 	text |= (mTextColour & 0x00ffffff);
 	float	right = mX + (mWidth * 0.5f);
 	float	top = mY - (mHeight * 0.5f);
-	DWORD	grey = (mBeingDisplayed) ? ScaledAlphaBits(mGreyColour, mAlpha) : ScaledAlphaBits(mGreyColour, mAlpha);	// STAND-IN
+	DWORD	grey = (mBeingDisplayed) ? ScaledAlphaBits(mGreyColour, mAlpha) : ScaledAlphaBits(mGreyColour, mAlpha);	// STAND-IN (control-flow)
 	grey |= (mGreyColour & 0x00ffffff);
 	float	bottom = mY + (mHeight * 0.5f);
-	DWORD	highlight = (mBeingDisplayed) ? ScaledAlphaBits(mHighlightColour, mAlpha) : ScaledAlphaBits(mHighlightColour, mAlpha);	// STAND-IN
+	DWORD	highlight = (mBeingDisplayed) ? ScaledAlphaBits(mHighlightColour, mAlpha) : ScaledAlphaBits(mHighlightColour, mAlpha);	// STAND-IN (control-flow)
 	highlight |= (mHighlightColour & 0x00ffffff);
 
 	RENDERINFO.SetFogEnabled(false);

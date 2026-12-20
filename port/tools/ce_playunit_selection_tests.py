@@ -28,7 +28,7 @@ def main():
     actual = "\n\n".join(definition(source, name) for name in names)
     level = definition(source, "CePlayUnitLevelEnd")
     assert re.search(r"\{\s*SelectionWorldEnded\(\);", level)
-    (out / "selection_facts.inc").write_text(definition((ROOT / "port/tools/ce_playunit_driver.cpp").read_text(), "Tank"))
+    (out / "selection_facts.inc").write_text(definition((ROOT / "port/tools/tests/ce_playunit_driver.cpp").read_text(), "Tank"))
     variants = {"control": actual}
     changes = {
         "stale-world": ("world != gSelectionWorld", "false"),

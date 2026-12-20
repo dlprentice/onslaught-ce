@@ -349,7 +349,7 @@ BOOL CMeshCollisionVolume::CollideWithSphere(void *a, CCollisionMove *move, CSph
 }
 
 //******************************************************************************************
-// STAND-IN (operand order, ResolveContact only): FContactVector's members are file-local copies of FVector's dot
+// STAND-IN (operand-order): FContactVector's members are file-local copies of FVector's dot
 // product, sum and scale, spelled to reproduce retail's operand ranks.
 // - Dot names a.Z before a.Y, which gives the leading length retail's y, z, x sum (004acf33..004acf51; with maths.h's
 //   operator the sum is z, y, x: 0/4).
@@ -366,7 +366,7 @@ struct FContactVector : public FVector
 	FVector operator*(float f) const { return FVector(X * f, ((Y)) * f, ((Z)) * f); }
 };
 
-// STAND-IN (operand order and inline budget): the triangle block's dot product with late zeros on its X and Y
+// STAND-IN (inline-budget): the triangle block's dot product with late zeros on its X and Y
 // products. The adds outrank the Z product, so the sum is y, x, then z as retail (004ad32b..004ad346; with maths.h's
 // operator the sum is y, z, x: 22/40). The cast on p.Z emits nothing and costs one inline-size unit, which keeps the
 // final dot product out of line as retail calls it (004ad5b3, budget 56 against its 57; without the cast 22/32).
@@ -375,7 +375,7 @@ static inline float DotZ(const FVector &p, const FVector &a, float zero)
 	return ((p.X + zero) * a.X) + ((p.Y + zero) * a.Y) + ((float)p.Z * a.Z);
 }
 
-// STAND-IN (inline budget): a plane's normal through a file-static accessor (name and signature ours). The j loop
+// STAND-IN (inline-budget): a plane's normal through a file-static accessor (name and signature ours). The j loop
 // reads the j-th normal through it twice; the two offered sites (size 24, no spending) raise the earlier sites'
 // counts of sites left, which keeps the stuck and non-stuck correction constructors out of line (004ad09c, 004ad107,
 // 004ad170) while the stuck arm's difference stays inline. Without them 27/47; one read through it is not enough.
@@ -384,7 +384,7 @@ static inline FVector &NormalOf(CCollisionReport *report, SINT n)
 	return report->mNormals[n];
 }
 
-// STAND-IN (inline budget): the new contact's normal is stored through this file-local helper (normal by value). Its
+// STAND-IN (inline-budget): the new contact's normal is stored through this file-local helper (normal by value). Its
 // size is spent at the store, which keeps the final dot product out of line as retail calls it (004ad5b3, 0040d180);
 // stored directly the dot product is expanded (29/49).
 static inline void AddContactNormal(CCollisionReport *report, FVector normal)
@@ -403,7 +403,7 @@ static inline void AddContactNormal(CCollisionReport *report, FVector normal)
 // (004ad0dd..004ad0e4), then reads the element again for the test after the constructor call (004ad126). The plane
 // loop names its normal as a reference (the slide product reads it twice). `if (length)` rather than `!= 0`: two
 // inline-size units less, without which the final dot product expands (22/32).
-// STAND-IN (late zero): zero is a local the global optimizer propagates after the commutative operands are ranked
+// STAND-IN (operand-order): zero is a local the global optimizer propagates after the commutative operands are ranked
 // (C2 0x107130cb, as in Hud RenderTargetMarkers 00484340), so `x + zero` ranks as an add node and then folds to x: it
 // orders the X sum of the start (AddZ) and the triangle block's dot product (DotZ) and emits nothing.
 BOOL CMeshCollisionVolume::ResolveContact(CCollisionReport *report, FVector pos, FVector travel, float radius, FVector *start, FVector *move)	// FUNCTION: 0x004acf30
@@ -529,7 +529,7 @@ void CMeshCollisionVolume::SetRenderThing(CRenderThing *rt)	// FUNCTION: 0x004ad
 //******************************************************************************************
 // Test the line in each collision part's frame, retaining the closest triangle hit. A response moves the line's
 // movement record to that contact; the report receives the contact and triangle normal in world coordinates.
-// STAND-IN (spelling), two parts. (a) The triangles are unpacked by
+// STAND-IN (operand-order), two parts. (a) The triangles are unpacked by
 // UnpackLineVertex, CPolyBucketPacking::Unpack spelt with brackets and a named X chosen by measurement: their no-code
 // x87 nodes bring the do-while body past the 81-node scheduler cap so its cut falls inside the third unpack, and the
 // report push is issued there as in retail (004adc15); with the header's Unpack the block is exactly 81 nodes and the

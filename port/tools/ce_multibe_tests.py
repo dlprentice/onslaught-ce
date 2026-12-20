@@ -31,6 +31,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -634,7 +635,9 @@ class GateAuditTests(unittest.TestCase):
         self.assertIn("curMode != NULL", l1_src, "CWeapon::CanLock must guard against null GetCurrentMode()")
         self.assertIn("CeCmdMatchUpdate()", src, "Solo Skirmish must invoke CeCmdMatchUpdate() even when commander=0")
         self.assertIn("CeCmdMatchLevelEnd()", src, "Solo Skirmish must restore mFullscreenMultiplayer on level_end")
-        patch_0375 = (PORT / "patches/0375-ce-solo-skirmish.patch").read_text(encoding="latin-1")
+        sys.path.insert(0, str(PORT))
+        import build as ce_build
+        patch_0375 = ce_build.overlay_blocks_text("0375")
         self.assertIn("PortCeSoloSkirmishActive", patch_0375, "patch 0375 must wire PortCeSoloSkirmishActive")
         self.assertIn(
             "if (GAME.IsMultiplayer() && (this == GAME.GetController(1)) && PortCeSoloSkirmishActive && PortCeSoloSkirmishActive())",
@@ -646,14 +649,14 @@ class GateAuditTests(unittest.TestCase):
             patch_0375,
             "patch 0375 must short-circuit game.cpp Render on !GAME.IsMultiplayer() first",
         )
-        patch_0373 = (PORT / "patches/0373-ce-multibe-unit-sound-particles.patch").read_text(encoding="latin-1")
+        patch_0373 = ce_build.overlay_blocks_text("0373")
         self.assertIn("PortCeOneScreenMatch()", patch_0373, "patch 0373 must pin 3D audio listener to camera 0 in one-screen matches")
         self.assertIn("PortCeBattleEngineIsLocalHuman", patch_0373, "patch 0373 must isolate non-local/AI Battle Engine 2D gunfire and HUD audio")
         self.assertIn("PortCeSoloControlsActive", patch_0375, "patch 0375 must allow dual-slot 1P controls in Solo Skirmish")
-        patch_0369 = (PORT / "patches/0369-ce-multibe-controller-slots.patch").read_text(encoding="latin-1")
+        patch_0369 = ce_build.overlay_blocks_text("0369")
         self.assertIn("PortCeSoloSkirmishActive", patch_0369, "patch 0369 must exempt slot 1 from disconnect gate in Solo Skirmish")
         self.assertIn("PlayerInput(int player) const", patch_0369, "patch 0369 must keep SControlBinding at retail 32 bytes via PlayerInput()")
-        patch_0370 = (PORT / "patches/0370-ce-multibe-game-state.patch").read_text(encoding="latin-1")
+        patch_0370 = ce_build.overlay_blocks_text("0370")
         self.assertIn("static SINT\t\tmPlayerLives[MAX_PLAYERS];", patch_0370, "patch 0370 must keep CGame::mPlayerLives static for retail CGame layout")
         self.assertIn("MEMTYPE_UNKNOWN", src, "ce_multibe.cpp must use MEMTYPE_UNKNOWN instead of raw 0x80")
         self.assertNotIn("(EMemoryType)0x80", src, "ce_multibe.cpp must not hardcode (EMemoryType)0x80")

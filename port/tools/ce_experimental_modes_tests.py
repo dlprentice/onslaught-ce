@@ -38,7 +38,7 @@ CE_REPORT = PORT / "updater/ce_report.h"
 FRONTEND = PORT / "game/ce_frontend.cpp"
 COMMANDER = PORT / "game/ce_commander.cpp"
 PLAYUNIT = PORT / "game/ce_playunit.cpp"
-DRIVER = PORT / "tools/ce_experimental_driver.cpp"
+DRIVER = PORT / "tools/tests/ce_experimental_driver.cpp"
 
 MODES = ("map_editor", "museum", "commander", "play_unit")
 WARNING = "; CE features, enabled by default. Some are still in progress; set a line to 0 or toggle in Experimental Features to turn one off.\n"

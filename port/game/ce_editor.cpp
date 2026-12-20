@@ -429,6 +429,7 @@ const EditorLevelSpec kEditorSinglePlayerCatalog[] = {
 };
 const int kEditorSinglePlayerCount = int(sizeof(kEditorSinglePlayerCatalog) / sizeof(kEditorSinglePlayerCatalog[0]));
 
+#if !defined(_WIN32)
 char EditorAsciiLower(char c) { return (c >= 'A' && c <= 'Z') ? char(c - 'A' + 'a') : c; }
 bool EditorAsciiEqNoCase(const char *a, const char *b) {
     if (!a || !b) return false;
@@ -446,7 +447,6 @@ int EditorParseResourceAyaLevel(const char *leaf) {
     if (!EditorAsciiEqNoCase(leaf + 3, "_res_pc.aya")) return -1;
     return (leaf[0] - '0') * 100 + (leaf[1] - '0') * 10 + (leaf[2] - '0');
 }
-#if !defined(_WIN32)
 bool EditorFindChildDirNoCase(const char *parent, const char *want, char *out, size_t outCap) {
     if (!parent || !parent[0] || !want || !out || !outCap) return false;
     if (std::snprintf(out, outCap, "%s/%s", parent, want) < int(outCap)) {
@@ -792,12 +792,10 @@ EditorDialog gEditorDialog = DialogNone;
 bool gEditorPlaceHold = false;
 int gEditorHoldIndex = 0;
 char gHoldTitle[72]{}, gHoldAction[3][80]{};
-CDXBitmapFont *gEditorFont = nullptr;
-CDXTexture *gEditorWhite = nullptr;
-float gEditorWidth = 0, gEditorHeight = 0, gEditorScale = 1;
+float gEditorScale = 1;
 // What EditorPlayerStartFit finds at a Player Start.
 enum EditorStartFit { StartFits, StartNoFooting, StartCovered, StartEdge, StartCrowded };
-bool EditorTrap(WORD key, int event);
+bool EditorTrap(WORD key, KeyEventType event);
 
 // The latest message: a passing notice in the editor for five seconds, and the menu page's message when the editor closes.
 void EditorNote(const char *message, int kind = NoticePassing) {
@@ -996,9 +994,16 @@ static void EditorCopyCareerOptions(CCareer& target, CCareer& current) {
 static void EditorRestoreCareer() {
     if (!gEditorCareer) return;
     CCareer restored;
+#if defined(__clang__) && __clang_major__ >= 20
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wnontrivial-memcall"
+#endif
     memcpy(&restored, gEditorCareer, sizeof(restored));
     EditorCopyCareerOptions(restored, CAREER);
     memcpy(&CAREER, &restored, sizeof(CAREER));
+#if defined(__clang__) && __clang_major__ >= 20
+#pragma clang diagnostic pop
+#endif
 }
 bool EditorPrepareReload(EditorPhase phase) {
     if (gEditorSessionToken == ~std::uint64_t(0)) {
@@ -1232,6 +1237,9 @@ EditorStartFit EditorPlayerStartFit(CeEditorPoint start, bool placed) {
     }
     return StartFits;
 }
+#if defined(__GNUC__)
+__attribute__((unused))
+#endif
 bool EditorPlayerStartSupported(CeEditorPoint start) { return EditorPlayerStartFit(start, true) == StartFits; }
 const char *EditorStartRefusal(EditorStartFit fit) {
     return fit == StartCovered ? "Player Start is under or inside something. Move it."
@@ -1510,7 +1518,7 @@ bool EditorOpenFile(int selected) {
 bool EditorStartPlaytest() {
     if (!gEditorReady || gEditorPhase != Authoring || !gEditorInputOwned || gEditorState.Moving() ||
         !gEditorSessionToken || gEditorSessionToken >= ~std::uint64_t(0) - 1 || !PortCeEditorWorldViewToken() ||
-        LT.GetKeytrap() != (pKeyTrapper)EditorTrap || !GAME.GetController(0) ||
+        LT.GetKeytrap() != EditorTrap || !GAME.GetController(0) ||
         GAME.GetController(0)->GetToControl() != &gEditorInput || !PortCeAuthoringSessionAllowed()) {
         const bool moving = gEditorState.Moving();
         EditorNote(moving ? "Finish moving the object first." : "The level cannot be played from the editor right now.", moving ? NoticeUntilMoveEnds : NoticeRefusal);
@@ -1876,7 +1884,7 @@ void EditorScrollFiles(int rows) {
     if (gEditorFileIndex > top + CeEditorUiRowMax - 1) gEditorFileIndex = top + CeEditorUiRowMax - 1;
     EditorCue(CueMove);
 }
-bool EditorTrap(WORD key, int event) {
+bool EditorTrap(WORD key, KeyEventType event) {
     if (!gEditorReady || !gEditorInputOwned) return false;
     if (gEditorPhase != Authoring) return true;
     const bool question = gEditorDialog == DialogDiscardExit || gEditorDialog == DialogDiscardOpen;
@@ -2689,9 +2697,16 @@ extern "C" bool PortCeEditorActive(void) { return gEditorRequested; }
 void PortCeEditorFilterSave(CCareer* career, void* destination) {
     if (!gEditorRequested || !gEditorCareer || !career || !destination) return;
     CCareer restored;
+#if defined(__clang__) && __clang_major__ >= 20
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wnontrivial-memcall"
+#endif
     memcpy(&restored, gEditorCareer, sizeof(restored));
     EditorCopyCareerOptions(restored, *career);
     memcpy(destination, &restored, sizeof(restored));
+#if defined(__clang__) && __clang_major__ >= 20
+#pragma clang diagnostic pop
+#endif
 }
 extern "C" std::uint64_t PortCeEditorWorldViewToken() {
     return gEditorReady && gEditorPhase == Authoring && gEditorCamera && gEditorLevel == GAME.GetCurrentLevel() &&
@@ -2786,7 +2801,14 @@ static int EditorAcquireSession() {
     if (!gEditorCareer) gEditorCareer = static_cast<CCareer *>(malloc(sizeof(CCareer)));
     if (!gEditorCareer) return 1;
     if (CeModeBegin(CE_MODE_EDITOR) != CE_MODE_BEGUN) return 2;
+#if defined(__clang__) && __clang_major__ >= 20
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wnontrivial-memcall"
+#endif
     memcpy(gEditorCareer, &CAREER, sizeof(CCareer));
+#if defined(__clang__) && __clang_major__ >= 20
+#pragma clang diagnostic pop
+#endif
     ++gEditorSessionToken;
     if (!gEditorSessionToken) {
         CeModeEnd(CE_MODE_EDITOR);
@@ -3423,13 +3445,13 @@ void PortCeEditorFrame() {
         ShutdownMouse();
         gEditorOpening = false;
         controller->SetToControl(&gEditorInput);
-        LT.SetKeytrap((pKeyTrapper)EditorTrap);
+        LT.SetKeytrap(EditorTrap);
         gEditorInputOwned = true;
         gEditorPointerX = gEditorHoverX = float(MOUSE_X);
         gEditorPointerY = gEditorHoverY = float(MOUSE_Y);
         gEditorPointerSeen = gEditorHelp = false;
     }
-    if (LT.GetKeytrap() != (pKeyTrapper)EditorTrap || !GAME.GetController(0) ||
+    if (LT.GetKeytrap() != EditorTrap || !GAME.GetController(0) ||
         GAME.GetController(0)->GetToControl() != &gEditorInput) {
         EditorExit();
         return;
@@ -3528,7 +3550,7 @@ void PortCeEditorLevelEnd() {
     }
     EditorInvalidateActorMap();
     if (gEditorInputOwned) {
-        if (LT.GetKeytrap() == (pKeyTrapper)EditorTrap) LT.SetKeytrap(nullptr);
+        if (LT.GetKeytrap() == EditorTrap) LT.SetKeytrap(nullptr);
         if (CCONTROLLER *controller = GAME.GetController(0))
             if (controller->GetToControl() == &gEditorInput) controller->RelinquishControl();
     }
@@ -3628,6 +3650,6 @@ const char *PortCeEditorNoticeShown() { return gEditorNote; }
 int PortCeEditorSelection() { return gEditorState.Selected(); }
 
 extern "C" int PortCeEditorAllowsBugClipHotkey(void) {
-    return (gEditorReady && gEditorInputOwned && LT.GetKeytrap() == (pKeyTrapper)EditorTrap) ? 1 : 0;
+    return (gEditorReady && gEditorInputOwned && LT.GetKeytrap() == EditorTrap) ? 1 : 0;
 }
 #endif

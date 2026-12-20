@@ -95,7 +95,7 @@ void	CMenuOptionsList::SelectNext()
 	CFrontEnd::PlaySound(FES_MOVE);
 }
 
-// STAND-IN (frame; review F 2026-10-15): the bare block ending the SIZE's lifetime; without it 004a4810 is lost.
+// STAND-IN (frame-layout): the bare block ending the SIZE's lifetime; without it 004a4810 is lost.
 // This reconstructed sizing boundary and its width-only SIZE lifetime reproduce
 // the retail iterator calls and frame reuse; the original source spelling is unknown.
 static inline void GetMenuPanelSize(CMenuOptionsList *list, float &pw, float &fh)

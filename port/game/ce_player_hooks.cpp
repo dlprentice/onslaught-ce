@@ -283,8 +283,9 @@ void BuildSlotObs(uint8_t slot, CBattleEngine *be, uint32_t simTick, uint32_t ma
 		}
 	}
 
-	// Collect fog-of-war-filtered entities into static BSS buffer using stack ListIterator & read-only handle/spawnSeq lookup.
+	// Collect fog-of-war-filtered entities into static BSS buffer using stack ListIterator & O(1) read-only handle/spawnSeq lookup.
 	uint32_t entCount = 0u;
+	CeEntityWorldLookupScope worldLookupScope;
 	ListIterator<CUnit> it(&WORLD.GetUnitNB());
 	for (CUnit *u = it.First(); u; u = it.Next())
 	{

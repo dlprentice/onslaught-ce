@@ -79,17 +79,19 @@ def static_checks():
     anchor_coop = "(CE_LockstepRequested() || (!PortCeIsSplitScreen() && ENGINE.GetNumViewpoints() == 1))"
     if "CeHudAnchorEnabled() && " + anchor_coop not in anchor_text(True):
         fail("a network co-op game is not let through ce_hud_anchor.cpp's gate")
-    after = (PORT / "patches/0157-network-hud-scale-coop.patch").read_text()
-    if after.count(coop) != 5 or after.count(eligible) != 10 or after.count("\n+#ifdef CE_NETWORK_OFF\n") != 5:
-        fail("patch 0157 no longer rewrites the HUD scale's five scopes as main's test in its CE_NETWORK_OFF branch and the co-op test in the other")
-    scale = (PORT / "patches/0089-ce-hud-scale.patch").read_text()
-    if scale.count(eligible) < 2:
+    split_eligible = "!CE_SPLIT_HUD() && ENGINE.GetNumViewpoints() == 1"
+    split_coop = "(CE_LockstepRequested() || (!CE_SPLIT_HUD() && ENGINE.GetNumViewpoints() == 1))"
+    after = build.overlay_blocks_text("0157")
+    if after.count(split_coop) != 5 or after.count(split_eligible) != 10 or after.count("#ifdef CE_NETWORK_OFF\n") != 5:
+        fail("block 0157 no longer rewrites the HUD scale's five scopes as main's test in its CE_NETWORK_OFF branch and the co-op test in the other")
+    scale = build.overlay_blocks_text("0089")
+    if scale.count(split_eligible) < 2:
         fail("the HUD scale's scopes no longer use the viewpoint test that PortHudAnchored mirrors")
-    inset = (PORT / "patches/0043-widescreen-hud-inset.patch").read_text()
+    inset = build.overlay_blocks_text("0043")
     if inset.count("PortHudInset(ceObjW)") != 6 or "const float ceObjW = (PortCeLayer() && mViewportWidth > 0.f) ? mViewportWidth : (float)PLATFORM.GetWindowWidth();" not in inset:
         fail("the objective panel's six explicit inset terms changed (they follow PortHudBegin's decision)")
     if inset.count("PortHudBegin(portHudOffset, float(GetViewportForViewpoint(0)->Width))") != 2:
-        fail("patch 0043's two PortHudBegin calls changed")
+        fail("block 0043's two PortHudBegin calls changed")
     return block
 
 
@@ -156,7 +158,7 @@ def mutant_checks(out, fakes, block):
         (folder / "hud_scale.cpp").write_text(sources["port/platform/common/hud_scale.cpp"])
         binary = folder / "driver"
         subprocess.run(["g++", "-std=c++17", "-O1", "-w", "-I" + str(folder), "-I" + str(fakes), "-I" + str(PORT / "include"),
-                        str(PORT / "tools/hud_anchor_driver.cpp"), str(folder / "ce_hud_anchor.cpp"), str(folder / "hud_scale.cpp"), "-o", str(binary)],
+                        str(PORT / "tools/tests/hud_anchor_driver.cpp"), str(folder / "ce_hud_anchor.cpp"), str(folder / "hud_scale.cpp"), "-o", str(binary)],
                        check=True, timeout=60)
         if driver_passes(binary) is None:
             fail("mutant %r was not caught by the executed driver" % name)
@@ -178,7 +180,7 @@ def main():
         (out / "ce_hud_anchor_network.cpp").write_text(anchor_text(True))
         binary = out / "hud-anchor-test"
         command = ["g++", "-std=c++17", "-O2", "-Wall", "-Wextra", "-Werror", "-I" + str(out), "-I" + str(fakes),
-                   "-I" + str(PORT / "include"), str(PORT / "tools/hud_anchor_driver.cpp"),
+                   "-I" + str(PORT / "include"), str(PORT / "tools/tests/hud_anchor_driver.cpp"),
                    str(out / "ce_hud_anchor_default.cpp"), str(PORT / "platform/common/hud_scale.cpp"), "-o", str(binary)]
         subprocess.run(command, check=True, timeout=60)
         failure = driver_passes(binary)
@@ -187,7 +189,7 @@ def main():
         mutant_checks(out, fakes, block)
         coop_bin = out / "hud-anchor-coop-test"
         subprocess.run(["g++", "-std=c++17", "-O2", "-Wall", "-Wextra", "-Werror", "-I" + str(fakes), "-I" + str(PORT / "include"),
-                        str(PORT / "tools/hud_anchor_coop_driver.cpp"), str(out / "ce_hud_anchor_network.cpp"),
+                        str(PORT / "tools/tests/hud_anchor_coop_driver.cpp"), str(out / "ce_hud_anchor_network.cpp"),
                         str(PORT / "platform/common/hud_scale.cpp"), "-o", str(coop_bin)], check=True, timeout=60)
         ran = subprocess.run([str(coop_bin)], capture_output=True, text=True, timeout=10)
         if ran.returncode or "PASS" not in ran.stdout:
@@ -196,7 +198,7 @@ def main():
         gate = "(CE_LockstepRequested() || (!PortCeIsSplitScreen() && ENGINE.GetNumViewpoints() == 1))"
         weak = anchor_text(True).replace(gate, "(!PortCeIsSplitScreen() && ENGINE.GetNumViewpoints() == 1)")
         (out / "ce_hud_anchor_weak.cpp").write_text(weak)
-        subprocess.run(["g++", "-std=c++17", "-O2", "-w", "-I" + str(fakes), "-I" + str(PORT / "include"), str(PORT / "tools/hud_anchor_coop_driver.cpp"),
+        subprocess.run(["g++", "-std=c++17", "-O2", "-w", "-I" + str(fakes), "-I" + str(PORT / "include"), str(PORT / "tools/tests/hud_anchor_coop_driver.cpp"),
                         str(out / "ce_hud_anchor_weak.cpp"), str(PORT / "platform/common/hud_scale.cpp"), "-o", str(out / "coop-weak")], check=True, timeout=60)
         if weak == anchor_text(True) or subprocess.run([str(out / "coop-weak")], capture_output=True, text=True, timeout=10).returncode == 0:
             fail("a gate that leaves a co-op game out was not caught by the co-op driver")

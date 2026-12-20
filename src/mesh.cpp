@@ -323,7 +323,7 @@ BOOL CMesh::InitFromFile(char *name, SINT flags)
 // FUNCTION: 0x004a5930 init:MESH_CHUNK
 UINT	MESH_CHUNK = MKID("MESH");
 
-extern BOOL	gNoMeshPartOptimise;		// 00662f48 (name ours): skips OptimiseParts
+#include "CLIParams.h"						// CLIPARAMS.mNoMeshPartReduction (00662f48 = +0x190): skips OptimiseParts
 
 // The identity, row by row through FVector (004a8613..004a86a4).
 static inline void SetIdentity(FMatrix &m)
@@ -344,7 +344,7 @@ static inline void SetIdentity(FMatrix &m)
 // 10846 bytes off, 191 calls; in Deserialize: 1454 bytes (the ablation table above Load).
 
 //******************************************************************************************
-// STAND-IN accessor: CMeshPart::GetHFrameOrientation with a named local, file-local. There is no evidence
+// STAND-IN (inline-budget) accessor: CMeshPart::GetHFrameOrientation with a named local, file-local. There is no evidence
 // that Stuart's accessor had one; it is chosen for its effect on the inline ids. Its local takes one pool-A inline id per
 // expansion, which the operator* expansions that follow in the same statement pop, and so moves the term order of the
 // 1/3 block's matrix chain to retail's order. Used in that one chain statement only. Without it (the plain accessor
@@ -354,7 +354,7 @@ static inline void SetIdentity(FMatrix &m)
 static inline FMatrix &KeyOf(CMeshPart *part, SINT k) { FMatrix *p = &part->mHFrameOrientations[k]; return *p; }
 
 //******************************************************************************************
-// ABLATION OF LOAD'S STAND-INS AND CONCESSIONS (2026-10-15, at 9970fe15). Each row takes ONE device out of the text and compiles naturally with the typed new at
+// ABLATION OF LOAD'S stand-ins AND CONCESSIONS (2026-10-15, at 9970fe15). Each row takes ONE device out of the text and compiles naturally with the typed new at
 // its single `{ }` (MemoryManager.h); every number below is that measurement, and the older numbers in the comments further down are history. Reference: natural
 // shape score 0/28/27, 192 calls, frame 0x83c, own size 9822 (window 9804..9841 at this typed new), strict FP ledger vs main 256 reproduced, lost 0;
 // the byte check of src/mesh.cpp: CMesh::Load 13 bytes off (4a6f5c..4a6fba the 2456 chain's x-sm product issue order, 4a8da6 a base/index order), the
@@ -375,7 +375,7 @@ static inline FMatrix &KeyOf(CMeshPart *part, SINT k) { FMatrix *p = &part->mHFr
 //  - frame buffers: path[352] -> path[256] 59 bytes (frame 0x7dc), name[MAX_PATH] -> name[256] 46 bytes, status[128] -> status[256] 203 bytes (nat 4/320/217, frame 0x8bc).
 //  - corners and c declared after o -> ahead of box: 17 bytes (+4 at 4a98bd..4a98c4).
 //  - the extremes' id order (minx miny, then the maxes with dead zeros, then minz) -> the plain declaration: 15 bytes (+2 at 4aa1af..4aa1b6), nat 0/32/29.
-//  - the four dead operator statements (STAND-IN, below), natural / bytes / lost: without the 2.04 branch's 156/1114/7172 c191, 7142, 9; without one of the two after the
+//  - the four dead operator statements (STAND-IN (control-flow), below), natural / bytes / lost: without the 2.04 branch's 156/1114/7172 c191, 7142, 9; without one of the two after the
 //    extremes 155/1113/9172 c191, 9142, 8; without both 217/1517/11953 c190, 11907, 9; without `ori * za` (was az) 164/1264/9171 c191, 9141, 8; without all four 335/1763/11933 c190, 11887, 12.
 //  - the typed new's single `{ }` -> the plain body: 12217 bytes, nat 340/2356/12311 c188, lost 9. Extra empty blocks (K): 1 is clean (192 calls), 2..12 give 193, 13 gives 194, 14 gives 196.
 // No cost at 9970fe15 (the text now takes the natural form): KeyOf in the 2456 block's orientation copy; `FMatrix sm;` and the nine products declared before the 1/3
@@ -383,7 +383,7 @@ static inline FMatrix &KeyOf(CMeshPart *part, SINT k) { FMatrix *p = &part->mHFr
 // Hunks left (13 bytes): 4a6f5c..4a6fba (12 lines) and 4a8da6 (1 line), held by F and B/D.
 
 //******************************************************************************************
-// STAND-IN (2026-10-14): the key blocks' quaternion conversions are written out in place.
+// STAND-IN (frame-layout): the key blocks' quaternion conversions are written out in place.
 // The #line spans say retail's key blocks are about 90 lines longer than a helper call, and retail's frame keeps ONE set of nine spilled quaternion
 // products per key block, shared by the block's rotation and its scale rotation (packer classes {A.zz B.zz C.yy D.yy} ..., slots 128, 120, 112, 132, 4, 8):
 // so each key block's nine products are locals of its loop (their declaration point changes nothing at 9970fe15), computed in place for the rotation and again for the scale
@@ -407,7 +407,7 @@ static inline FMatrix &KeyOf(CMeshPart *part, SINT k) { FMatrix *p = &part->mHFr
 // each; both AnimModeLoops results unnamed, 148 bytes; the 2.04+ arms' rtex unnamed, 9218 bytes (9001 with the own size restored).
 // INTEGRATED EXPLORATION, concessions over the rule base 599cc575: (1) the conversions in place (above); (2) corners and the counter c declared
 // after o, not ahead of box (placement chosen by search, below); (3) the f counter in the second key loop (the leaked f);
-// (4) the symbol-source rules above (named results; the tex4 texture arms); (5) STAND-IN: the one-trip loop around the texture frame store (a carrier,
+// (4) the symbol-source rules above (named results; the tex4 texture arms); (5) STAND-IN (control-flow): the one-trip loop around the texture frame store (a carrier,
 // in the 2.07 frames loop). Which of these Stuart wrote is not known; the bytes cannot show it.
 
 //******************************************************************************************
@@ -483,14 +483,14 @@ static inline FMatrix &KeyOf(CMeshPart *part, SINT k) { FMatrix *p = &part->mHFr
 // pointer classes, not symbols: a second definition of part in the 2.04 part loop joins a new pointer class at every block part flows
 // through (+53 here: N 919 -> 972, symbols and ids unmoved), and an arm that never runs is enough (`if (0) part = NULL;`; a self
 // copy, a constant-false test and part = mParts[i] give the same; a use in the arm, an empty arm and a real condition do not, or
-// emit code). STAND-IN: the original source of these classes is unknown (a conditional second definition that emits no code); the
+// emit code). STAND-IN (compiler-ids): the original source of these classes is unknown (a conditional second definition that emits no code); the
 // plain form gives masked/register-only new header 14/0, 1/3 header 18/0, new tail 10/3, tail 4/0 and shape score 424;
 // with the arm 2/0, 0/0, 0/3, 0/0 and 382 (own size +11 to 8747, the same inline decisions, mesh.cpp's other 39 matches unchanged).
 // Ids (2026-10-13, private): with the alias classes supplied, what is left outside the box is operand order, which
 // follows the pool-A inline ids. A uniform shift of 12-14 (unused locals at the end of Load; their position does not matter) puts
 // the 2456 block's sums at 23/7 and the 1/3 block's at 2/1, but only counts, never positions, and the old format needs 57 or more.
 // Positional sources do it block by block: the 2456 block's frame-key counter declared in its for-init (a scan of the
-// per-loop counters; k2456 41/7 -> 23/7, a plain source form) and the STAND-IN KeyOf accessor in the 1/3 block's chain (k13 18/1 ->
+// per-loop counters; k2456 41/7 -> 23/7, a plain source form) and the STAND-IN (inline-budget) KeyOf accessor in the 1/3 block's chain (k13 18/1 ->
 // 2/1). Together: shape score 382 2846 13733 -> 348 2842 13738, own size 8748 (window 8708..8766), N 975, frame classes
 // reproduced 34 of 166 -> 36 of 162. Not moved: the old format (29/6; a uniform 14 gives 17/6), the box, and k2456's last 23/7.
 // Near miss (state on 2026-10-02):
@@ -672,7 +672,7 @@ BOOL CMesh::InitFromMem(CDXMemBuffer &file, SINT flags)
 				if (part)
 				{
 					// relative to the part
-					// STAND-IN (spelling): retail's position update is an inline FVector::operator-= (004a9127..004a9141, the same
+					// STAND-IN (operand-order): retail's position update is an inline FVector::operator-= (004a9127..004a9141, the same
 					// fld/fsub/fstp triples); written field by field no expansion runs before the orientation product, so the product's expansions
 					// pop the same free-list ids as in f3358eda's swapped statement order (which this replaces, with retail's instruction order
 					// back) and its last row sums (X + Z) + Y as retail's does (004a92c8, 004a92ed; origin/main reproduces them, 8f94dea6 did not).
@@ -730,7 +730,7 @@ BOOL CMesh::InitFromMem(CDXMemBuffer &file, SINT flags)
 		// Declared at the function head instead (at 9970fe15): CMesh::Load 5811 bytes off (every frame slot above it moves), natural 0/1428/5829, ledger unchanged.
 		SINT	num_layers;
 		SINT	c0;		// Stuart's branch-scope counter (InitFromMem 769); each part arm's children loop declares its own c1 (see COUNTERS above the function)
-		// STAND-IN (dead padding, an authorized concession for Load's last rows): this statement and three more
+		// STAND-IN (compiler-ids): this statement and three more
 		// (two `(void)(ID_FMATRIX * ZERO_FVECTOR);` after the box's extremes are declared, `(void)(ori * za);` after corners[7]) are inline operator expansions
 		// whose results nothing reads. They compile to no code and exist for the ids the compiler spends on them: C2 numbers the temporaries and field
 		// symbols of every expansion before it removes the dead ones. Against e1b9eb2f (thirteen-block typed new) they move the pass-9 field symbols, the late
@@ -818,7 +818,7 @@ BOOL CMesh::InitFromMem(CDXMemBuffer &file, SINT flags)
 						if (f < 1)
 						{
 							mTextures[c0].mTextureBlend[f] = alpha;
-							// STAND-IN (a carrier, kept to reach 100% first): a one-trip loop around this store. The counter z is in both
+							// STAND-IN (control-flow): a one-trip loop around this store. The counter z is in both
 							// indices, so the loop optimizer gets strength-reduction candidates here and the textures loop's induction temporaries are numbered later; the
 							// header's `mTextures + i * 36` sums then come out in retail's order (retail adds the index first). The original has no such loop; the natural
 							// review replaces it with the original's real structure. Without it (at 9970fe15): own 9793, CMesh::Load 9281 bytes off, natural 367/2093/9299, 193 calls, ledger lost 8;
@@ -953,7 +953,7 @@ BOOL CMesh::InitFromMem(CDXMemBuffer &file, SINT flags)
 					stm.Row[0] *= scale.X;
 					stm.Row[1] *= scale.Y;
 					stm.Row[2] *= scale.Z;
-					KeyOf(mp, i) = KeyOf(mp, i) * m.Inverse() * stm * m;
+					mp->GetHFrameOrientation(i) = KeyOf(mp, i) * m.Inverse() * stm * m;
 				}
 				mp->mOrientation = mp->GetHFrameOrientation(0);
 				mp->mOffsetPos = mp->GetKeyPosition(0);
@@ -1072,7 +1072,7 @@ BOOL CMesh::InitFromMem(CDXMemBuffer &file, SINT flags)
 					stm.Row[0] *= scale.X;
 					stm.Row[1] *= scale.Y;
 					stm.Row[2] *= scale.Z;
-					// STAND-IN: private maths source-shape candidate; see MeshMathsPrivate.h.
+					// STAND-IN (operand-order): private maths source-shape candidate; see MeshMathsPrivate.h.
 					mp->GetHFrameOrientation(i) = (mp->GetHFrameOrientation(i) * m.Inverse()).MeshLoadSecondProduct(stm).MeshLoadCoupledProduct(m);
 				}
 				mp->mOrientation = mp->GetHFrameOrientation(0);
@@ -1161,7 +1161,7 @@ BOOL CMesh::InitFromMem(CDXMemBuffer &file, SINT flags)
 				CAnimMode	*amode = mAnimModes;
 				for (SINT i = 0; i < mNumAnimModes; amode++, i++)
 				{
-					// STAND-IN: n is initialised at the loop head (a redundant store, no code). Its first reference then comes before irate's,
+					// STAND-IN (control-flow): n is initialised at the loop head (a redundant store, no code). Its first reference then comes before irate's,
 					// so n is numbered before irate and `(float)irate * n` loads irate first (fild irate, fimul n: retail's 004a8807). There is no evidence beyond the
 					// order; the natural review replaces it with the original's own order of first references. Without it (at 9970fe15): CMesh::Load 22 bytes off (+9 at 4a8807..4a880b), natural 0/32/36.
 					SINT	n = 0;
@@ -1220,30 +1220,30 @@ BOOL CMesh::InitFromMem(CDXMemBuffer &file, SINT flags)
 	OptimiseTextures();
 	for (i = 0; i < mNumParts; i++)
 		mParts[i]->BuildChain();
-	if (!gNoMeshPartOptimise)
+	const CCLIParams &cli = CLIPARAMS; if (!cli.mNoMeshPartReduction)
 		OptimiseParts();
 
 	if (mParts)
 	{
-		SINT	c0;		// Stuart's block counter over the bounding volumes (InitFromMem 1543)
-		for (c0 = 0; c0 < mNumParts; c0++)
+		// reuse i over the bounding volumes (keeps total local symbol count with cli above)
+		for (i = 0; i < mNumParts; i++)
 		{
-			if (mParts[c0])
+			if (mParts[i])
 			{
-				mParts[c0]->GenerateSimpleBoundingBox();
-				if (mParts[c0]->mPartType == 4)
+				mParts[i]->GenerateSimpleBoundingBox();
+				if (mParts[i]->mPartType == 4)
 				{
 					// a camera: a small box
-					mParts[c0]->mBoundingBox->mOrigin.Set(0, 0, 0);
-					mParts[c0]->mBoundingBox->mAxes.Set(0.05f, 0.05f, 0.1f);
-					mParts[c0]->mBoundingBox->CalculateRadius();
+					mParts[i]->mBoundingBox->mOrigin.Set(0, 0, 0);
+					mParts[i]->mBoundingBox->mAxes.Set(0.05f, 0.05f, 0.1f);
+					mParts[i]->mBoundingBox->CalculateRadius();
 				}
-				if (mParts[c0]->mPartType == 5)
+				if (mParts[i]->mPartType == 5)
 				{
 					// an emitter
-					mParts[c0]->mBoundingBox->mOrigin.Set(0, 0, 0);
-					mParts[c0]->mBoundingBox->mAxes.Set(0.1f, 0.1f, 0.1f);
-					mParts[c0]->mBoundingBox->CalculateRadius();
+					mParts[i]->mBoundingBox->mOrigin.Set(0, 0, 0);
+					mParts[i]->mBoundingBox->mAxes.Set(0.1f, 0.1f, 0.1f);
+					mParts[i]->mBoundingBox->CalculateRadius();
 				}
 			}
 		}
@@ -1266,7 +1266,7 @@ BOOL CMesh::InitFromMem(CDXMemBuffer &file, SINT flags)
 		float	maxz = -999999.f;
 		float	radius = 0;
 		float	median = 0;
-		// STAND-IN (dead padding; see the first one, in the 2.04 branch): two FMatrix * FVector expansions on the file's own constants that
+		// STAND-IN (compiler-ids) [dead padding; see the first one, in the 2.04 branch]: two FMatrix * FVector expansions on the file's own constants that
 		// nothing reads, after the extremes' declarations (before them they would move the locals' ids). With one of them natural is 155/1113/9172, with neither
 		// 217/1517/11953 (the other two statements kept). Any of the three early statements may sit elsewhere before corners[0] (the 2.04 head, the old
 		// branch's end, the function head, before OptimiseTextures()) with the same result; after the 1/3 chain (line 892) the shape is 14 and the bytes 56.
@@ -1302,7 +1302,7 @@ BOOL CMesh::InitFromMem(CDXMemBuffer &file, SINT flags)
 			vp[5] = pos + v + ori * (-xa + ya - za);
 			vp[6] = pos + v + ori * (-xa - ya - za);
 			vp[7] = pos + v + ori * (-xa - ya + za);
-			// STAND-IN (dead padding; see the first one, in the 2.04 branch): an FMatrix * FVector expansion nothing reads. It sits after the
+			// STAND-IN (compiler-ids) [dead padding; see the first one, in the 2.04 branch]: an FMatrix * FVector expansion nothing reads. It sits after the
 			// corner X fields were numbered, so everything after it (the Y/Z fields, the late matrix, the values) moves and the X fields do not; placed before
 			// vp[4] it moves the X fields too and the rows break again. Without it: natural 164/1264/9171, box 19 lines, k2456 52, k13 65.
 			(void)(ori * za);
@@ -1616,7 +1616,7 @@ FVector CMesh::GetRandomVertexPos(CMeshPart **part)	// FUNCTION: 0x004aa940
 // - Natural: retail has no count local: its part loops re-read mNumParts (004ab09f, 004ab0fc, 004ab106); the bounding
 //   box is cleared before next is read (retail's store order at 004aac15).
 // - Stuart's `new CMESHPART` (CMESHPART = CDXMeshPart): the parts are allocated as CDXMeshPart (DXMeshPart.h), for retail's raw new pointer.
-// - STAND-IN 2: the frame parts' test is spelled `0 < mesh->mNumSequences`. It compiles to the same `test; jle` as
+// - STAND-IN (control-flow): the frame parts' test is spelled `0 < mesh->mNumSequences`. It compiles to the same `test; jle` as
 //   `> 0` but numbers the frame-part address temporary one higher, which puts the index first in retail's
 //   [edi+ecx] at 004ab19e and 004ab1cb (`> 0` gives [ecx+edi]; `!= 0` also fixes it but tests with je).
 #line 2429
@@ -1740,7 +1740,7 @@ CMesh *CMesh::Deserialize(CChunkReader *c, CChunkReader *data)	// FUNCTION: 0x00
 			SAFE_DELETE(mesh->mParts[i]->mPolyBucket);
 	}
 
-	if (0 < mesh->mNumSequences)		// STAND-IN 2 (see the function comment)
+	if (0 < mesh->mNumSequences)		// STAND-IN (control-flow) [see the function comment]
 	{
 		data->GetNext();
 		data->Read(mesh->mSequences, sizeof(CCutsceneSequence), mesh->mNumSequences);
@@ -1826,7 +1826,7 @@ static SINT	sPartsRemoved;		// 00704af4
 // numbers `child + 200`'s address temporary one lower (t5ad to t5ac: its IND key falls from 0x4007 to 0x0007 and the
 // key sums turn round, the rank tool); the removal loop as a guarded do-while takes one id more before it (t55a to t55b)
 // with the same code. A for loop's test written `mNumParts > i` did that too, but flipped the cmp.
-// STAND-IN: the root arm reads mParts[0] through `if (!parent) parent = mParts[0];`. parent is
+// STAND-IN (control-flow): the root arm reads mParts[0] through `if (!parent) parent = mParts[0];`. parent is
 // always null there (the else of `if (parent)`), so the test is folded before register allocation and emits no code,
 // but the conditional assignment keeps parent as a register web for mParts[0] (coloured eax before the scratch
 // chooser) where a plain read, or plain `parent = mParts[0];`, is forward-substituted into a chooser temporary.
@@ -2012,7 +2012,7 @@ void CMesh::OptimiseParts()	// FUNCTION: 0x004ab360
 			else
 			{
 				// the root: its only child takes its place
-				if (!parent)		// STAND-IN (see the function comment): always true here, folds away
+				if (!parent)		// STAND-IN (control-flow) [see the function comment]: always true here, folds away
 					parent = mParts[0];
 				child = parent->mChildren[0];
 				c = child->mPartNumber;

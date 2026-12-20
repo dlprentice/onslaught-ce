@@ -57,6 +57,7 @@ bool recoveryAttempt;
 // One device change at a time. A release or restore callback can present a wait screen, and whatever runs after a
 // present (the frame-end window request, a message pump) must find the change still open and stay out of it.
 bool deviceChanging;
+bool startupQuitRequested;
 unsigned refusedEntries;
 uint64_t deviceGeneration;
 unsigned physicalAdapter[10], mappedAdapterCount;
@@ -421,8 +422,14 @@ HRESULT CD3DApplication::Create(HINSTANCE instance)
     m_dwWindowStyle = GetWindowLong(m_hWnd, GWL_STYLE);
     GetWindowRect(m_hWnd, &m_rcWindowBounds);
     GetClientRect(m_hWnd, &m_rcWindowClient);
+    startupQuitRequested = false;
     result = Initialize3DEnvironment(false);
-    if (FAILED(result)) { Drop(m_pD3D); return DisplayErrorMsg(result, 1); }
+    if (FAILED(result))
+    {
+        Drop(m_pD3D);
+        if (startupQuitRequested) return result;
+        return DisplayErrorMsg(result, 1);
+    }
     DXUtil_Timer(TIMER_START);
     m_bReady = TRUE;
     return S_OK;
@@ -632,8 +639,9 @@ HRESULT CD3DApplication::Initialize3DEnvironment(bool reset)
     TEXTURE_ALLOW_32_BIT.Set(-1.f);
     LoadCardId(const_cast<char *>(CLIPARAMS.mCardID ? "c:\\cardid.txt" : "cardid.txt"));
     bool lockable = TRY_LOCKABLE_BB.mValue != 0;
+    unsigned devLostRetries = 0;
     HRESULT result = E_FAIL;
-    for (unsigned attempt = 0; attempt < 7; ++attempt)
+    for (unsigned attempt = 0; attempt < 7; )
     {
         D3DAdapterInfo &adapter = m_Adapters[m_dwAdapter];
         D3DDeviceInfo &device = *GetCurrentDevice();
@@ -663,7 +671,7 @@ HRESULT CD3DApplication::Initialize3DEnvironment(bool reset)
                 }
             }
         }
-        if (attempt == 6) { device.MultiSampleType = D3DMULTISAMPLE_NONE; lockable = false;
+        if (attempt == 6 && result != D3DERR_DEVICELOST) { device.MultiSampleType = D3DMULTISAMPLE_NONE; lockable = false;
                             if (!m_bWindowed) device.dwCurrentMode = ModeAtSize(device, m_dwCreationWidth, m_dwCreationHeight); }
         if (m_bWindowed && (!window->valid || !PublishWindowMode(*this, *window, reset))) return E_FAIL;
         D3DModeInfo &mode = device.modes[device.dwCurrentMode];
@@ -731,12 +739,33 @@ HRESULT CD3DApplication::Initialize3DEnvironment(bool reset)
             Drop(resourceQuery);
             if (m_pd3dDevice) ++deviceGeneration;
             Drop(m_pd3dDevice);
+            if (result == D3DERR_DEVICENOTRESET) result = D3DERR_DEVICELOST;
+            if (result != D3DERR_DEVICELOST) break;
+        }
+        // A cooperative reset or post-drop recreate can race another focus change. Return immediately so the outer
+        // shell pumps restoration/close messages before retrying; a temporary loss never degrades or falls back to REF.
+        if (result == D3DERR_DEVICELOST && recoveryAttempt) return result;
+        if (result == D3DERR_DEVICELOST)
+        {
+            // Startup (!reset) has no outer recovery owner: pump pending messages briefly before retrying (bounded <= 1.5 s).
+            if (!reset)
+            {
+                MSG msg;
+                for (unsigned pumped = 0; pumped < 64 && PeekMessage(&msg, NULL, 0, 0, PM_REMOVE); ++pumped)
+                {
+                    if (msg.message == WM_QUIT) { PostQuitMessage(static_cast<int>(msg.wParam)); startupQuitRequested = true; return result; }
+                    TranslateMessage(&msg);
+                    DispatchMessage(&msg);
+                    if (startupQuitRequested) return result;
+                }
+                if (devLostRetries++ < 30) { Sleep(50); continue; }
+                break;
+            }
+            // Runtime Reset (!recoveryAttempt): bound retries and let presentationFailureOwner hand off to RecoverLostDevice().
+            if (devLostRetries++ < 3) { Sleep(50); continue; }
             break;
         }
-        // A cooperative reset can race another focus change. Keep its device and let the outer shell pump
-        // restoration/close messages before retrying; a temporary loss is not a reason to create a REF device.
-        if (result == D3DERR_DEVICELOST && resetting && recoveryAttempt) return result;
-        if (result == D3DERR_DEVICELOST) { Sleep(100); continue; }
+        ++attempt;
         if (lockable) { lockable = false; continue; }
         if (m_d3dpp.MultiSampleType != D3DMULTISAMPLE_NONE) { device.MultiSampleType = D3DMULTISAMPLE_NONE; continue; }
         if (m_bWindowed) break;
@@ -747,7 +776,7 @@ HRESULT CD3DApplication::Initialize3DEnvironment(bool reset)
     }
     RestoreMode(*GetCurrentDevice(), *window);
     // The reference rasterizer is a final fallback, never a recursion back into HAL.
-    if (!presentationTransition && presentationFailureOwner != this && GetCurrentDevice()->DeviceType == D3DDEVTYPE_HAL)
+    if (result != D3DERR_DEVICELOST && result != D3DERR_DEVICENOTRESET && !presentationTransition && presentationFailureOwner != this && GetCurrentDevice()->DeviceType == D3DDEVTYPE_HAL)
     {
         D3DAdapterInfo &adapter = m_Adapters[m_dwAdapter];
         for (DWORD i = 0; i < adapter.dwNumDevices; ++i)
@@ -770,6 +799,7 @@ HRESULT CD3DApplication::Resize3DEnvironment()
     if (presentationFailureOwner == this) return D3DERR_DEVICELOST;
     if (DeviceRecoveryPending()) return D3DERR_DEVICELOST;
     if (deviceChanging) return RefuseNestedChange("Resize3DEnvironment");
+    if (!m_pd3dDevice) return E_FAIL;
     WindowModeState *window = CurrentWindowState(*this);
     if (!window || (!m_bWindowed && window->only)) return E_FAIL;
     DeviceChange running;
@@ -827,7 +857,7 @@ bool CD3DApplication::DeviceRecoveryPending() const { return recoveryOwner == th
 
 HRESULT CD3DApplication::RecoverLostDevice()
 {
-    if ((!m_pd3dDevice && presentationFailureOwner != this) || (recoveryOwner && recoveryOwner != this)) return E_FAIL;
+    if ((!m_pd3dDevice && !DeviceRecoveryPending()) || (recoveryOwner && recoveryOwner != this)) return E_FAIL;
     if (recoveryAttempt) return D3DERR_DEVICELOST;
     if (deviceChanging) return RefuseNestedChange("RecoverLostDevice");
     struct Attempt
@@ -852,7 +882,7 @@ HRESULT CD3DApplication::RecoverLostDevice()
     }
     // No message dispatch occurs in this scope. The guard also prevents callback-triggered nested recovery.
     result = Initialize3DEnvironment(true);
-    if (result == D3DERR_DEVICELOST) return result;
+    if (result == D3DERR_DEVICELOST || result == D3DERR_DEVICENOTRESET) return D3DERR_DEVICELOST;
     recoveryOwner = NULL;
     if (SUCCEEDED(result))
     {
@@ -955,7 +985,7 @@ LRESULT CD3DApplication::MsgProc(HWND window, UINT message, WPARAM wparam, LPARA
 {
     switch (message)
     {
-    case WM_CLOSE: LT.TriggerQuit(); return 0;
+    case WM_CLOSE: startupQuitRequested = true; LT.TriggerQuit(); return 0;
     case WM_COMMAND:
         if (LOWORD(wparam) == IDM_EXIT) { SendMessage(window, WM_CLOSE, 0, 0); return 0; }
         if (LOWORD(wparam) == IDM_CHANGEDEVICE) return 0;
@@ -1000,13 +1030,20 @@ LRESULT CD3DApplication::MsgProc(HWND window, UINT message, WPARAM wparam, LPARA
                         m_d3dpp.BackBufferWidth = static_cast<UINT>(width);
                         m_d3dpp.BackBufferHeight = static_cast<UINT>(height);
                         HRESULT result = Resize3DEnvironment();
-                        if (result == D3DERR_DEVICELOST || result == D3DERR_DEVICENOTRESET)
+                        HRESULT lostCheck = result;
+                        if (FAILED(result) && result != D3DERR_DEVICELOST && result != D3DERR_DEVICENOTRESET && m_pd3dDevice)
+                        {
+                            HRESULT coopAfter = m_pd3dDevice->TestCooperativeLevel();
+                            if (coopAfter == D3DERR_DEVICELOST || coopAfter == D3DERR_DEVICENOTRESET)
+                                lostCheck = coopAfter;
+                        }
+                        if (lostCheck == D3DERR_DEVICELOST || lostCheck == D3DERR_DEVICENOTRESET)
                         {
                             m_rcWindowBounds = bounds;
                             m_rcWindowClient = clientRect;
                             if (deviceObjectsLive)
                             {
-                                DeleteDeviceObjects();
+                                ReleaseDeviceObjects(false);
                                 ++deviceGeneration;
                                 deviceObjectsLive = false;
                             }
@@ -1032,14 +1069,34 @@ LRESULT CD3DApplication::MsgProc(HWND window, UINT message, WPARAM wparam, LPARA
             if (previous.right - previous.left != m_rcWindowClient.right - m_rcWindowClient.left ||
                 previous.bottom - previous.top != m_rcWindowClient.bottom - m_rcWindowClient.top)
             {
-                // Keep the latest client rectangle for the pending reset, without nested invalidation/reset.
-                if (DeviceRecoveryPending()) break;
+                // Keep the latest client rectangle for the pending reset/startup, without resizing a missing or busy device.
+                if (!m_bReady || !m_pd3dDevice || deviceChanging || presentationTransition || DeviceRecoveryPending()) break;
+                const BOOL wasReady = m_bReady;
                 m_bReady = FALSE;
                 m_d3dpp.BackBufferWidth = m_rcWindowClient.right - m_rcWindowClient.left;
                 m_d3dpp.BackBufferHeight = m_rcWindowClient.bottom - m_rcWindowClient.top;
                 HRESULT result = Resize3DEnvironment();
+                HRESULT lostCheck = result;
+                if (FAILED(result) && result != D3DERR_DEVICELOST && result != D3DERR_DEVICENOTRESET && m_pd3dDevice)
+                {
+                    HRESULT coopAfter = m_pd3dDevice->TestCooperativeLevel();
+                    if (coopAfter == D3DERR_DEVICELOST || coopAfter == D3DERR_DEVICENOTRESET)
+                        lostCheck = coopAfter;
+                }
+                if (lostCheck == D3DERR_DEVICELOST || lostCheck == D3DERR_DEVICENOTRESET)
+                {
+                    if (deviceObjectsLive)
+                    {
+                        ReleaseDeviceObjects(false);
+                        ++deviceGeneration;
+                        deviceObjectsLive = false;
+                    }
+                    presentationFailureOwner = this;
+                    presentationRecoveryReady = wasReady || pauseDepth != 0;
+                    return 0;
+                }
                 if (FAILED(result)) return DisplayErrorMsg(result, 1), 0;
-                m_bReady = TRUE;
+                m_bReady = wasReady && pauseDepth == 0;
             }
         }
         break;

@@ -13,7 +13,7 @@
 //******************************************************************************************
 // Near miss (12 bytes), as CUnitAI's slot 9: retail takes the aim point's address after the matrix product's last
 // multiply (0048a218); this build takes it before.
-void CInfantryAI::Unknown9(CEvent *event)	// FUNCTION: 0x0048a030
+void CInfantryAI::Fight(CEvent *event)	// FUNCTION: 0x0048a030
 {
 	if (mForUnit->IsDying())
 		return;
@@ -24,7 +24,7 @@ void CInfantryAI::Unknown9(CEvent *event)	// FUNCTION: 0x0048a030
 
 	if (mTarget.ToRead())
 	{
-		SINT	band = mForUnit->Unknown4fb670(mTarget.ToRead());
+		SINT	band = mForUnit->CompareTargetRange(mTarget.ToRead());
 		if (!mTargetInReach)
 			band = 1;
 		switch (band)
@@ -65,7 +65,7 @@ void CInfantryAI::Unknown9(CEvent *event)	// FUNCTION: 0x0048a030
 		swept = TRUE;
 	}
 
-	float	delay = Unknown3();
+	float	delay = FireAtTarget();
 	if (swept)
 		delay = 0;
 	EVENT_MANAGER.AddEvent(3000, this, EVENT_MANAGER.GetTime() + delay, START_OF_FRAME, NULL, (CScheduledEvent *)event);

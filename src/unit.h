@@ -140,7 +140,7 @@ public:
 			BOOL	AnyWeaponUnknown50a290();								// 004fd760
 			BOOL	AnySpawnerUnknown4e4420();								// 004fd7a0
 			BOOL	AllSpawnersReady();										// 004fd7e0
-			BOOL	Unknown4fb5a0(CUnit *target);					// 004fb5a0: ret 4, tests unit slot 67, returns BOOL
+			BOOL	IsTargetInReach(CUnit *target);					// 004fb5a0: ret 4, tests unit slot 67, returns BOOL
 			BOOL	CanFireAt(CUnit *target, BOOL a);						// 004fb500 (CDropship::CanStayOpen 004480fc)
 			CActiveReader<CUnit>	*FindChild(SINT key);					// 004fd8d0
 			SINT	GetUnitDataUnknown120();								// 004fda10
@@ -170,9 +170,9 @@ public:
 			BOOL	IsLockable() { if (mUnitData) return mUnitData->mCanBeLocked; return TRUE; }	// 0040b938..0040b942; not virtual CanBeLocked
 			// GetTargetablePos uses the virtual pointer declaration above; the former reference overload
 			// was undefined and incorrectly emitted direct calls instead of slot 90 in HandleAutoAim.
-			BOOL	Unknown4fb3d0(CUnit *target);							// 004fb3d0
-			void	Unknown4fb840(CThing *target);							// 004fb840: picks the weapon or spawner to use on the target
-			SINT	Unknown4fb670(CThing *target);							// 004fb670: 0 in range, 1 too far, 2 too near
+			BOOL	CanTargetUnit(CUnit *target);							// 004fb3d0
+			void	SelectWeaponForTarget(CThing *target);							// 004fb840: picks the weapon or spawner to use on the target
+			SINT	CompareTargetRange(CThing *target);							// 004fb670: 0 in range, 1 too far, 2 too near
 			void	Unknown4fdad0(CThing *target);							// 004fdad0
 			void	Unknown4fc6e0(SINT type, SINT index, FVector &outPos, FMatrix &outOrientation, BOOL a, BOOL b);	// 004fc6e0
 			void	SpawnComponentEffects();								// 004fc220

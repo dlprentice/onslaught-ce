@@ -27,7 +27,7 @@ void CRTBuilding::Init(CInitRenderThing *init)	// FUNCTION: 0x004db8f0
 {
 	CRTMesh::Init(init);
 	mNumRubble = 6;
-	mRubble = NULL;	// STAND-IN (retail's own store; review F 2026-10-15): dropping it loses 004db8f0
+	mRubble = NULL;	// STAND-IN (inline-budget): dropping it loses 004db8f0
 	mRubble = CMesh::GetMesh(init->mUnknown100, 1);
 	if (!mRubble)
 	{

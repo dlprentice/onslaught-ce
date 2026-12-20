@@ -164,10 +164,17 @@ def main():
     parent.mkdir(parents=True, exist_ok=True)
     out = Path(tempfile.mkdtemp(prefix='run-', dir=parent))
     patched = build.patched_text(['Controller.cpp', 'Controller.h'], network=False)
-    base = build.patched_text(['Controller.cpp', 'Controller.h'], skip=(PATCH,), network=False)
+    base_ctrl = patched['Controller.cpp']
+    pure_0220 = [''.join(pl) for rel, ids, pl, _, _ in build.overlay_blocks(PATCH)
+                 if rel == 'Controller.cpp' and ids == ('0220',)]
+    assert len(pure_0220) == 2
+    for blk in pure_0220:
+        assert base_ctrl.count(blk) == 1
+        base_ctrl = base_ctrl.replace(blk, '', 1)
+    base = {'Controller.cpp': base_ctrl, 'Controller.h': patched['Controller.h']}
     patched_files = pieces(patched, True)
     base_files = pieces(base, False)
-    driver = ROOT / 'port/tools/ce_dodge_assist_driver.cpp'
+    driver = ROOT / 'port/tools/tests/ce_dodge_assist_driver.cpp'
     results = []
 
     def make(name, base_pieces, edits=()):
@@ -199,7 +206,7 @@ def main():
         line = ('PASS ' if ok else 'FAIL ') + binary.parent.name + ' ' + mode + ('' if ok else '  ' + p.stderr.strip()[:200])
         return rec, line
 
-    patch_text = (ROOT / 'port/patches' / PATCH).read_text(encoding='latin-1')
+    patch_text = build.overlay_diff_text(PATCH)
     assert re.findall(r'^\+\+\+ b/(\S+)', patch_text, re.M) == ['Controller.cpp'], 'the patch touches one file'
     assert not [l for l in patch_text.splitlines() if l.startswith('-') and not l.startswith('---')], 'the patch only adds'
     assert patch_text.count('\n@@') == 3, 'the patch has the declarations, the filter and the end hook'

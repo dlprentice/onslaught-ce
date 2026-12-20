@@ -307,7 +307,7 @@ void CInfantryUnit::Damage(float amount, CThing *inByThis, BOOL inDamageShields,
 		SetUnknown14C(d);
 	}
 
-	// STAND-IN (self-copy arm; labelled 2026-10-15, origin not recorded): the AI state is stored again when it
+	// STAND-IN (control-flow): the AI state is stored again when it
 	// already holds 2, which emits no store. Without it: score 11/27/53. Original: unknown.
 	if (mAI->mAIMode == 2)
 		mAI->mAIMode = 2;

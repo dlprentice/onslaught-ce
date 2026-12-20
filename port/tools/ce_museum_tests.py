@@ -606,10 +606,10 @@ def main(argv=None):
             ("switch-ignores-autoconfig", "!CLIPARAMS.mAutoConfigTest", "true", "autoconfig"),
             ("switch-ignores-demo", "!PLAYABLE_DEMO", "true", "demo")):
         bridge_mutant(name, before, after, scenario)
-    bridge_mutant("layer-ignores-clock", '"BEA_PORT_CLOCK", ', "", "clock")
-    bridge_mutant("layer-ignores-tape", '"BEA_PORT_TAPE", ', "", "tape")
-    bridge_mutant("layer-ignores-probes", '"BEA_PORT_PROBES", ', "", "probes")
-    bridge_mutant("layer-ignores-record", ', "BEA_PORT_RECORD"', "", "record")
+    bridge_mutant("layer-ignores-clock", '{"BEA_PORT_CLOCK",     ENV_FENCE},', "", "clock")
+    bridge_mutant("layer-ignores-tape", '{"BEA_PORT_TAPE",      ENV_FENCE | ENV_RECORD_SRC},', "", "tape")
+    bridge_mutant("layer-ignores-probes", '{"BEA_PORT_PROBES",    ENV_FENCE},', "", "probes")
+    bridge_mutant("layer-ignores-record", '{"BEA_PORT_RECORD",    ENV_FENCE | ENV_RECORD_SRC},', "", "record")
 
     # 3. the patch's text itself: the title names the visit and the hooks are CE-only
     title_ok = 'FRONTEND.DrawTitleBar(PortCeMuseumActive() ? ToWCHAR("Art and Movies") : (FET.GetText(FEX_GOODIES2)), transition, dest);' in sources["FEPGoodies.cpp"]
@@ -664,7 +664,7 @@ def main(argv=None):
             "controller": hashlib.sha256(controller.read_bytes()).hexdigest(),
             "controller_driver": hashlib.sha256(driver.read_bytes()).hexdigest(),
             "tests": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
-            "patch": hashlib.sha256((ROOT / "port/patches/0199-ce-museum-visitor.patch").read_bytes()).hexdigest(),
+            "overlay": build.overlay_sha256("0199"),
             "patched_sources": {name: hashlib.sha256(text.encode("latin-1")).hexdigest() for name, text in sources.items()},
         },
         "records": records,

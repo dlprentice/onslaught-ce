@@ -12,7 +12,7 @@ void CWarspiteAI::Unknown12()	// FUNCTION: 0x005046a0
 	CCollisionSeekingThing *cst = mForUnit->GetCST();
 	if (cst)
 		cst->mIgnoreThing = NULL;
-	Unknown6();
+	StartFighting();
 	CUnit *unit = mForUnit;
 	if (unit->GetMissionScript())
 		EVENT_MANAGER.AddEvent(2003, unit, -1.0f);

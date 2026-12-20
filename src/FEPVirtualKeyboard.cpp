@@ -226,7 +226,7 @@ void	CFEPVirtualKeyboard::ButtonPressed(SINT button, float val)	// FUNCTION: 0x0
 }
 
 //*********************************************************************************
-// STAND-IN (spelling): one key owns its token and width. This reconstructed inline setter preserves both stores
+// STAND-IN (operand-order): one key owns its token and width. This reconstructed inline setter preserves both stores
 // and reproduces retail InitKeyboardLayout; it has no standalone retail function identity. Written as the two stores at
 // each key, InitKeyboardLayout is 61 bytes off.
 static inline void SetKeyboardKey(SVKKey &key, WORD token, DWORD width)
@@ -542,7 +542,7 @@ void	CFEPVirtualKeyboard::MoveToRow(int row)	// FUNCTION: 0x00520f70
 
 		int		dir = m_iRow - oldrow;
 
-		// STAND-IN (spelling): the two self-copy arms are retail's; `(dir != -1) && (dir != 1)` is 91 bytes off
+		// STAND-IN (operand-order): the two self-copy arms are retail's; `(dir != -1) && (dir != 1)` is 91 bytes off
 		if (dir == -1)
 			dir = -1;
 		else if (dir == 1)
@@ -550,7 +550,7 @@ void	CFEPVirtualKeyboard::MoveToRow(int row)	// FUNCTION: 0x00520f70
 		else
 			dir = (dir < -1) ? 1 : -1;
 
-		// STAND-IN (registers): the next row is worked out apart and copied to row at the end (00520fd7..005210ee: retail keeps
+		// STAND-IN (scheduling): the next row is worked out apart and copied to row at the end (00520fd7..005210ee: retail keeps
 		// it in eax and moves it to ebx on each path); worked out in row itself the function is 47 bytes off
 		int		newrow = m_iRow + dir;
 		if (newrow < 0)

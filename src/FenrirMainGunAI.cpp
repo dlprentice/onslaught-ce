@@ -14,15 +14,15 @@
 
 //******************************************************************************************
 // The component AIs' slot 4 (ComponentAI.cpp's copy is the one kept, 00428e80).
-void CFenrirMainGunAI::Unknown4()
+void CFenrirMainGunAI::UpdateTarget()
 {
 	if ((mTarget.ToRead()) && (mTarget->IsDying()))
 		mTarget = NULL;
-	Unknown11();
+	ChooseTarget();
 }
 
 //******************************************************************************************
-CUnit *CFenrirMainGunAI::Unknown11()	// FUNCTION: 0x0044e640
+CUnit *CFenrirMainGunAI::ChooseTarget()	// FUNCTION: 0x0044e640
 {
 	mCanFireAtTarget = 0;
 	mTargetInReach = 0;
@@ -46,7 +46,7 @@ CUnit *CFenrirMainGunAI::Unknown11()	// FUNCTION: 0x0044e640
 			unit = (CUnit *)thing;
 		else
 			continue;
-		if ((!unit) || (!mForUnit->IsTargetAlligence(unit->GetAllegiance())) || (!mForUnit->Unknown4fb3d0(unit)))
+		if ((!unit) || (!mForUnit->IsTargetAlligence(unit->GetAllegiance())) || (!mForUnit->CanTargetUnit(unit)))
 			continue;
 		CUnitData	*data = mForUnit->mUnitData;
 		if (!((1.0f - unit->GetStealth() / 100.0f) * data->mMaxTargetRange > distance))
@@ -94,7 +94,7 @@ CUnit *CFenrirMainGunAI::Unknown11()	// FUNCTION: 0x0044e640
 		if (!((float)fabs(angle) < PI / 4))
 			continue;
 
-		mForUnit->Unknown4fb840(unit);
+		mForUnit->SelectWeaponForTarget(unit);
 		if ((mForUnit->GetMinRange(unit->GetPos()) <= distance) && (!(mForUnit->GetMaxRange(unit->GetPos()) < distance)))
 			best = unit;
 	}
@@ -102,7 +102,7 @@ CUnit *CFenrirMainGunAI::Unknown11()	// FUNCTION: 0x0044e640
 	if (best)
 	{
 		Unknown4ffdd0(best, FALSE);
-		mForUnit->Unknown4fb840(mTarget.ToRead());
+		mForUnit->SelectWeaponForTarget(mTarget.ToRead());
 		mUnknown10 = 0;
 		mCanFireAtTarget = TRUE;
 		mTargetInReach = TRUE;

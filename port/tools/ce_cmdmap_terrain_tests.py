@@ -13,7 +13,8 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-SOURCE = ROOT / "port/game/ce_cmdmap.cpp"
+SOURCE = ROOT / "port/game/ce_cmdmap_terrain.cpp"
+CORE = ROOT / "port/game/ce_cmdmap.cpp"
 DRIVER = ROOT / "port/tools/tests/ce_cmdmap_terrain_driver.cpp"
 
 
@@ -26,7 +27,7 @@ def extract(text):
 class TerrainTexture(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.text = SOURCE.read_text()
+        cls.text = SOURCE.read_text() + "\n" + CORE.read_text()
         cls.region = extract(cls.text)
         cls.tmp = tempfile.TemporaryDirectory(prefix="terrain-")
         cls.dir = Path(cls.tmp.name)
@@ -38,7 +39,7 @@ class TerrainTexture(unittest.TestCase):
     def build_and_run(self, region, name, args=(), env=None):
         (self.dir / "ce_cmdmap_terrain.inc").write_text(region)
         binary = self.dir / name
-        done = subprocess.run(["g++", "-std=c++14", "-O1", "-Wall", "-Wextra", "-Werror", "-Wno-unused-parameter", "-Wno-maybe-uninitialized", "-I", str(self.dir),
+        done = subprocess.run(["g++", "-std=c++14", "-O1", "-DCE_COMMANDER_TEST", "-Wall", "-Wextra", "-Werror", "-Wno-unused-parameter", "-Wno-maybe-uninitialized", "-I", str(self.dir),
                                str(DRIVER), "-o", str(binary)], capture_output=True, text=True, timeout=120)
         self.assertEqual(done.returncode, 0, done.stderr)
         import os

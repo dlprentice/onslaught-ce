@@ -23,8 +23,10 @@ ROOT = Path(__file__).resolve().parents[2]
 WIDE = ROOT / "port/platform/common/widescreen.cpp"
 WINDOW = ROOT / "port/platform/common/window.cpp"
 CMDMAP = ROOT / "port/game/ce_cmdmap.cpp"
-PATCH = ROOT / "port/patches/0042-widescreen-virtual-ui.patch"
-BUTTON_PATCH = ROOT / "port/patches/0186-ce-menu-button-pointer.patch"
+sys.path.insert(0, str(ROOT / "port"))
+import build as ce_build  # noqa: E402
+BLOCK_0042 = "0042"
+BLOCK_0186 = "0186"
 INPUT_HARNESS = ROOT / "port/tools/input_lifetime_tests.py"
 DRIVER = ROOT / "port/tools/tests/ce_menu_mouse_driver.cpp"
 
@@ -83,7 +85,7 @@ class MenuMouse(unittest.TestCase):
         self.assertFalse(ok, "the driver passes with the clamp removed")
 
     def test_patch_0042_maps_the_pointer_of_each_mouse_branch(self):
-        section = mouse_section(PATCH.read_text())
+        section = mouse_section(ce_build.overlay_diff_text(BLOCK_0042))
         hunks = re.split(r"(?m)^(?=@@ )", section)[1:]
         self.assertEqual(len(hunks), 4, "the move and the three buttons")
         targets = []
@@ -104,8 +106,8 @@ class MenuMouse(unittest.TestCase):
             command.extend(("--case", case))
         good = subprocess.run(command, capture_output=True, text=True, timeout=120)
         self.assertEqual(good.returncode, 0, good.stdout + good.stderr)
-        original = BUTTON_PATCH.read_text()
-        target = "+\t\tmenuButtonPoint();"
+        original = (ROOT / "port/ce-src/mouse.cpp").read_text(encoding="latin-1")
+        target = "\t\tmenuButtonPoint();"
         self.assertEqual(original.count(target), len(cases))
         parent = ROOT / "local-data/port/menu-button-mutants"
         parent.mkdir(parents=True, exist_ok=True)
@@ -115,15 +117,15 @@ class MenuMouse(unittest.TestCase):
                 (root / "src").symlink_to(ROOT / "src", target_is_directory=True)
                 (root / "port").mkdir()
                 (root / "port/platform").symlink_to(ROOT / "port/platform", target_is_directory=True)
-                patches = root / "port/patches"
-                patches.mkdir()
-                for patch in sorted((ROOT / "port/patches").glob("*.patch")):
-                    if patch.name != BUTTON_PATCH.name:
-                        (patches / patch.name).symlink_to(patch)
+                ce_src = root / "port/ce-src"
+                ce_src.mkdir()
+                for entry in (ROOT / "port/ce-src").iterdir():
+                    if entry.name != "mouse.cpp":
+                        (ce_src / entry.name).symlink_to(entry, target_is_directory=entry.is_dir())
                 pieces = original.split(target)
                 for part in range(len(cases)):
-                    pieces[part] += "+\t\t(void)0;" if part == index else target
-                (patches / BUTTON_PATCH.name).write_text("".join(pieces))
+                    pieces[part] += "\t\t(void)0;" if part == index else target
+                (ce_src / "mouse.cpp").write_text("".join(pieces), encoding="latin-1")
                 result = subprocess.run([sys.executable, str(INPUT_HARNESS), "--source-root", str(root),
                                          "--case", case, "--optimize"], capture_output=True, text=True, timeout=120)
                 self.assertNotEqual(result.returncode, 0, f"missing update {index} survived\n" + result.stdout)
@@ -135,10 +137,8 @@ class MenuMouse(unittest.TestCase):
         parent.mkdir(parents=True, exist_ok=True)
         root = Path(tempfile.mkdtemp(prefix=f"{name}-", dir=parent))
         (root / "src").symlink_to(ROOT / "src", target_is_directory=True)
-        patches = root / "port/patches"
-        patches.mkdir(parents=True)
-        for patch in sorted((ROOT / "port/patches").glob("*.patch")):
-            (patches / patch.name).symlink_to(patch)
+        (root / "port").mkdir(parents=True, exist_ok=True)
+        (root / "port/ce-src").symlink_to(ROOT / "port/ce-src", target_is_directory=True)
         platform = root / "port/platform"
         common = platform / "common"
         common.mkdir(parents=True)

@@ -15,7 +15,10 @@ import shutil
 import subprocess
 import tempfile
 
+import sys
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'port'))
+import build as ce_build  # noqa: E402
 
 
 def digest(path):
@@ -34,25 +37,16 @@ def main():
     out = Path(tempfile.mkdtemp(prefix='run-', dir=parent))
     common = Path(subprocess.check_output(['git', 'rev-parse', '--path-format=absolute', '--git-common-dir'],
                                           cwd=ROOT, text=True).strip()).parent
-    deps = common / 'local-data/port'
+    deps = Path(os.environ['BEA_PORT_DATA']) if os.environ.get('BEA_PORT_DATA') else common / 'local-data/port'
     env = {k: v for k, v in os.environ.items() if not k.startswith(('BEA_', 'SDL_AUDIO', 'LD_PRELOAD'))}
     env.update(TMPDIR=str(out), OMP_NUM_THREADS='1', OPENBLAS_NUM_THREADS='1')
     pins = ('src/PCMusicStream.cpp', 'port/game/ce_music.cpp', 'port/game/ce_music.h', 'port/dsound/dsound.cpp',
             'port/tools/tests/audio_refill_driver.cpp', 'port/tools/tests/ce_music_transition_driver.cpp')
     receipt = {'scope': __doc__, 'pins': {name: digest(ROOT / name) for name in pins}, 'commands': [], 'cases': []}
     try:
-        music = out / 'music'
-        music.mkdir()
-        shutil.copyfile(ROOT / 'src/PCMusicStream.cpp', music / 'PCMusicStream.cpp')
-        for patch in sorted((ROOT / 'port/patches').glob('*.patch')):
-            parts = [p for p in re.split(r'(?=^--- a/)', patch.read_text(), flags=re.M)
-                     if p.startswith('--- a/PCMusicStream.cpp\n')]
-            if parts:
-                receipt['pins']['patch/' + patch.name] = digest(patch)
-                p = subprocess.run(['patch', '--batch', '--fuzz=0', '-p1'], cwd=music, input=''.join(parts),
-                                   capture_output=True, text=True, timeout=10)
-                if p.returncode or 'fuzz' in p.stdout.lower(): raise RuntimeError(p.stdout + p.stderr)
-        music_code = re.sub(r'^#include[^\n]*\n', '', (music / 'PCMusicStream.cpp').read_text(), flags=re.M)
+        receipt['pins'].update(ce_build.overlay_file_sha256(['PCMusicStream.cpp']))
+        music_text = ce_build.patched_text(['PCMusicStream.cpp'])['PCMusicStream.cpp']
+        music_code = re.sub(r'^#include[^\n]*\n', '', music_text, flags=re.M)
         session = function((ROOT / 'port/platform/common/portlog.cpp').read_text(), 'bool PortSessionEnabled()')
         admission = function((ROOT / 'port/platform/common/ce.cpp').read_text(), 'bool PortCeLayer()')
         playlist = (ROOT / 'port/game/ce_music.cpp').read_text()

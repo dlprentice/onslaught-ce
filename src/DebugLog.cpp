@@ -135,7 +135,7 @@ static inline SINT	LineIndex(SINT last, SINT back)
 }
 
 // the six newest lines, rising as they age; gone 16 seconds after the last
-// STAND-IN (two labelled explicit concessions). Retail stores the unwrapped
+// STAND-IN (frame-layout). Retail stores the unwrapped
 // index mLast - i once to a frame slot that nothing reads (00441a24, an 8-byte frame) and tests the first wrap with
 // `test esi,esi; jge` instead of reusing the subtraction's flags. Here `line` holds that value: (1) the unreachable
 // ToWCHAR call takes its address, so the optimizer keeps it in memory with its otherwise-unused store, as with
@@ -155,8 +155,8 @@ void	CDebugLog::Render()	// FUNCTION: 0x004419e0
 	for (SINT i = 0; i < 6; i++)
 	{
 		SINT	n = mLast - i;
-		SINT	line = (n < 0) ? (mLast - i) : (mLast - i);	// STAND-IN: identical arms (see above)
-		if (0) ToWCHAR((char *)&line);					// STAND-IN: an unreachable address escape (see above)
+		SINT	line = (n < 0) ? (mLast - i) : (mLast - i);	// STAND-IN (control-flow): identical arms (see above)
+		if (0) ToWCHAR((char *)&line);					// STAND-IN (frame-layout): an unreachable address escape (see above)
 		while (n < 0)
 			n += DEBUG_LOG_LINES;
 		float	t = mLineTimes[n];
@@ -295,6 +295,6 @@ bool	CWarnOnce::Warn()	// FUNCTION: 0x00441e30
 void DebugTrace(char *fmt, ...)	// FUNCTION: 0x0040c640
 {
 }
-// STAND-IN (link layout): retail's 4 unreferenced .bss bytes at the end of this object; no code in the specimen addresses them (an
+// STAND-IN (link-layout): retail's 4 unreferenced .bss bytes at the end of this object; no code in the specimen addresses them (an
 // end-stage concession, applied 2026-10-16; sized from the data-event alignment measurement).
 char gLinkBss_DebugLog[4] = { 0 };

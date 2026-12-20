@@ -10,9 +10,9 @@ class CBomberAI : public CUnitAI
 {
 public:
 	CBomberAI(CUnit *unit, CInitThing *init) : CUnitAI(unit, init) { mRun = FALSE; }
-	virtual float	Unknown3();						// 3 (00416790)
-	virtual void	Unknown8(CEvent *event);		// 8 (004164b0, folded with the plane's and submarine's)
-	virtual void	Unknown9(CEvent *event);		// 9 (00416590)
+	virtual float	FireAtTarget();						// 3 (00416790)
+	virtual void	FollowWaypoints(CEvent *event);		// 8 (004164b0, folded with the plane's and submarine's)
+	virtual void	Fight(CEvent *event);		// 9 (00416590)
 
 	BOOL			mRun;							// +0x60: on a bombing run
 };

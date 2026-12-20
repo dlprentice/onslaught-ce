@@ -28,6 +28,8 @@
 #include "ce_menu_fit.h"
 #include "ce_name_text.h"
 #include "ce_modspage.h"
+#include "../platform/common/portlog.h"
+#include <stdio.h>
 #include "ce_modspage_model.h"
 #include "../platform/common/ce_ps2_import.h"
 
@@ -214,7 +216,10 @@ int		Lines(const char *text, float y, DWORD colour, int most)
 	}
 	const float line = float(font->GetHeight());
 	for (int l = 0; l < n; l++)
-		font->DrawTextWithShadow(320.f - float(Width(fill.c[l]) / 2), y + line * l, colour, fill.c[l], 0, 0, 1.f, 1.f);
+	{
+		const int half = Width(fill.c[l]) / 2;
+		font->DrawTextWithShadow(320.f - float(half), y + line * l, colour, fill.c[l], 0, 0, 1.f, 1.f);
+	}
 	return n;
 }
 
@@ -911,6 +916,7 @@ void	PortCeModsPageOpen()
 	sMenu->Activate(0);
 	sMenu->Open();
 	sActive = true;
+	fprintf(stderr, PORT_LOG_PREFIX "mods page: opened (%d listed)\n", sModel.mCount);
 }
 
 static bool	Active()

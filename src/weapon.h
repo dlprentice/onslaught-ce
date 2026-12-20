@@ -84,7 +84,7 @@ public:
 			return mCharge / GetMaxCharge();
 		return 0.0f;
 	}
-	float			GetReadiness();										// no retail copy reached yet
+	float			GetReadiness();										// unreferenced in retail (/OPT:REF dropped); defined in weapon.cpp
 	DWORD			GetLanguageName()	{ return mData->mLanguageName; }	// a text id (TEXT_DB.GetString, 00412463)
 	char			*GetIconName()		{ return mData->mIconName; }
 	SINT			GetPlacement()		{ return mData->mPlacement; }

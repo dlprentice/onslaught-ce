@@ -203,7 +203,7 @@ void CPalNode::Collapse()	// FUNCTION: 0x0054e790
 // into their parents until everything has an entry. The indices go to *pixels and the palette to *palette (both
 // allocated when allocate is set), optionally swizzled for the GS; darken appends a second half to the palette, each
 // entry scaled by the fog colour over the ambient.
-// Matched with labelled STAND-INs (a register-allocation row).
+// Matched with labelled stand-ins (a register-allocation row).
 // - Retail keeps colours in ebp from `shr ebp,1` (0054eabd) to the end, count and bs in memory (0054ead6, 0054ed72),
 //   rs in edi and gs in ebx (0054ed3d, 0054ed55), the darken loop's down-counter colours * 2 - colours in memory
 //   (0054ed9c), and in the indices loop indices in ebx and i in esi (0054ec35, 0054ec3b).
@@ -212,7 +212,7 @@ void CPalNode::Collapse()	// FUNCTION: 0x0054e790
 //   reloaded all over, and i takes ebx (retail: esi). The 117 web of the earlier diagnosis is the down-counter (the log
 //   names it colours). With the natural forms below, forcing colours' symbol to 122 or more
 //   (the priority tool; ties go to colours' higher tie key, 398) gave retail's code exactly.
-// STAND-IN: two assignments of a value the variable already holds, each behind a test: the red channel's quotient,
+// STAND-IN (scheduling): two assignments of a value the variable already holds, each behind a test: the red channel's quotient,
 // named red, again under `if (rs > 0)` in the darken loop, and fog again under three tests of colours.
 // - Mechanism (as in CDXBitmapFont::InitFromTexture): CSE turns each arm into a self-copy that reaches the register
 //   allocator as its own blocks, tests included, and is deleted after allocation with its branch and compares, so no
@@ -333,7 +333,7 @@ void CDXPalletizer::Palletize(UBYTE *src, SINT width, SINT height, DWORD colours
 	if (darken)
 	{
 		DWORD	fog = MAP.GetSun();
-		if (colours > 1 || colours < 256 || colours == 256)	// STAND-IN (see above)
+		if (colours > 1 || colours < 256 || colours == 256)	// STAND-IN (control-flow) [see above]
 			fog = MAP.GetSun();
 		DWORD	ambient = MAP.GetAmbient();
 		SINT	rs = (SINT)((((ambient >> 16) & 0xff) << 8) / (((fog >> 16) & 0xfe) + 1) + 0xff) / 2;
@@ -343,7 +343,7 @@ void CDXPalletizer::Palletize(UBYTE *src, SINT width, SINT height, DWORD colours
 		{
 			CPalColour	col = mPalette[c - colours];
 			SINT	red = (col.r * rs) / 255;
-			if (rs > 0)						// STAND-IN (see above)
+			if (rs > 0)						// STAND-IN (control-flow) [see above]
 				red = (col.r * rs) / 255;
 			mPalette[c].r = red;
 			mPalette[c].g = (col.g * gs) / 255;

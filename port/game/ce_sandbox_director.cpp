@@ -1670,6 +1670,8 @@ extern "C" void PortCeLivingSandboxLevelBegin(int level) {
 	// the 2 Hz CE director owns 100% of reinforcement pacing and heap budgets,
 	// and dispatch immediate opening air/naval orders so combat begins on tick 1.
 	unsigned openingAirLane = 0u;
+	{
+	CeEntityWorldLookupScope initLookupScope;
 	ListIterator<CUnit> it(&WORLD.GetUnitNB());
 	for (CUnit *u = it.First(); u; u = it.Next()) {
 		if (!u || !u->GetUnitData() || !u->GetUnitData()->mName) continue;
@@ -1693,6 +1695,7 @@ extern "C" void PortCeLivingSandboxLevelBegin(int level) {
 			const float tx = (alleg == CeSandboxWorld::kAllegianceForseti) ? 424.0f : 364.0f;
 			u->GoToPoint(FVector(tx, 136.0f, CeSandboxWorld::kWaterLevel), FALSE);
 		}
+	}
 	}
 	FormOpeningPlatoons();
 
@@ -1825,6 +1828,8 @@ extern "C" void PortCeLivingSandboxTickPre(void) {
 	int liveUnits = 0;
 
 	const float capR2 = gDirector.Config().captureRadius * gDirector.Config().captureRadius;
+	{
+	CeEntityWorldLookupScope worldLookupScope;
 	ListIterator<CUnit> it(&WORLD.GetUnitNB());
 	for (CUnit *u = it.First(); u; u = it.Next()) {
 		if (!u || u->IsA(THING_TYPE_COMPONENT) || u->IsDying() || u->IsShuttingDown() || u->GetLife() <= 0.0f) continue;
@@ -1868,6 +1873,7 @@ extern "C" void PortCeLivingSandboxTickPre(void) {
 			}
 		}
 	}
+	}
 
 	// Read heap and event pressure directly in O(1) without walking free lists.
 	CMemoryHeap *thingHeap = MEM_MANAGER.GetThingHeap();
@@ -1902,11 +1908,14 @@ extern "C" void PortCeLivingSandboxTickPre(void) {
 	PrunePlatoons();
 
 	// Issue frontline movement / Sanctuary keep-out steer orders.
-	for (int i = 0; i < stepOut.moveCount; ++i) {
-		CUnit *u = CeEntityHandleResolveUnit(stepOut.moves[i].handle);
-		if (u && !u->IsDying() && !u->IsShuttingDown() && !u->IsA(THING_TYPE_COMPONENT) &&
-		    !PlatoonHeldByPlayer(u, u->GetSquad(), pilotedSquad)) {
-			u->GoToPoint(FVector(stepOut.moves[i].x, stepOut.moves[i].y, stepOut.moves[i].z), FALSE);
+	{
+		CeEntityWorldLookupScope moveLookupScope;
+		for (int i = 0; i < stepOut.moveCount; ++i) {
+			CUnit *u = CeEntityHandleResolveUnit(stepOut.moves[i].handle);
+			if (u && !u->IsDying() && !u->IsShuttingDown() && !u->IsA(THING_TYPE_COMPONENT) &&
+			    !PlatoonHeldByPlayer(u, u->GetSquad(), pilotedSquad)) {
+				u->GoToPoint(FVector(stepOut.moves[i].x, stepOut.moves[i].y, stepOut.moves[i].z), FALSE);
+			}
 		}
 	}
 

@@ -620,18 +620,18 @@ class PrefixMapTests(unittest.TestCase):
         self.assertIn("(RESOLVED, \".\"), *deps.real_prefix_maps())", build, "the game's own objects: the real folders last")
 
 
-# The canonical dependency cache's SDL receipts were written when deps.py hashed to this value. sdl_expected() hashes the
-# whole file, so any edit to deps.py, a docstring or a comment included, makes that cache refuse every build. Change the
-# file only together with a deliberate cache rebuild, then replace this constant (port/README.md, "Dependency cache
-# identity").
-RECIPE_FILE_SHA256 = "f5c9fa1e44c46b1083d78307c4c04b95c0ef2fefc4cfe7575b4bd2b8866fa6ce"
+# The canonical dependency cache's SDL receipts were written when deps.py's normalized AST (comments and docstrings
+# stripped) hashed to this value. Prose-only edits (comments/docstrings) do not invalidate the cache; logic edits do.
+# Change logic only together with a deliberate cache rebuild, then replace this constant (port/README.md, "Dependency
+# cache identity").
+RECIPE_FILE_SHA256 = "c48772095ebcf5dc5eea3f61e6822d4a08a05a78b2b4c848ca45f12f23509740"
 
 
 class RecipeIdentityTests(unittest.TestCase):
     def test_deps_py_still_hashes_to_the_value_the_existing_caches_recorded(self):
-        got = hashlib.sha256(Path(deps.__file__).read_bytes()).hexdigest()
+        got = deps.python_ast_sha256(Path(deps.__file__))
         self.assertEqual(RECIPE_FILE_SHA256, got,
-                         "deps.py changed: every existing SDL receipt is now stale. Revert the edit (prose included), or "
+                         "deps.py logic changed: every existing SDL receipt is now stale. Revert the logic edit, or "
                          "rebuild the cache deliberately and update RECIPE_FILE_SHA256 and port/README.md")
 
     def test_the_sdl_receipt_identity_is_that_file_hash(self):
@@ -641,6 +641,41 @@ class RecipeIdentityTests(unittest.TestCase):
                 patch.object(deps, "sdl_config_sha256", return_value="config"):
             expected = deps.sdl_expected("linux")
         self.assertEqual(RECIPE_FILE_SHA256, expected["recipe_sha256"])
+
+    def test_python_ast_sha256_ignores_comments_and_docstrings_but_detects_logic_changes(self):
+        base = """
+def f(x):
+    return x + 1
+
+async def g(y):
+    return y * 2
+
+class C:
+    def m(self):
+        return "value"
+"""
+        with_prose = """\"\"\"Module docstring.\"\"\"
+# Leading comment
+def f(x):
+    \"\"\"Function docstring.\"\"\"
+    # Inline comment
+    return x + 1  # trailing comment
+
+async def g(y):
+    \"\"\"Async docstring.\"\"\"
+    return y * 2
+
+class C:
+    \"\"\"Class docstring.\"\"\"
+    def m(self):
+        \"\"\"Method docstring.\"\"\"
+        return "value"
+"""
+        changed_logic = base.replace("x + 1", "x + 2")
+        changed_str = base.replace('"value"', '"other"')
+        self.assertEqual(deps.python_ast_sha256(base), deps.python_ast_sha256(with_prose))
+        self.assertNotEqual(deps.python_ast_sha256(base), deps.python_ast_sha256(changed_logic))
+        self.assertNotEqual(deps.python_ast_sha256(base), deps.python_ast_sha256(changed_str))
 
 
 if __name__ == "__main__":

@@ -31,13 +31,15 @@ table: logs stay in OUT (private, ignored local-data) and a row keeps counts onl
 wrappers (memory scope, heavy slot); it starts one suite at a time.
 """
 import argparse
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor, as_completed, wait
 import hashlib
 import os
 import re
 import shlex
+import signal
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -89,46 +91,126 @@ def read_table(path=TABLE):
     return rows
 
 
+ANSI_RX = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
+RAN_LINE_RX = re.compile(r"^Ran (\d+) tests? in \d+(?:\.\d+)?s\s*$", re.M)
+MALFORMED_RAN_RX = re.compile(r"^Ran \d+ tests?\b", re.M)
+VERDICT_LINE_RX = re.compile(r"^(OK|FAILED)(?: \(([^)]*)\))?\s*$", re.M)
+OK_MODIFIER_RX = re.compile(r"^(?:skipped|expected failures)=\d+$")
+SKIPPED_SCRIPT_RX = re.compile(
+    r"^.*\bskipped:\s+no\s+inputs\b|"
+    r"^\s*\[\s*SKIP(?:PED)?\s*\](?:\s|$|:|-)|"
+    r"^\s*SKIP(?:PED)?\s*(?:"
+    r"=\s*(?!0(?:\s|,|$))\S+|"
+    r":\s*(?!0(?:\s*(?:tests?|cases?|suites?)?(?:\s|,|$)))\S|"
+    r":\s*$|"
+    r"\s+(?!0(?:\s*(?:tests?|cases?|suites?)?(?:\s|,|$)))\S|"
+    r"\s*$)",
+    re.I | re.M,
+)
+
+
+def strip_ansi(text):
+    """Remove ANSI SGR/CSI escape sequences (such as Python 3.14 unittest color output)."""
+    return ANSI_RX.sub("", text)
+
+
+def parse_unittest_blocks(text):
+    """Parse every unittest summary block into [(ran, verdict, skipped), ...], or None if none found.
+
+    A `Ran N tests` line with malformed timing, missing verdict, or disallowed modifiers inside `OK (...)`
+    (such as `OK (errors=1)`) records verdict=None so judge() rejects it."""
+    clean = strip_ansi(text)
+    raw_matches = list(MALFORMED_RAN_RX.finditer(clean))
+    if not raw_matches:
+        return None
+    blocks = []
+    for idx, rm in enumerate(raw_matches):
+        line_end = clean.find("\n", rm.start())
+        line_text = clean[rm.start():] if line_end < 0 else clean[rm.start():line_end]
+        m = RAN_LINE_RX.match(line_text)
+        if m is None:
+            blocks.append((0, None, 0))
+            continue
+        ran = int(m.group(1))
+        end = raw_matches[idx + 1].start() if idx + 1 < len(raw_matches) else len(clean)
+        tail = clean[rm.start() + len(line_text):end]
+        vm = VERDICT_LINE_RX.search(tail)
+        if vm is None:
+            blocks.append((ran, None, 0))
+            continue
+        verdict = vm.group(1)
+        group = (vm.group(2) or "").strip()
+        if verdict == "OK" and group:
+            parts = [p.strip() for p in group.split(",")]
+            if not parts or any(not OK_MODIFIER_RX.match(p) for p in parts):
+                blocks.append((ran, None, 0))
+                continue
+        skipped = sum(int(n) for n in re.findall(r"skipped=(\d+)", group))
+        blocks.append((ran, verdict, skipped))
+    return blocks
+
+
 def count_tests(text):
     """Sum the unittest summaries in a log: (ran, skipped), or None when the log holds no unittest summary."""
-    ran = [int(n) for n in re.findall(r"^Ran (\d+) tests? in ", text, re.M)]
-    if not ran:
+    blocks = parse_unittest_blocks(text)
+    if not blocks:
         return None
-    skipped = 0
-    for group in re.findall(r"^(?:OK|FAILED) \(([^)]*)\)", text, re.M):
-        skipped += sum(int(n) for n in re.findall(r"skipped=(\d+)", group))
-    return sum(ran), skipped
+    return sum(r for r, _v, _s in blocks), sum(s for _r, _v, s in blocks)
 
 
-FAILED_SUMMARY = re.compile(r"^FAILED \(", re.M)
+FAILED_SUMMARY = re.compile(r"^FAILED(?:\s*$|\s*\(|\s*:)", re.M)
 FAILED_CASE = re.compile(r"^(?:FAIL|ERROR): \S+ \(", re.M)
-SCRIPT_FAILURE = re.compile(r"^\W*(?:(?:FAIL|FAILED|ERROR)\b|Traceback \(most recent call last\))", re.M)
+SCRIPT_FAILURE = re.compile(
+    r"(?:^\W*(?:(?:FAIL|FAILED|ERROR)\b|Traceback \(most recent call last\)|"
+    r"AssertionError\b|AddressSanitizer\b|UndefinedBehaviorSanitizer\b)|"
+    r"(?:^\W*|^Fatal Python error:\s+|"
+    r"(?:^|\S+/(?:ba|da|z)?sh|^sh):\s+\d+:\s+(?:\d+\s+)?|"
+    r": line \d+:\s+\d+\s+)(?:Segmentation fault|Aborted|Bus error|Floating point exception)\b|"
+    r"==\d+==\s*(?:ERROR:\s*)?\w+Sanitizer\b|"
+    r"^SUMMARY:\s*\w+Sanitizer:|"
+    r":\d+(?::\d+)?:\s*runtime error:\s|"
+    r"\bAssertion\s+[`'\x22][^\n]+['\x22]\s+failed\.)",
+    re.M,
+)
 
 
-def judge(exit_code, text, *, strict_skips=False):
+def judge(exit_code, text, *, strict_skips=False, forbid_exit_only=False):
     """Outcome of one finished suite from its exit code and its log: (outcome, ran, skipped).
 
-    The exit code alone never passes a suite: a unittest log that says FAILED (or names a failed case) fails it whatever
-    the exit code, because unittest.main(exit=False) followed by sys.exit(0) hides a red run. A script that exits 0
-    must leave a log, and one whose lines begin with FAIL, FAILED, ERROR or a traceback fails too. What is left,
-    `pass-exit-only`, is exit-code evidence and nothing more."""
-    counts = count_tests(text)
+    The exit code alone never passes a suite: ANSI color codes are stripped first, a unittest log that says FAILED
+    (or names a failed case, or leaves a Ran block without a verdict, or emits a trailing traceback/FAIL line) fails
+    whatever the exit code, because unittest.main(exit=False) followed by sys.exit(0) hides a red run. Each unittest
+    summary block is also validated independently (a 0-test or all-skipped block cannot hide behind another block)."""
+    clean = strip_ansi(text)
+    blocks = parse_unittest_blocks(clean)
+    counts = (sum(r for r, _v, _s in blocks), sum(s for _r, _v, s in blocks)) if blocks else None
     ran, skipped = counts if counts else (None, None)
     if exit_code != 0:
         return "FAIL", ran, skipped
-    if FAILED_SUMMARY.search(text) or FAILED_CASE.search(text):
+    if FAILED_SUMMARY.search(clean) or FAILED_CASE.search(clean):
         return "FAIL-reported", ran, skipped
-    if counts is None:
-        if not text.strip():
+    if SCRIPT_FAILURE.search(clean):
+        return "FAIL-reported", ran, skipped
+    if blocks is None:
+        if not clean.strip():
             return "FAIL-no-output", None, None
-        if SCRIPT_FAILURE.search(text):
-            return "FAIL-reported", None, None
+        if strict_skips and SKIPPED_SCRIPT_RX.search(clean):
+            return "FAIL-skipped", None, None
+        if forbid_exit_only:
+            return "FAIL-exit-only", None, None
         return "pass-exit-only", None, None
-    if ran == 0:
-        return "FAIL-zero-tests", ran, skipped
-    if skipped >= ran:
-        return "FAIL-all-skipped", ran, skipped
-    if strict_skips and skipped > 0:
+    for b_ran, b_verdict, b_skipped in blocks:
+        if b_verdict is None:
+            return ("FAIL-zero-tests" if b_ran == 0 else "FAIL-reported"), ran, skipped
+        if b_ran == 0:
+            return "FAIL-zero-tests", ran, skipped
+        if b_verdict != "OK":
+            return "FAIL-reported", ran, skipped
+        if b_skipped >= b_ran:
+            return "FAIL-all-skipped", ran, skipped
+        if strict_skips and b_skipped > 0:
+            return "FAIL-skipped", ran, skipped
+    if strict_skips and SKIPPED_SCRIPT_RX.search(clean):
         return "FAIL-skipped", ran, skipped
     return "pass", ran, skipped
 
@@ -142,8 +224,8 @@ def commit_id():
 
 def environment():
     env = dict(os.environ, BEA_REPORT_NO_OPEN="1", BROWSER="/bin/true", SDL_AUDIO_DRIVER="dummy",
-               PYTHONDONTWRITEBYTECODE="1")
-    for name in ("DISPLAY", "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS"):
+               PYTHONDONTWRITEBYTECODE="1", NO_COLOR="1", PYTHON_COLORS="0")
+    for name in ("DISPLAY", "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS", "FORCE_COLOR"):
         env.pop(name, None)
     return env
 
@@ -183,25 +265,112 @@ def blocked(row, allow, env, venv_python):
     return None
 
 
-def run_one(row, out, env, python, timeout, commit, *, strict_skips=False):
+_ACTIVE_PGIDS_LOCK = threading.Lock()
+_ACTIVE_PGIDS: dict[int, subprocess.Popen] = {}
+
+
+def _pgid_alive(pgid):
+    try:
+        os.killpg(pgid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+
+
+def _terminate_process_group(pgid, proc=None):
+    """Terminate an entire process group, escalating to SIGKILL until no member remains alive."""
+    try:
+        os.killpg(pgid, signal.SIGTERM)
+    except (ProcessLookupError, PermissionError, OSError):
+        if proc is not None and proc.poll() is None:
+            try:
+                proc.terminate()
+            except OSError:
+                pass
+    deadline = time.monotonic() + 2.0
+    if proc is not None and proc.poll() is None:
+        try:
+            proc.wait(timeout=max(0.0, deadline - time.monotonic()))
+        except subprocess.TimeoutExpired:
+            pass
+    while time.monotonic() < deadline and _pgid_alive(pgid):
+        time.sleep(0.05)
+    if _pgid_alive(pgid) or (proc is not None and proc.poll() is None):
+        try:
+            os.killpg(pgid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError, OSError):
+            if proc is not None and proc.poll() is None:
+                try:
+                    proc.kill()
+                except OSError:
+                    pass
+        if proc is not None and proc.poll() is None:
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                pass
+        kill_deadline = time.monotonic() + 2.0
+        while time.monotonic() < kill_deadline and _pgid_alive(pgid):
+            time.sleep(0.02)
+
+
+def _terminate_all_active_pgids():
+    with _ACTIVE_PGIDS_LOCK:
+        active = list(_ACTIVE_PGIDS.items())
+    for pgid, proc in active:
+        _terminate_process_group(pgid, proc)
+
+
+def run_one(row, out, env, python, timeout, commit, *, strict_skips=False, forbid_exit_only=False, cancel_event=None):
     if row["timeout"] != "-":
         timeout = int(row["timeout"])
     command = command_for(row, out, env, python)
     log = out / "logs" / (row["path"].replace("/", "__") + ".log")
     log.parent.mkdir(parents=True, exist_ok=True)
     started = time.monotonic()
+    with _ACTIVE_PGIDS_LOCK:
+        if cancel_event is not None and cancel_event.is_set():
+            raise KeyboardInterrupt("cancelled before start")
     with open(log, "wb") as stream:
+        proc = None
+        pgid = None
         try:
-            code = subprocess.run(command, cwd=ROOT, stdout=stream, stderr=subprocess.STDOUT, env=env,
-                                  stdin=subprocess.DEVNULL, timeout=timeout).returncode
+            proc = subprocess.Popen(command, cwd=ROOT, stdout=stream, stderr=subprocess.STDOUT, env=env,
+                                    stdin=subprocess.DEVNULL, start_new_session=True)
+            pgid = proc.pid
+            cancelled_mid_spawn = False
+            with _ACTIVE_PGIDS_LOCK:
+                if cancel_event is not None and cancel_event.is_set():
+                    cancelled_mid_spawn = True
+                else:
+                    _ACTIVE_PGIDS[pgid] = proc
+            if cancelled_mid_spawn:
+                _terminate_process_group(pgid, proc)
+                raise KeyboardInterrupt("cancelled during spawn")
+            code = proc.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
+            if proc is not None:
+                _terminate_process_group(proc.pid, proc)
             code = "TIMEOUT"
+        except BaseException:
+            if proc is not None:
+                _terminate_process_group(proc.pid, proc)
+            raise
+        finally:
+            if pgid is not None:
+                with _ACTIVE_PGIDS_LOCK:
+                    _ACTIVE_PGIDS.pop(pgid, None)
     seconds = int(time.monotonic() - started)
     data = log.read_bytes()
     if code == "TIMEOUT":
         outcome, ran, skipped = "FAIL-timeout", None, None
     else:
-        outcome, ran, skipped = judge(code, data.decode("utf-8", "replace"), strict_skips=strict_skips)
+        outcome, ran, skipped = judge(code, data.decode("utf-8", "replace"),
+                                      strict_skips=strict_skips, forbid_exit_only=forbid_exit_only)
     return dict(suite=row["path"], outcome=outcome, exit=code, seconds=seconds, tests="" if ran is None else ran,
                 skipped="" if skipped is None else skipped, commit=commit, command=shlex.join(command[1:]),
                 log_sha256=hashlib.sha256(data).hexdigest(), log=str(log))
@@ -220,17 +389,37 @@ def main(argv=None):
     ap.add_argument("--out", type=Path, required=True, help="a new folder for result.tsv, logs/ and scratch/")
     ap.add_argument("--class", dest="classes", default="release", help="comma list of classes to run (default release)")
     ap.add_argument("--allow", default="none,deps,game", help="comma list of needs this run can meet (default none,deps,game)")
-    ap.add_argument("--only", nargs="*", default=[], help="run only suites whose path contains one of these")
+    ap.add_argument("--only", nargs="*", default=None, help="run only suites whose path contains one of these")
     ap.add_argument("--timeout", type=int, default=1800, help="seconds per suite without a time limit of its own in the table")
     ap.add_argument("-j", "--jobs", type=int, default=1, help="maximum suites to run concurrently (default 1)")
     ap.add_argument("--strict-skips", action="store_true", help="fail any unittest suite that skips one or more tests")
+    ap.add_argument("--forbid-exit-only", action="store_true", help="fail scripts that emit no unittest summary (pass-exit-only)")
     ap.add_argument("--list", action="store_true", help="print the selection and exit")
     args = ap.parse_args(argv)
     if args.jobs < 1:
         print(f"--jobs must be >= 1, got {args.jobs}", file=sys.stderr)
         return 2
     rows = read_tables(args.table or default_tables())
-    chosen = selected(rows, set(args.classes.split(",")), args.only)
+    requested_classes = [c.strip() for c in args.classes.split(",") if c.strip()]
+    unknown_classes = [c for c in requested_classes if c not in CLASSES]
+    if not requested_classes or unknown_classes:
+        print(f"unknown --class value(s): {', '.join(unknown_classes) or '(empty)'} (allowed: {', '.join(sorted(CLASSES))})",
+              file=sys.stderr)
+        return 2
+    class_rows = [r for r in rows if r["class"] in set(requested_classes)]
+    only_patterns = args.only
+    if only_patterns is not None:
+        if not only_patterns or any(not w.strip() for w in only_patterns):
+            print("--only requires at least one non-empty pattern", file=sys.stderr)
+            return 2
+        unmatched = [w for w in only_patterns if not any(w in r["path"] for r in class_rows)]
+        if unmatched:
+            print(f"--only pattern(s) matched no suites: {', '.join(unmatched)}", file=sys.stderr)
+            return 2
+    chosen = selected(rows, set(requested_classes), only_patterns or [])
+    if not chosen:
+        print(f"no suites selected for --class {args.classes!r}", file=sys.stderr)
+        return 2
     allow = set(args.allow.split(","))
     env = environment()
     venv_python = Path(os.environ.get("BEA_VENV_PYTHON", ROOT / "local-data/venv/bin/python"))
@@ -258,27 +447,58 @@ def main(argv=None):
             stream.write("\t".join(str(record[c]) for c in RESULT_COLUMNS) + "\n")
         print(record["outcome"], record["suite"], record["seconds"], flush=True)
 
-    runnable = []
-    for row in chosen:
-        why = blocked(row, allow, env, venv_python)
-        if why:
-            record_row(row, dict(suite=row["path"], outcome="not-run", exit="", seconds="", tests="", skipped="", commit=commit,
-                                 command=why, log_sha256="", log=""))
-        elif args.jobs == 1:
-            python = str(venv_python) if "venv" in row["needs"] else sys.executable
-            record_row(row, run_one(row, args.out, env, python, args.timeout, commit, strict_skips=args.strict_skips))
-        else:
-            runnable.append(row)
+    # Per-invocation cancellation token (never cleared) so late workers never observe a reset flag.
+    cancel_event = threading.Event()
+    prev_sigterm = None
+    in_main_thread = threading.current_thread() is threading.main_thread()
+    if in_main_thread:
+        def _on_sigterm(_signum, _frame):
+            # Signal-safe: acquire zero locks and perform zero I/O inside the signal handler.
+            raise KeyboardInterrupt("terminated by SIGTERM")
+        prev_sigterm = signal.signal(signal.SIGTERM, _on_sigterm)
 
-    if runnable:
-        with ThreadPoolExecutor(max_workers=args.jobs) as pool:
+    try:
+        runnable = []
+        for row in chosen:
+            why = blocked(row, allow, env, venv_python)
+            if why:
+                record_row(row, dict(suite=row["path"], outcome="not-run", exit="", seconds="", tests="", skipped="", commit=commit,
+                                     command=why, log_sha256="", log=""))
+            else:
+                runnable.append(row)
+
+        if runnable:
+            # Always execute subprocesses on worker thread(s) (including -j 1) so SIGTERM only interrupts the main thread
+            # waiting in as_completed(), never mid-Popen, and cleanup kills every active process group deterministically.
+            pool = ThreadPoolExecutor(max_workers=args.jobs)
             futures = {}
-            for row in runnable:
-                python = str(venv_python) if "venv" in row["needs"] else sys.executable
-                futures[pool.submit(run_one, row, args.out, env, python, args.timeout, commit,
-                                    strict_skips=args.strict_skips)] = row
-            for future in as_completed(futures):
-                record_row(futures[future], future.result())
+            try:
+                for row in runnable:
+                    python = str(venv_python) if "venv" in row["needs"] else sys.executable
+                    futures[pool.submit(run_one, row, args.out, env, python, args.timeout, commit,
+                                        strict_skips=args.strict_skips, forbid_exit_only=args.forbid_exit_only,
+                                        cancel_event=cancel_event)] = row
+                for future in as_completed(futures):
+                    record_row(futures[future], future.result())
+            except BaseException:
+                cancel_event.set()
+                pool.shutdown(wait=False, cancel_futures=True)
+                _terminate_all_active_pgids()
+                # Filter out already-cancelled queued futures so wait() does not stall for the full timeout on CPython 3.14.
+                pending = [f for f in futures if not f.cancelled()]
+                if pending:
+                    wait(pending, timeout=10.0)
+                _terminate_all_active_pgids()
+                raise
+            else:
+                pool.shutdown(wait=True)
+    except BaseException:
+        cancel_event.set()
+        _terminate_all_active_pgids()
+        raise
+    finally:
+        if in_main_thread and prev_sigterm is not None:
+            signal.signal(signal.SIGTERM, prev_sigterm)
     counts = {}
     for line in result.read_text().splitlines()[1:]:
         outcome = line.split("\t")[1]

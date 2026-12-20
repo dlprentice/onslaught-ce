@@ -28,7 +28,7 @@ CScreenOverlay::CScreenOverlay(char *name)	// FUNCTION: 0x004de3a0
 		mRenderThing->Init(&init);
 
 	mPos = FVector(0.f, 2.f, 0.f);
-	FMatrix	&m = mOrientation;	// STAND-IN (order; review F 2026-10-15): the rows through a reference; direct member stores lose 004de3a0
+	FMatrix	&m = mOrientation;	// STAND-IN (operand-order): the rows through a reference; direct member stores lose 004de3a0
 	m.Row[0] = FVector(1.f, 0.f, 0.f);
 	m.Row[1] = FVector(0.f, 1.f, 0.f);
 	m.Row[2] = FVector(0.f, 0.f, 1.f);
@@ -57,7 +57,7 @@ void	CScreenOverlay::HandleEvent(CEvent *event)	// FUNCTION: 0x004de7d0
 {
 	if (event->GetEventNum() == SCREEN_OVERLAY_EVENT)
 	{
-		CScreenOverlay	*so = this;	// STAND-IN (order; review F 2026-10-15): this through a named pointer; plain member access loses 004de7d0
+		CScreenOverlay	*so = this;	// STAND-IN (operand-order): this through a named pointer; plain member access loses 004de7d0
 		so->mFrame += so->mFrameIncrement;
 		if (so->mFrame > 0.99f)
 		{

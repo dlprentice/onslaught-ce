@@ -13,9 +13,12 @@ from pathlib import Path
 import re
 import resource
 import subprocess
+import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'port'))
+import build as ce_build  # noqa: E402
 MODES = ("on-time", "backlog", "backlog-ordered", "collapsed", "boundary", "equality-recover", "spanning",
          "slow-read", "reader-open", "restart", "short-eof")
 
@@ -51,19 +54,12 @@ def main():
     receipt = {"scope": __doc__, "pins": {str(p.relative_to(ROOT)): sha(p) for p in inputs},
                "patches": {}, "cases": []}
     try:
+        music_text = ce_build.patched_text(["PCMusicStream.cpp"])["PCMusicStream.cpp"]
+        receipt["overlays"] = ce_build.overlay_file_sha256(["PCMusicStream.cpp"])
         music = out / "PCMusicStream.cpp"
-        music.write_bytes((ROOT / "src/PCMusicStream.cpp").read_bytes())
-        for patch in sorted((ROOT / "port/patches").glob("*.patch")):
-            sections = [s for s in re.split(r"(?=^--- a/)", patch.read_text(), flags=re.M)
-                        if s.startswith("--- a/PCMusicStream.cpp\n")]
-            if sections:
-                receipt["patches"][patch.name] = sha(patch)
-                result = subprocess.run(["patch", "--batch", "--fuzz=0", "-p1"], cwd=out,
-                                        input="".join(sections), capture_output=True, text=True, timeout=10)
-                if result.returncode:
-                    raise RuntimeError("music patch failed: " + result.stdout + result.stderr)
+        music.write_text(music_text, encoding="latin-1")
         receipt["pins"]["patched-worker"] = sha(music)
-        (out / "music.inc").write_text(re.sub(r"^#include[^\n]*\n", "", music.read_text(), flags=re.M))
+        (out / "music.inc").write_text(re.sub(r"^#include[^\n]*\n", "", music_text, flags=re.M))
         (out / "admission.inc").write_text(function((ROOT / "port/platform/common/portlog.cpp").read_text(),
                                                    "bool PortSessionEnabled()"))
         (out / "ce-admission.inc").write_text(function((ROOT / "port/platform/common/ce.cpp").read_text(),

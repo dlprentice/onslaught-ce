@@ -95,7 +95,7 @@ BOOL CWeapon::Fire()	// FUNCTION: 0x00506010
 }
 
 //******************************************************************************************
-// Admission prefix 005061f0..0050625b matches; the inlined mode lookup remains unmatched.
+// Matched byte-for-byte (admission prefix 005061f0..0050625b and inlined GetCurrentMode lookup).
 BOOL CWeapon::CanLock(CUnit *target)	// FUNCTION: 0x005061f0
 {
 	CUnit *unit = target;
@@ -192,7 +192,7 @@ void CWeapon::HandleEvent(CEvent *event)	// FUNCTION: 0x00506930
 	}
 }
 
-// STAND-IN source interface: Aim's consumed mode/round readers. The borrowed deflection fields
+// STAND-IN (inline-budget) source interface: Aim's consumed mode/round readers. The borrowed deflection fields
 // keep native's memory operands at 00509286/005092c2; returning float introduces an
 // extra x87 value and discard. Names and original interface ownership are unknown.
 static inline CWeaponModeData *WeaponModeOf(const CWeapon *weapon) { return weapon->mMode; }
@@ -208,7 +208,7 @@ static inline float WeaponMode_mYawTolerance(const CWeaponModeData *mode) { retu
 static inline CParticleDescriptor *WeaponMode_mParticleA(const CWeaponModeData *data) { return data->mParticleA; }
 static inline CEffect *WeaponMode_mSoundA(const CWeaponModeData *data) { return data->mSoundA; }
 
-// STAND-IN source interface: each relative limit is velocity's elevation plus the mode's
+// STAND-IN (inline-budget) source interface: each relative limit is velocity's elevation plus the mode's
 // deflection. These nested operations retain native's Magnitude calls at 0050925b
 // and 00509297; the mode is read before each call (00509248/00509289). Original
 // helper names/ownership are unknown. The complete Aim section and all refs match.
@@ -221,7 +221,7 @@ static inline float WeaponRelativeMaxPitch(const CWeaponModeData *mode, const FV
     return velocity.Elevation() + WeaponMode_mMaxDeflection(mode);
 }
 
-// STAND-IN source interface: the actual final aim-request operations (0050945f..00509495):
+// STAND-IN (inline-budget) source interface: the actual final aim-request operations (0050945f..00509495):
 // mark the request, copy its 16-byte position, attach the reader. Grouping them
 // keeps both MakeRotationF calls out of line. Original helper ownership is unknown.
 static inline void WeaponPublishAimRequest(CWeapon *weapon, const FVector &position, CThing *target)
@@ -231,7 +231,7 @@ static inline void WeaponPublishAimRequest(CWeapon *weapon, const FVector &posit
     weapon->mTarget = target;
 }
 
-// A mode's round through a file-static accessor (name and signature ours; original ownership unknown).
+// STAND-IN (inline-budget): file-static round accessor (name and signature ours; original ownership unknown).
 // GetActualMaxRange already uses this accessor: its out-of-line First and Next in GetCurrentMode and the
 // loop's GetWeaponMode (00509d60), come out of the inline-budget simulator only with five or six offered sites after
 // GetCurrentMode, and the tail reads mode->mRound six times. The condition before GetCurrentMode keeps the direct
@@ -278,7 +278,7 @@ static inline SINT WeaponAdvanceLaunchIndex(CWeapon *weapon)
 	return 1;
 }
 
-// STAND-IN (product rank keys): SpawnRound's two orientation products through file-local copies
+// STAND-IN (operand-order): SpawnRound's two orientation products through file-local copies
 // of maths.h's FMatrix::operator* (same body, same (t0 + t1) + t2 sums), with a (double) conversion on one factor of
 // seven products: FSpawnOri's C21, C11 and C01 term 0; FSpawnTurn's C22 terms 1 and 2, C20 term 0 and C10 term 2 (row
 // i, column j; term k is Row[i] component k times m.Row[k]). VC6 evaluates an element's three products in rank-key
@@ -365,14 +365,14 @@ struct FSpawnTurn : public FMatrix
 // - The shell names the unit before reading its velocity: the GetAttachedTo site frees one more parameter symbol,
 //   so operator+='s binding gives unitVelocity.X a recycled id below velocity.X's, and the X sum loads the velocity
 //   first as retail does (0050782a; Y and Z keep the unit's velocity first).
-// STAND-IN (reader interface, as in Aim; measured): the sound condition reads mSoundA through
+// STAND-IN (inline-budget): the sound condition reads mSoundA through
 // WeaponMode_mSoundA(WeaponModeOf(this)) and both PlayEffect arms through WeaponMode_mSoundA(mode), and the fallback's
 // CreateEffect arms read the descriptor through WeaponMode_mParticleA(mode). Each reader is a read of the real field and
 // emits no code of its own. With them the sound block tests before pushing its arguments (00506a50), the fallback's
 // identical heads hoist the descriptor load above the IsA test (0050752c), and the inline budget keeps the tracking
 // Elevation's Magnitude and the first product's row constructors out of line. Without the sound readers 22/118
 // (shape/instructions), without the descriptor readers 38/644 (the frame becomes 0xa74).
-// STAND-IN (reader interface): the particle test and the found branch's CreateEffect read the descriptor
+// STAND-IN (inline-budget): the particle test and the found branch's CreateEffect read the descriptor
 // through the same reader too: two more free inline sites, which keep the tracking Elevation's Magnitude out of line
 // once the six named locals below have grown the function's own size (without them it is expanded, 620 instructions
 // differ; an earlier form used two identity helpers, SameV and SameM, for the same sites).
@@ -382,7 +382,7 @@ struct FSpawnTurn : public FMatrix
 // pass after the field pool's other symbols: with three locals or fewer they land past the CSE temporaries (ids above
 // 0x800, which hash small) and every product loads the launch angle first; with four or five the products can be
 // ordered but the flak delta's squares reorder (005073f6..00507421) or C'22 cannot be; with six everything matches.
-// STAND-IN (product rank keys): the orientation products through FSpawnOri and FSpawnTurn above, whose seven
+// STAND-IN (operand-order): the orientation products through FSpawnOri and FSpawnTurn above, whose seven
 // (double) conversions give retail's term orders (00506ed1..005070d3, 005070e0..005072d5) without scheduler nodes.
 BOOL CWeapon::SpawnRound()	// FUNCTION: 0x005069f0
 {
@@ -447,7 +447,7 @@ BOOL CWeapon::SpawnRound()	// FUNCTION: 0x005069f0
 
 			init.mPos = pos + GetAttachedTo()->GetVelocity();
 			init.mDest = mUnknown84;
-			// STAND-IN (product rank keys): orientation * launchAngle * inaccuracy through FSpawnOri and FSpawnTurn.
+			// STAND-IN (operand-order): orientation * launchAngle * inaccuracy through FSpawnOri and FSpawnTurn.
 			init.mOrientation = static_cast<const FSpawnTurn &>(static_cast<const FSpawnOri &>(orientation) * launchAngle) * inaccuracy;
 			init.mVelocity = init.mOrientation * launchVelocity;
 			init.mOrientationType = DIRECTION_COSINE_MATRIX;
@@ -485,7 +485,7 @@ BOOL CWeapon::SpawnRound()	// FUNCTION: 0x005069f0
 			round->SetTarget(target, FALSE);
 			round->Init(&init);
 
-			if (WeaponMode_mParticleA(mode))	// STAND-IN (reader interface): here and the found branch's CreateEffect
+			if (WeaponMode_mParticleA(mode))	// STAND-IN (inline-budget): here and the found branch's CreateEffect
 			{
 				SINT effect;
 				BOOL found = FALSE;
@@ -600,7 +600,7 @@ void CWeapon::MoveEmitter(BOOL orientate)	// FUNCTION: 0x005078f0
 }
 
 //******************************************************************************************
-// STAND-IN (scheduling regions; name ours): FVector's operator*(float) with each product bracketed, three IL tuples
+// STAND-IN (scheduling): FVector's operator*(float) with each product bracketed, three IL tuples
 // more than maths.h's operator and no code. Used for Unknown507ab0's line ends (see there).
 static inline FVector ScaledColumn(const FVector &v, float f)
 {
@@ -623,7 +623,7 @@ static inline float WrapAngle(float a)
 // SentinelAI.cpp has the same body (GetSentinelTurretOrientation), so the original was probably one CUnit inline
 // that both used. Inlined with a small nested budget, it leaves the constructor's pieces and the product out of
 // line, as retail does here in Unknown5088b0 (iterator 00508e9d, MakeRotationF 00508eb2, operator* 00508eca) and
-// in CSentinelAI::Unknown3 (004df1dd..004df201).
+// in CSentinelAI::FireAtTarget (004df1dd..004df201).
 static inline FMatrix GetTurretOrientation(CUnit *unit)
 {
 	return FMatrix(unit->mUnknownE0, 0, 0) * unit->GetOrientation();
@@ -664,13 +664,13 @@ static inline FMatrix GetTurretOrientation(CUnit *unit)
 //   00508180, 00508254 and 00508266).
 // - The x87 webs' stores add the references that give retail's slot classes and their order (frame 0x1b4, rangeA's
 //   class holding both same-quadrant intermediates and the swap, 00508132/00508170/0050819f).
-// STAND-IN (spelling chosen by measurement): the square's second sinf in brackets, `sinf(a) * (sinf(a))`. Retail
+// STAND-IN (operand-order): the square's second sinf in brackets, `sinf(a) * (sinf(a))`. Retail
 // consumes the copy in place (fmul st,st(1) after fld st(0)) and keeps the sine for the vertical term. VC6 orders the
 // product's operands by rank key (height, size, hash); without the bracket the CSE'd sine (a temporary whose hash is
 // its id << 6, about 0xd240 here) ranks before the copy (a named inline symbol, id << 5, about 0x9040), and ours loads
 // the sine again (fld st(1)) and pops the dead copy later. The bracket's tuple raises the copy's key. A late zero,
 // `(sinf(a) + zero)`, does the same. Without the brackets: 27/27 shape/instructions (one row at a time 9/9 to 11/11).
-// STAND-IN (scheduling regions): the three line ends scale the column through ScaledColumn, FVector's operator*(float)
+// STAND-IN (scheduling): the three line ends scale the column through ScaledColumn, FVector's operator*(float)
 // with each product bracketed (three more IL tuples per line end, no code). VC6 schedules a block in regions of at
 // most 81 tuples (C2 0x10737a43). With the brackets the barrel-pitch block's first region ends with the line copy's
 // argument, which then follows the report's stores (`push edx`, 00507fe5), and the deflection block's first region
@@ -680,14 +680,14 @@ static inline FMatrix GetTurretOrientation(CUnit *unit)
 // 8/16, only the low or the high line's 12/12).
 // Bracketing the operator in maths.h gives the same code here but costs CWeapon::ComputeTargetAimPoint (0050a0e0) its
 // match.
-// STAND-IN (register allocation): in the final test, `if (target) attached = GetAttachedTo();` assigns the value the
+// STAND-IN (scheduling): in the final test, `if (target) attached = GetAttachedTo();` assigns the value the
 // variable already holds. CSE turns the arm into a self-copy; it reaches the register allocator as its own block, test
 // included, and is deleted afterwards with its branch and compare (no code, nothing changes at run time). Its test and
 // block bring meshCollision's and the ignored unit's priorities to 24 each (28 and 26 without it; C2's keys, measured
 // with a contribution tool), and the ignored unit, coloured first, takes eax and meshCollision ecx as retail
 // (005087ef..00508830); without the arm they swap (6/36). Tests of target worked (target, !target, target != NULL);
 // tests of a, this, mMode, mAttachedTo or the unit did not.
-// STAND-IN (reader interface, as in Aim and Unknown5088b0): the fear-grid flag, the speed, the gravity, the minimum
+// STAND-IN (inline-budget): the fear-grid flag, the speed, the gravity, the minimum
 // deflection at angleA and the torpedo flag read through Aim's file-local readers, a by-value WeaponMode_mYawTolerance
 // at both tolerance tests (retail copies the tolerance before each compare, 00507db8, 00508700) and WrapAngle at the
 // pitch test. Why: the inline budget. Retail calls the four early nested FVector constructors (00507baf, 00507c18,
@@ -702,7 +702,7 @@ BOOL CWeapon::Unknown507ab0(CUnit *target, BOOL a)	// FUNCTION: 0x00507ab0
 {
 	if (GetPrimaryPosition().Z > MAP.GetWaterLevel())
 		return FALSE;
-	if (mMode && mMode->mRound && WeaponRound_mUnknown58(RoundOf(WeaponModeOf(this))))	// STAND-IN (readers, see above)
+	if (mMode && mMode->mRound && WeaponRound_mUnknown58(RoundOf(WeaponModeOf(this))))	// STAND-IN (inline-budget)
 	{
 		CFearGrid *grid = NULL;
 		if (mAttachedTo->GetAllegiance() == kForsetiAllegiance)
@@ -713,7 +713,7 @@ BOOL CWeapon::Unknown507ab0(CUnit *target, BOOL a)	// FUNCTION: 0x00507ab0
 			return FALSE;
 	}
 
-	float speed = WeaponRound_mSpeed(RoundOf(WeaponModeOf(this)));	// STAND-IN (readers)
+	float speed = WeaponRound_mSpeed(RoundOf(WeaponModeOf(this)));	// STAND-IN (inline-budget)
 	FVector velocity = GetPrimaryOrientation() * FVector(0, speed, 0);
 	float yaw = mUnknown94 ? (GetTurretOrientation(mAttachedTo) * FVector(0, speed, 0)).Azimuth() : velocity.Azimuth();
 	float pitch;
@@ -731,14 +731,14 @@ BOOL CWeapon::Unknown507ab0(CUnit *target, BOOL a)	// FUNCTION: 0x00507ab0
 		diff += PI_M2;
 	else if (diff > PI)
 		diff -= PI_M2;
-	if (!(fabsf(diff) < WeaponMode_mYawTolerance(WeaponModeOf(this))))	// STAND-IN (readers)
+	if (!(fabsf(diff) < WeaponMode_mYawTolerance(WeaponModeOf(this))))	// STAND-IN (inline-budget)
 		return FALSE;
 
 	if (mMode->mRound->IsBallistic())
 	{
 		float height = targetPos.Z - mAttachedTo->GetPos().Z;
 		float launchSpeed = mMode->mRound->mSpeed / 20.0f;
-		float gravity = WeaponRound_mGravity(RoundOf(WeaponModeOf(this))) * 0.025f;	// STAND-IN (readers)
+		float gravity = WeaponRound_mGravity(RoundOf(WeaponModeOf(this))) * 0.025f;	// STAND-IN (control-flow)
 		float distance = delta.MagnitudeXY();
 		if (mUnknown98)
 		{
@@ -751,7 +751,7 @@ BOOL CWeapon::Unknown507ab0(CUnit *target, BOOL a)	// FUNCTION: 0x00507ab0
 				return FALSE;
 
 			FMatrix aim(yaw, pitch, 0);
-			CLine line(GetPrimaryPosition(), GetPrimaryPosition() + ScaledColumn(aim.GetColumnY(), 3.0f));	// STAND-IN (regions)
+			CLine line(GetPrimaryPosition(), GetPrimaryPosition() + ScaledColumn(aim.GetColumnY(), 3.0f));	// STAND-IN (scheduling)
 			CWorldLineColReport report;
 			ECollisionType hit = WORLD.FindFirstThingToHitLine(line, mAttachedTo, &report, TRUE, FALSE, 1, THING_TYPE_AMMUNITION, TRUE, -1);
 			if (hit == kCollideNothing)
@@ -762,12 +762,12 @@ BOOL CWeapon::Unknown507ab0(CUnit *target, BOOL a)	// FUNCTION: 0x00507ab0
 		else
 		{
 			float basePitch = (GetTurretOrientation(mAttachedTo) * FVector(0, speed, 0)).Elevation();
-			float angleA = basePitch + WeaponMode_mMinDeflection(WeaponModeOf(this));	// STAND-IN (readers)
+			float angleA = basePitch + WeaponMode_mMinDeflection(WeaponModeOf(this));	// STAND-IN (inline-budget)
 			float angleB = basePitch + mMode->mMaxDeflection;
 			float lowerRange, upperRange, rangeA;
 			if ((angleA > -PI / 4 && angleB > -PI / 4) || (angleA < -PI / 4 && angleB < -PI / 4))
 			{
-				// STAND-IN (spelling): each square's second sinf in brackets (see above)
+				// STAND-IN (operand-order): each square's second sinf in brackets (see above)
 				lowerRange = (sqrtf(sinf(angleA) * (sinf(angleA)) * launchSpeed * launchSpeed - gravity * height * 2) - sinf(angleA) * launchSpeed) * (float)cos(angleA) * launchSpeed / gravity;
 				float rootB = sqrtf(sinf(angleB) * (sinf(angleB)) * launchSpeed * launchSpeed - gravity * height * 2);
 				float sineB = sinf(angleB);
@@ -781,7 +781,7 @@ BOOL CWeapon::Unknown507ab0(CUnit *target, BOOL a)	// FUNCTION: 0x00507ab0
 			}
 			else
 			{
-				// STAND-IN (spelling): each square's second sinf in brackets (see above)
+				// STAND-IN (operand-order): each square's second sinf in brackets (see above)
 				rangeA = (sqrtf(sinf(angleA) * (sinf(angleA)) * launchSpeed * launchSpeed - gravity * height * 2) - sinf(angleA) * launchSpeed) * (float)cos(angleA) * launchSpeed / gravity;
 				float rangeB = (sqrtf(sinf(angleB) * (sinf(angleB)) * launchSpeed * launchSpeed - gravity * height * 2) - sinf(angleB) * launchSpeed) * (float)cos(angleB) * launchSpeed / gravity;
 				float rootC = sqrtf(sinf(-PI / 4) * (sinf(-PI / 4)) * launchSpeed * launchSpeed - gravity * height * 2);
@@ -805,8 +805,8 @@ BOOL CWeapon::Unknown507ab0(CUnit *target, BOOL a)	// FUNCTION: 0x00507ab0
 				CEulerAngles current = mAttachedTo->GetCurrentOrientation();
 				FMatrix low(current.mYaw, angleA, 0);
 				FMatrix high(current.mYaw, angleB, 0);
-				CLine lowLine(GetPrimaryPosition(), GetPrimaryPosition() + ScaledColumn(low.GetColumnY(), 3.0f));	// STAND-IN (regions)
-				CLine highLine(GetPrimaryPosition(), GetPrimaryPosition() + ScaledColumn(high.GetColumnY(), 3.0f));	// STAND-IN (regions)
+				CLine lowLine(GetPrimaryPosition(), GetPrimaryPosition() + ScaledColumn(low.GetColumnY(), 3.0f));	// STAND-IN (scheduling)
+				CLine highLine(GetPrimaryPosition(), GetPrimaryPosition() + ScaledColumn(high.GetColumnY(), 3.0f));	// STAND-IN (scheduling)
 				BOOL clear = TRUE;
 				CWorldLineColReport report;
 				ECollisionType hit = WORLD.FindFirstThingToHitLine(lowLine, mAttachedTo, &report, FALSE, FALSE, 1, THING_TYPE_AMMUNITION, TRUE, -1);
@@ -828,7 +828,7 @@ BOOL CWeapon::Unknown507ab0(CUnit *target, BOOL a)	// FUNCTION: 0x00507ab0
 		return FALSE;
 	}
 
-	if (RoundOf(WeaponModeOf(this))->mUnknown6C)	// STAND-IN (readers)
+	if (RoundOf(WeaponModeOf(this))->mUnknown6C)	// STAND-IN (inline-budget)
 	{
 		float height = MAP.Collide(mAttachedTo->GetPos());
 		if (MAP.GetWaterLevel() < height)
@@ -837,10 +837,10 @@ BOOL CWeapon::Unknown507ab0(CUnit *target, BOOL a)	// FUNCTION: 0x00507ab0
 	}
 	if (mUnknown98)
 	{
-		float diff = WrapAngle(AngleDifference(targetPitch, pitch));	// STAND-IN (readers: the budget)
+		float diff = WrapAngle(AngleDifference(targetPitch, pitch));	// STAND-IN (inline-budget)
 		// TEST AH,0x41 at 00508712 (pristine specimen 74154bfa...): ordered equality and unordered pass, where the
 		// yaw test's TEST AH,1 at 00507dc8 is strict when ordered. NaN reachability is not established.
-		if (fabsf(diff) > WeaponMode_mYawTolerance(WeaponModeOf(this)))	// STAND-IN (readers)
+		if (fabsf(diff) > WeaponMode_mYawTolerance(WeaponModeOf(this)))	// STAND-IN (inline-budget)
 			return FALSE;
 	}
 	else
@@ -860,7 +860,7 @@ BOOL CWeapon::Unknown507ab0(CUnit *target, BOOL a)	// FUNCTION: 0x00507ab0
 			meshCollision = FALSE;
 		CUnit *attached = GetAttachedTo();
 		if (target)
-			attached = GetAttachedTo();	// STAND-IN (register allocation): the value it already holds (see above)
+			attached = GetAttachedTo();	// STAND-IN (scheduling): the value it already holds (see above)
 		CUnit *ignore = NULL;
 		if (attached->mUnknown24C)
 			ignore = attached;
@@ -887,13 +887,13 @@ BOOL CWeapon::Unknown507ab0(CUnit *target, BOOL a)	// FUNCTION: 0x00507ab0
 // MakeRotationYawF's third row out of line (00508f13); GetAllegiance() as in Unknown507ab0; the water test with no
 // local (operand order, 005088e5); the target pitch and the relative pitch as two variables and the swap that stores
 // the upper range first (00508c46), which give retail's slot classes.
-// STAND-IN 1 (reader interface): the fear-grid flag, the speed, the torpedo flag and mUnknown48 are read through the
+// STAND-IN (compiler-ids): the fear-grid flag, the speed, the torpedo flag and mUnknown48 are read through the
 // Aim function's file-local readers (WeaponModeOf, RoundOf, WeaponRound_mSpeed and WeaponRound_mUnknown58). Why:
 // retail copies the round pointer between registers in the first test (0050890f mov eax,ecx), schedules the speed
 // load as the matched Aim does (00508960..00508978) and reloads the round after the ballistic test (00508adf); the
 // readers' bound parameters supply those temporaries and the register rotation the later blocks need. How: each is a
 // read of a real field; they emit no code of their own. Plain member reads give 35/389 (shape/instructions).
-// STAND-IN 2 (pinned-compiler concession, as in Aim): when the cross-quadrant branch's first range is zero, lowerRange
+// STAND-IN (frame-layout): when the cross-quadrant branch's first range is zero, lowerRange
 // is read without being set, as retail does: VC6 shares its slot with that branch's vertical, so the read returns the
 // third vertical (00508d21, 00508d71..00508d86). An initialized form changes the slot classes. NaN and runtime
 // behavior are not established; this is not a portable algorithm for another compiler or the rebuild.
@@ -903,7 +903,7 @@ BOOL CWeapon::Unknown5088b0(CUnit *target)	// FUNCTION: 0x005088b0
 {
 	if (GetPrimaryPosition().Z > MAP.GetWaterLevel())
 		return FALSE;
-	if (mMode && mMode->mRound && WeaponRound_mUnknown58(RoundOf(WeaponModeOf(this))))	// STAND-IN 1 (see above)
+	if (mMode && mMode->mRound && WeaponRound_mUnknown58(RoundOf(WeaponModeOf(this))))	// STAND-IN (compiler-ids) [see above]
 	{
 		CFearGrid *grid = GAME.GetForsetiFearGrid();
 		if (mAttachedTo->mAllegiance != kForsetiAllegiance)
@@ -912,7 +912,7 @@ BOOL CWeapon::Unknown5088b0(CUnit *target)	// FUNCTION: 0x005088b0
 			return FALSE;
 	}
 
-	float speed = WeaponRound_mSpeed(RoundOf(WeaponModeOf(this)));	// STAND-IN 1
+	float speed = WeaponRound_mSpeed(RoundOf(WeaponModeOf(this)));	// STAND-IN (compiler-ids)
 	FVector velocity = GetPrimaryOrientation() * FVector(0, speed, 0);
 	FVector targetPos = GetPredictedTargetPos(target);
 	FVector delta = targetPos - GetPrimaryPosition();
@@ -1000,7 +1000,7 @@ BOOL CWeapon::Unknown5088b0(CUnit *target)	// FUNCTION: 0x005088b0
 			}
 			else
 				rangeC = 0;
-			if (rangeA != 0)	// STAND-IN 2: otherwise lowerRange is read unset (see above)
+			if (rangeA != 0)	// STAND-IN (frame-layout): otherwise lowerRange is read unset (see above)
 				lowerRange = rangeA;
 			if (rangeB < lowerRange && rangeB != 0)
 				lowerRange = rangeB;
@@ -1017,7 +1017,7 @@ BOOL CWeapon::Unknown5088b0(CUnit *target)	// FUNCTION: 0x005088b0
 		return TRUE;
 	}
 
-	if (RoundOf(WeaponModeOf(this))->mUnknown6C)	// STAND-IN 1
+	if (RoundOf(WeaponModeOf(this))->mUnknown6C)	// STAND-IN (compiler-ids)
 	{
 		float height = MAP.Collide(mAttachedTo->GetPos());
 		if (MAP.GetWaterLevel() < height)
@@ -1036,7 +1036,7 @@ BOOL CWeapon::Unknown5088b0(CUnit *target)	// FUNCTION: 0x005088b0
 	}
 	if (mMode->mMinDeflection < pitch || mMode->mMaxDeflection > pitch)
 		return FALSE;
-	if (RoundOf(WeaponModeOf(this))->mUnknown48)	// STAND-IN 1
+	if (RoundOf(WeaponModeOf(this))->mUnknown48)	// STAND-IN (compiler-ids)
 		return TRUE;
 
 	CLine line(GetPrimaryPosition(), targetPos);
@@ -1066,7 +1066,7 @@ BOOL CWeapon::Unknown5088b0(CUnit *target)	// FUNCTION: 0x005088b0
 // Matched: the consumed readers, nested relative limits and final publication above preserve all 15 native calls.
 // MagnitudeXY gives native's square reuse and the direct Elevation schedule; the two scalar source owners below
 // give the native frame and slot classes. Original helper spelling and ownership remain unknown.
-// PINNED-COMPILER RECONSTRUCTION CONCESSION: pitch is uninitialized in the C++ source when no candidate wins.
+// STAND-IN (frame-layout): pinned-VC6 slot-reuse concession: pitch is uninitialized when no candidate wins.
 // Native's no-winner path passes the earlier height word (00509208, 0050939a). This candidate reproduces it through
 // measured VC6 reuse of dz's dead slot for pitch; initializing pitch to dz loses the byte match. This is not a
 // proved original source bug or intent, nor a portable source-level algorithm for another compiler or rebuild.
@@ -1082,7 +1082,7 @@ void CWeapon::Unknown509140(SINT a, SINT b)	// FUNCTION: 0x00509140
 			float	speed = WeaponRound_mSpeed(RoundOf(WeaponModeOf(this)));
 			FVector	vel = GetPrimaryOrientation() * FVector(0, speed, 0);
 			float	dz = pos.Z - GetPrimaryPosition().Z;
-			float	pitch; // Pinned VC6 slot-reuse concession; see the function comment above.
+			float	pitch; // STAND-IN (frame-layout): pinned-VC6 slot-reuse concession; see comment above.
 			float	v = WeaponRound_mSpeed(RoundOf(WeaponModeOf(this))) / 20.0f;
 			float	g = WeaponRound_mGravity(RoundOf(WeaponModeOf(this))) * 0.025f;
 			float	dist = d.MagnitudeXY();
@@ -1347,7 +1347,7 @@ CWeaponModeData *CWeapon::GetWeaponMode(SINT index)	// FUNCTION: 0x00509e40
 // masked) of GetCurrentMode from 42 to 11, ReadyToFire 00509f70 from 47 to 9, CanLock 005061f0 from 37 to 11, the
 // six getters 00506350..00506800 from 50 to 11 each and Fire from 43 to 26. GetActualMaxRange 00509c80 goes from
 // 111 to 145: retail refuses its second walk and the first walk's First/Next there, ours expands them.
-// STAND-IN (this body and its inlined copies: ReadyToFire, CanLock, the six getters; found
+// STAND-IN (inline-budget): this body and its inlined copies: ReadyToFire, CanLock, the six getters; found
 // 2026-10-05): the `if (level < 0)` arm recomputes the same quotient, which C2's CSE turns into `level = level`. The
 // self-copy reaches register allocation as a one-block arm and is deleted afterwards with its branch, so the section
 // keeps no trace. The split takes block 0 from 10 allocator nodes to 5 (+1, +8): the /100 quotient web falls from 140
@@ -1360,7 +1360,7 @@ CWeaponModeData *CWeapon::GetCurrentMode()	// FUNCTION: 0x00509e90
 {
 	SINT level = (SINT)mCharge / 100;
 	if (level < 0)
-		level = (SINT)mCharge / 100;	// STAND-IN: the same quotient again (see above)
+		level = (SINT)mCharge / 100;	// STAND-IN (compiler-ids): the same quotient again (see above)
 	CWeaponModeData *mode = GetWeaponMode(mData->mChargeModes[level]);
 	while (!mode)
 	{
@@ -1449,22 +1449,22 @@ BOOL CWeapon::IsFiring()	// FUNCTION: 0x0050a290
 // The round flies a ballistic arc: it has gravity, is not a beam and not mUnknown6C. Retail's copy at 0040d0f0 is a
 // header inline's, first called out of line by CBattleEngine::GetLaunchPosition (0040caca, inside CWeapon::Gravity);
 // SpawnRound (00506bf4), 005088b0 (00508aaf), CalculateDesiredPitch (0050952c) and GetActualMaxRange expand it.
-// STAND-IN (layout): the same body as BattleEngine.cpp's plain copy (see there), inline here; this object emits none.
+// STAND-IN (control-flow): the same body as BattleEngine.cpp's plain copy (see there), inline here; this object emits none.
 inline BOOL CRoundData::Unknown40d0f0()
 {
 	return mGravity * 0.025f != 0.0f && !mBeam && !mUnknown6C;
 }
 
-//******************************************************************************************
 // The same test for the range and aim queries (Unknown507ab0, Unknown509140, GetMinRange, GetMaxRange), which retail
 // calls at 00507dd4, 0050919a, 005096c1 and 005099c1 while the functions above expand it. Neither the plain inline cap
 // nor the caller's budget explains those calls: the body needs 100+ more nodes to pass the cap, and GetMaxRange needs
 // 40-80 more accessor calls to deny it. Retail's copy was a separate, identical function in another object, which the
 // linker's identical-COMDAT folding merged into 0040d0f0. The pragma stands in for that object boundary; this copy is
 // out of line (selection 1) as BattleEngine.cpp's now is, so it folds there too.
-#pragma auto_inline(off)
+#pragma auto_inline(off) // STAND-IN (inline-budget): forces out-of-line COMDAT fold
 BOOL CRoundData::IsBallistic()
 {
 	return mGravity * 0.025f != 0.0f && !mBeam && !mUnknown6C;
 }
 #pragma auto_inline(on)
+float CWeapon::GetReadiness() { return GetCharge(); }	// unreferenced in retail (/OPT:REF dropped); satisfies dead GetWeaponReadiness callers

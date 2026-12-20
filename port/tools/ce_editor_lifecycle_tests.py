@@ -84,7 +84,7 @@ def main():
     source_path = ROOT / 'port/game/ce_editor.cpp'
     source = source_path.read_text()
     start = source.index('struct EditorGameAccess : CGame')
-    end = source.index('bool EditorTrap(WORD key, int event);', start) + len('bool EditorTrap(WORD key, int event);')
+    end = source.index(';', source.index('bool EditorTrap(', start)) + 1
     declarations = source[start:end]
     names = ('SamePoint', 'SourceName', 'EditorNote', 'EditorNoticeSettle', 'EditorToolEnabled', 'EditorRefuse', 'Point', 'Vector', 'EditorBounds', 'EditorStandAbove', 'EditorStartClearance', 'EditorPlayerStartFit', 'EditorPlayerStartSupported', 'EditorStartRefusal', 'NativePosition', 'EditorPtrHash', 'EditorNameHash', 'EditorInvalidateActorMap', 'EditorRebuildActorMap', 'EditorSyncActorMap', 'EditorLookupRenderable', 'LiveActor', 'ApplyOne', 'EditorExit', 'EditorLeave',
              'EditorCopyCareerOptions', 'EditorRestoreCareer', 'EditorPrepareReload', 'EditorReturnToAuthoring', 'EditorApplyDocument', 'PortCeEditorPlaying', 'PortCeEditorResolveQuit',
@@ -252,7 +252,7 @@ def main():
         ordinary['compiled'] and ordinary['exit'] == 0 and ordinary.get('startup_project_exit') == 0 and \
         all(v['rejected'] for v in controls.values())
     inputs = [source_path, ROOT / 'port/game/ce_editor.h', project, driver, Path(__file__).resolve(),
-              ROOT / 'port/patches/0206-native-editor-lifecycle.patch']
+              *build.overlay_files_for_id('0206')]
     receipt = {'passed': passed, 'scope': __doc__, 'baseline': baseline, 'default_text': ordinary, 'causal_controls': controls,
                'sha256': {str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest() for p in inputs},
                'resolved_hooks': {name: hashlib.sha256(value.encode('latin1')).hexdigest() for name, value in texts.items()}}

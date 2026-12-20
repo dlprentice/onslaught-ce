@@ -43,12 +43,13 @@ HRESULT LoadFormat(HMMIO file, MMCKINFO *riff, WAVEFORMATEX **format)
 	else
 	{
 		// Another format: the word after the PCM part gives the count of extra bytes that follow it.
-		if ((DWORD)chunk.cksize < (DWORD)(sizeof(PCMWAVEFORMAT) + sizeof(WORD)))
+		const DWORD pcmHeaderSize = static_cast<DWORD>(sizeof(PCMWAVEFORMAT)) + static_cast<DWORD>(sizeof(WORD));
+		if ((DWORD)chunk.cksize < pcmHeaderSize)
 			return E_FAIL;
 		WORD	extra = 0;
 		if (mmioRead(file, (CHAR *)&extra, sizeof(extra)) != sizeof(extra))
 			return E_FAIL;
-		if ((DWORD)chunk.cksize - (DWORD)(sizeof(PCMWAVEFORMAT) + sizeof(WORD)) < (DWORD)extra)
+		if ((DWORD)chunk.cksize - pcmHeaderSize < (DWORD)extra)
 			return E_FAIL;
 		WAVEFORMATEX	*f = (WAVEFORMATEX *)new(MEMTYPE_SOUND) CHAR[sizeof(WAVEFORMATEX) + extra];
 		if (!f)

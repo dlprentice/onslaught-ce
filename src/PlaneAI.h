@@ -10,8 +10,8 @@ class CPlaneAI : public CUnitAI
 {
 public:
 	CPlaneAI(CUnit *unit, CInitThing *init) : CUnitAI(unit, init) { mUnknown60 = 0; mUnknown14 = 0; }
-	virtual void	Unknown8(CEvent *event);		// 8 (004164b0, folded with the bomber's and submarine's)
-	virtual void	Unknown9(CEvent *event);		// 9 (004d21c0)
+	virtual void	FollowWaypoints(CEvent *event);		// 8 (004164b0, folded with the bomber's and submarine's)
+	virtual void	Fight(CEvent *event);		// 9 (004d21c0)
 
 	SINT			mUnknown60;						// +0x60
 };

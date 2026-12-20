@@ -3,7 +3,7 @@
 // degrees; CWorld::InitLODLists), the units standing on them, and the grid path search's cost table.
 
 #include "common.h"
-class CSphere;class CLine;class CGeneralVolume;	// STAND-IN (end-stage RTTI order): retail's ??_R4 order implies these type records were created in this order (an unidentified header mention); found by an RTTI-order search
+class CSphere;class CLine;class CGeneralVolume;	// STAND-IN (rtti-order): retail's ??_R4 order implies these type records were created in this order (an unidentified header mention); found by an RTTI-order search
 #define NAVIGATION_FULL
 #include "mathsconst.h"
 #include "world.h"
@@ -282,7 +282,7 @@ void COccupancy::ApplyStatic()	// FUNCTION: 0x004bcbf0
 // Retail initializes the three stopped flags before sampling the terrain, then copies line, sphere and unit
 // movement in that order. The report constructor initializes its first scalar before the six normal records;
 // the queries reset the other collision fields afterwards.
-// STAND-IN (concession): ShadowHits owns the ordered line/sphere query and interprets both used BOOL results
+// STAND-IN (inline-budget): ShadowHits owns the ordered line/sphere query and interprets both used BOOL results
 // through CollisionHit. The names and wrapper structure are ours; Stuart's NavigationMap source is lost.
 // Why (BuildStaticShadows): retail compares both full-width results with the live zero register (004bddbd,
 // 004bdde8). Direct tests leave four differing bytes. Separate CollisionHit calls give those comparisons but expand
@@ -366,7 +366,7 @@ void COccupancy::BuildStatic()	// FUNCTION: 0x004bcd60
 					CGeneralVolume	*shape = unit->GetCST()->GetCollisionMeshVolume();
 					CCollisionReport	report;
 					ResetShadowReport(report);
-					if (ShadowHits(shape, unitMove, lineMove, line, sphereMove, sphere, report))	// STAND-IN (see above)
+					if (ShadowHits(shape, unitMove, lineMove, line, sphereMove, sphere, report))	// STAND-IN (inline-budget) [see above]
 					{
 						STATIC_OCCUPANCY.ClearCross(x, y);
 						GetGrid(0)->ClearCross(x, y);

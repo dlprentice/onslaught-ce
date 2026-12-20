@@ -10,9 +10,8 @@
 using WCHAR=wchar_t;using WORD=uint16_t;using BOOL=int;using DWORD=uint32_t;
 constexpr BOOL FALSE=0;
 enum EPCText { eNone };enum EMemoryType { eOrdinary=0x80 };
-enum KeyEventType { KEY_EVENT_DOWN,KEY_EVENT_UP,KEY_EVENT_CHAR };
-using pKeyTrapper=void(*)(WORD,KeyEventType);
-using pMouseTrapper=bool(*)(WORD,int);
+enum KeyEventType { KEY_EVENT_DOWN,KEY_EVENT_UP,KEY_EVENT_CHAR,KEY_EVENT_MOUSE,KEY_EVENT_UNKNOWN4 };
+using pKeyTrapper=bool(*)(WORD,KeyEventType);
 using Trap=pKeyTrapper;
 void*operator new(std::size_t n,EMemoryType){return ::operator new(n);}
 void operator delete(void*p,EMemoryType)noexcept{::operator delete(p);}
@@ -48,7 +47,7 @@ const char *PortCeActionConflict(CeControlAction a,int code) {
  return nullptr;
 }
 const char *PortCeDodgeBindingConflict(int code){return PortCeActionConflict(CeControlAction::Dodge,code);}
-bool dispatchTrap(WORD code,int event){assert(LT.trap);return ((pMouseTrapper)(void(*)(void))LT.trap)(code,event);}
+bool dispatchTrap(WORD code,KeyEventType event){assert(LT.trap);return LT.trap(code,event);}
 void send(int code){assert(LT.trap);dispatchTrap(WORD(code),KEY_EVENT_DOWN);if(LT.trap)dispatchTrap(WORD(code),KEY_EVENT_UP);}
 bool has(CMenuItem*p,const wchar_t*text){return std::wcsstr(p->GetText(),text)!=nullptr;}
 int main(){
@@ -62,7 +61,7 @@ int main(){
     send(1);assert(!LT.trap&&has(item,L"Left Ctrl")&&!writes);
     PortCeDodgeControlsSelect(item);send(18);assert(!LT.trap&&stored=="18"&&has(item,L"Dodge modifier: E"));
     PortCeDodgeControlsSelect(item);send(1);assert(!LT.trap&&has(item,L"E")&&writes==1);
-    LT.trap=[](WORD,KeyEventType){};assert(PortCeDodgeReserveFromControls(18)&&has(item,L"E is Dodge"));
+    LT.trap=[](WORD,KeyEventType){return false;};assert(PortCeDodgeReserveFromControls(18)&&has(item,L"E is Dodge"));
     item->Render(0,0,1);assert(lastHint==L"Press Esc to keep your previous key.");
     LT.trap=nullptr;assert(has(item,L"Dodge modifier: E"));
     mixed=true;assert(!PortCeDodgeReserveFromControls(18)&&has(item,L"in use"));PortCeDodgeControlsSelect(item);send(18);assert(LT.trap&&has(item,L"is used by Take Unit. Try another key or Esc."));send(1);
@@ -83,7 +82,7 @@ int main(){
  assert(!PortCeDodgeReserveFromControls(0x32));PortCeDodgeBindingReload();assert(PortCeActionKey(CeControlAction::TakeUnit)==0x25 && PortCeActionKey(CeControlAction::Commander)==0x26);
  // Keytrap returns bool matching mouse.cpp pMouseTrapper: swallows MOUSE_EVENT_DOWN (4), passes MOUSE_EVENT_UP (3).
  assert(PortCeDodgeControlsSelect(gameplay.rows[0]) && LT.GetKeytrap());
- assert(dispatchTrap(0, 4) == true && dispatchTrap(0, 3) == false);
+ assert(dispatchTrap(0, KEY_EVENT_UNKNOWN4) == true && dispatchTrap(0, KEY_EVENT_MOUSE) == false);
  // Multi-key / Alt-Tab (missed KEY_EVENT_UP on Alt 0x38, or Shift 0x2A held while pressing E) must not wedge capture.
  assert(dispatchTrap(0x38, KEY_EVENT_DOWN) == true);
  assert(dispatchTrap(0x2a, KEY_EVENT_DOWN) == true);

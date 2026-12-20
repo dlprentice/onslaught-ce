@@ -44,3 +44,17 @@ CE_WEAK bool			PortCeMenus() { return true; }
 CE_WEAK bool			PortCeExperimental(const char *) { return false; }
 CE_WEAK bool			PortCeIniBool(const char *, const char *, bool fallback) { return fallback; }
 CE_WEAK bool			PortWideModes() { return false; }
+
+// Forward declarations for parameter types used by optional cross-module extern "C" stubs.
+struct FVector;
+struct BINK;
+typedef struct BINK *HBINK;
+
+// Weak default definitions for every optional cross-module CE entry point in port/game/ce_optional.inc.
+#define CE_OPTIONAL_HOOK(sym, ret, params, default_body, owner, win_req, reason) \
+	extern "C" CE_WEAK ret sym params default_body
+#define CE_OPTIONAL_SYMBOL(sym, ret, params, default_body, owner, win_req, reason) \
+	extern "C" CE_WEAK ret sym params default_body
+#include "ce_optional.inc"
+#undef CE_OPTIONAL_HOOK
+#undef CE_OPTIONAL_SYMBOL

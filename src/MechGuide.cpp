@@ -97,7 +97,7 @@ void CMechGuide::Unknown3()	// FUNCTION: 0x004a0bc0
 			if ((d.MagnitudeXYSq() > 1.0f) && (mGrid))
 			{
 				FVector	dest = mDestination;
-				const CNormalSquadUnknownD4 &path = mPath;	// STAND-IN (order; review F 2026-10-15): reading mPath directly loses 004a0bc0
+				const CNormalSquadUnknownD4 &path = mPath;	// STAND-IN (operand-order): reading mPath directly loses 004a0bc0
 				if ((abs(path.mUnknown00 - (SINT)dest.X) > 1) || (abs(path.mUnknown04 - (SINT)dest.Y) > 1))
 					mGrid->Unknown4bc2e0(GetUnit()->GetPos(), mDestination, 1, &mPath);
 			}

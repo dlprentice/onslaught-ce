@@ -18,7 +18,6 @@ import network_source_id as subject
 
 ROOT = Path(__file__).absolute().parents[2]
 BUILD = b'''PUBLIC_REPLACEMENTS = ("SDK.cpp", "SDK.h")
-PUBLIC_SKIPPED_PATCHES = {"private-sdk.patch": "SDK.cpp"}
 NV_FRAGMENTS_SIZE = 0x20 - 0x10
 '''
 
@@ -57,8 +56,9 @@ class Profile(unittest.TestCase):
         self.write("port/game/production.h", b"int port();\n")
         self.write("port/network/protocol.cpp", b"int protocol=1;\n")
         self.write("port/d3dx/flags.txt", b"matrix.cpp: -O2\n")
-        self.write("port/patches/production.patch", b"--- a/Game.cpp\n+++ b/Game.cpp\n@@ -1 +1 @@\n-int x;\n+int y;\n")
-        self.write("port/patches/private-sdk.patch", b"not applied public\n")
+        self.write("src/Overlaid.cpp", b"int overlaid = 0;\n")
+        self.write("port/ce-src/Overlaid.cpp", b"#ifndef BEA_SEALED /* ce: 0001 */\nint overlaid = 1;\n#else\nint overlaid = 0;\n#endif /* ce */\n")
+        self.write("port/ce-src/SDK.cpp", b"not applied public\n")
         self.write("port/deps-patches/fixture.patch", b"dependency patch sentinel\n")
         self.write("README.md", b"unrelated docs\n")
         self.write("port/tools/tests/unrelated.cpp", b"unrelated test\n")
@@ -139,7 +139,7 @@ class Profile(unittest.TestCase):
     def test_private_and_history_independent_public_effective_tree_equal(self):
         self.git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "private fixture")
         original = self.identity()
-        for name in ("src/SDK.cpp", "src/SDK.h", *subject.PUBLIC_OMISSIONS, "port/patches/private-sdk.patch"):
+        for name in ("src/SDK.cpp", "src/SDK.h", *subject.PUBLIC_OMISSIONS, "port/ce-src/SDK.cpp"):
             self.git("rm", "-q", name)
         self.git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "public fixture")
         self.assertEqual(original, self.identity())
@@ -158,7 +158,7 @@ class Profile(unittest.TestCase):
         for name in ("src/Game.cpp", "src/Game.h", "port/platform/public/SDK.cpp", "port/platform/public/SDK.h",
                      "port/platform/linux/pc.cpp", "port/platform/windows/pc.cpp", "port/network/protocol.cpp",
                      "port/platform/windows/utf8.manifest", "port/platform/windows/utf8.rc", "port/d3dx/flags.txt",
-                     "port/patches/production.patch", "port/deps-patches/fixture.patch", "linklib/aliases.tsv",
+                     "port/ce-src/Overlaid.cpp", "port/deps-patches/fixture.patch", "linklib/aliases.tsv",
                      "port/aliases.tsv", "port/tools/deps.py", "port/tools/qifist.py", "port/vorbis/build.py",
                      "port/tools/network_source_id.py", "config/toolchain.sha256", "config/vc6-include.sha256", "port/deps.lock"):
             with self.subTest(name=name):
@@ -192,7 +192,7 @@ class Profile(unittest.TestCase):
         first = self.identity()
         for name in ("README.md", "port/tools/tests/unrelated.cpp", "src/SDK.cpp", "src/SDK.h",
                      *subject.PUBLIC_OMISSIONS, "port/platform/common/nvtristrip_bridge.cpp",
-                     "port/patches/private-sdk.patch", "local-data/build/arbitrary.bin"):
+                     "port/ce-src/SDK.cpp", "src/Overlaid.cpp", "local-data/build/arbitrary.bin"):
             self.write(name, b"different nonproduction sentinel\n")
         self.assertEqual(first, self.identity())
 
@@ -227,8 +227,8 @@ class Profile(unittest.TestCase):
         self.write("port/tools/source-body.def", b"int changed_body;\n")
         self.assertNotEqual(with_include, self.identity())
 
-    def test_added_patch_include_is_also_closed(self):
-        self.write("port/patches/production.patch", b'--- a/Game.cpp\n+++ b/Game.cpp\n@@ -1 +1 @@\n-int x;\n+#include "../port/tools/private.def"\n')
+    def test_added_overlay_include_is_also_closed(self):
+        self.write("port/ce-src/Overlaid.cpp", b'#include "../port/tools/private.def"\nint overlaid = 1;\n')
         self.write("port/tools/private.def", b"not indexed\n")
         self.refuses("untracked local include")
         self.git("add", "port/tools/private.def")
@@ -249,8 +249,8 @@ class Profile(unittest.TestCase):
         self.write("src/Game.cpp", b'#include "data/not-pinned.inc"\n')
         self.refuses("unpinned generated include")
 
-    def test_patch_unpinned_generated_include_refuses(self):
-        self.write("port/patches/production.patch", b'--- a/Game.cpp\n+++ b/Game.cpp\n@@ -1 +1 @@\n-int x;\n+#include "data/unknown.inc"\n')
+    def test_overlay_unpinned_generated_include_refuses(self):
+        self.write("port/ce-src/Overlaid.cpp", b'#include "data/unknown.inc"\nint overlaid = 1;\n')
         self.refuses("unpinned generated include")
 
     def test_nested_relative_generated_include_requires_pin(self):

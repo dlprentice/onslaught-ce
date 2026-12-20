@@ -28,6 +28,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -398,7 +399,9 @@ class StaticSourceInvariantTests(unittest.TestCase):
         self.assertEqual(set(re.findall(r"BEA_[A-Z0-9_]+", cpp_text)), {"BEA_PORT_PILOT", "BEA_PORT_AUTOPILOT"})
 
     def test_patch_0376_is_pure_ce_version_and_network_free(self):
-        patch = (PORT / "patches/0376-ce-muspell-cockpit.patch").read_text(encoding="latin-1")
+        sys.path.insert(0, str(PORT))
+        import build as ce_build
+        patch = ce_build.overlay_diff_text("0376")
         self.assertEqual(re.findall(r"^--- a/(.+)$", patch, re.M), ["DXCockpit.cpp"])
         self.assertNotIn("CE_NETWORK_OFF", patch, "0376 must contain zero CE_NETWORK_OFF references")
         self.assertIn("PortCeMuspellCockpitBegin(mBattleEngine, mRenderThing);", patch)

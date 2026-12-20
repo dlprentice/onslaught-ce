@@ -534,7 +534,7 @@ void CMeshPart::Read202(CDXMemBuffer *file, CMesh *mesh, CMeshTexture *textures,
 }
 
 //******************************************************************************************
-// STAND-IN (explicit reconstruction concession, 2026-10-03). Read203 needs the plain X-column value
+// STAND-IN (operand-order). Read203 needs the plain X-column value
 // inside a transpose operation: the shared named-float GetColumnX is not expanded here. The two local readers
 // below reproduce retail's column construction without changing the shared maths methods other callers use.
 // This local result type inherits FMatrix's rows and adds no members. Its multiply is the same three dot products
@@ -698,7 +698,7 @@ void CMeshPart::Read203(CDXMemBuffer *file, CMesh *mesh, CMeshTexture *textures,
 // the loop, ours tested e again on the break edge, which also kept num_extra in a register where retail reloads it.
 // The position sets are read with i, the function's counter, as retail's frame needs: with a counter of their own the
 // stack-slot packer's list puts i and s apart and four of retail's slot classes come out differently.
-// STAND-IN: the vertex count is added under a second `if (num_extra > 0)` after the
+// STAND-IN (frame-layout): the vertex count is added under a second `if (num_extra > 0)` after the
 // copy-and-remap block, not inside it. The second test emits no code: VC6 threads both ways into it (false where the
 // first test failed, true at the block's end), so the code is one block's. It changes the order of the delete block's
 // predecessors. VC6 threads the triangle loop's guard (004b041c, num_extra still 0) past the num_extra test to the
@@ -938,7 +938,7 @@ void CMeshPart::Read204(CDXMemBuffer *file, CMesh *mesh, CMeshTexture *textures,
 			mTriangles[i].mVertices[2] = &mDVertices[mTriangles[i].mVertices[2] - old];
 		}
 	}
-	if (num_extra > 0)	// STAND-IN: a second test, threaded away (see above)
+	if (num_extra > 0)	// STAND-IN (control-flow): a second test, threaded away (see above)
 		mNumDVertices += num_extra;
 	delete [] extra;
 	EvaluateNormals(false);
@@ -1624,7 +1624,7 @@ CMeshPart *CMeshPart::Deserialize(CChunkReader *c, CMeshPart *part, CMesh *mesh)
 
 // Retail calls ReadBoundingBox out of line from Deserialize (004b2cf1), which no source order reproduced;
 // whether the original used this pragma is open.
-#pragma auto_inline(off)
+#pragma auto_inline(off) // STAND-IN (inline-budget): keeps ReadBoundingBox out of line
 #line 2853
 CBoundingBox *CMeshPart::ReadBoundingBox(CChunkReader *c, CBoundingBox *box)	// FUNCTION: 0x004b3180
 {
@@ -1682,7 +1682,7 @@ struct MeshSideNormal : public FVector
 // so it is this function's own statements): the side normal without its side local flips the final loop's sum alone too
 // but moves the vector math's own sums when both are written out; dead FVector locals before v flip only the final
 // loop's. No natural construct was found in that earlier experiment.
-// STAND-IN: final triangle reads use a CPP-local borrowed MeshTriangleView/GetVertex operation.
+// STAND-IN (inline-budget): final triangle reads use a CPP-local borrowed MeshTriangleView/GetVertex operation.
 // Its original source name and ownership are unknown. In the otherwise identical guarded-offset form,
 // direct array reads miss three SIB operand encodings (2432-byte section, 33 relocations); the inlined
 // accessor resolves those three bytes without a new call or emitted operation. A flat pointer view does
@@ -1808,7 +1808,7 @@ void CMeshPart::ReducePolys()	// FUNCTION: 0x004b31f0
 			{
 				removed++;
 				SINT	v;
-				// STAND-IN (ids; see the note above MeshTriangleView): the removal loop walks a byte offset. The natural `for (v...) mDVertices[v]` scores
+				// STAND-IN (compiler-ids): the removal loop walks a byte offset. The natural `for (v...) mDVertices[v]` scores
 				// 0/8/18 bytes (the two address sums swap base and index), a pointer local 49/261/1498.
 				v = 0;
 				if (mNumDVertices > 0)
@@ -1978,7 +1978,7 @@ CMeshPart *CMeshPart::Clone()	// FUNCTION: 0x004b3b70
 	return part;
 }
 
-// STAND-IN for RowProducts at three of Merge's four products. RowProducts itself stays as it is
+// STAND-IN (operand-order) for RowProducts at three of Merge's four products. RowProducts itself stays as it is
 // (Read201 and 202 match with it); these Merge-only copies differ only in how row 0's sum is grouped and
 // bracketed. Retail adds row 0 as Z, Y, X in the position loop (004b450f) and as Y, X, Z in the normal loop
 // (004b4760); rows 1 and 2 keep RowProducts' order. VC6 ranks a flat sum by its terms' keys (other_ori's field
@@ -2053,7 +2053,7 @@ void CMeshPart::MergeVertices(CMeshPart *other)	// FUNCTION: 0x004b4250
 	for (i = 0; i < other->mNumPVertices; i++)
 	{
 		FVector	&op = other->mPVertices[0][i];
-		FVector	p = (other_pos + RowProductsZYX(other_ori, op)) - pos;	// STAND-IN copies, see above
+		FVector	p = (other_pos + RowProductsZYX(other_ori, op)) - pos;	// STAND-IN (operand-order) copies, see above
 		FVector	r = RowProductsGrouped(ori.Inverse(), p);
 		positions[mNumPVertices + i] = r;
 	}
@@ -2061,7 +2061,7 @@ void CMeshPart::MergeVertices(CMeshPart *other)	// FUNCTION: 0x004b4250
 	{
 		vertices[mNumDVertices + i] = other->mDVertices[i];
 		FVector	&vn = vertices[mNumDVertices + i].mNormal;
-		FVector	n = RowProductsYXZ(other_ori, vn);	// STAND-IN copy, see above
+		FVector	n = RowProductsYXZ(other_ori, vn);	// STAND-IN (operand-order) copy, see above
 		vertices[mNumDVertices + i].mNormal = ori.Inverse() * n;
 		vertices[mNumDVertices + i].mPVert += mNumPVertices;
 	}

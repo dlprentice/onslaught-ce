@@ -50,7 +50,7 @@ void CThunderHead::InitLegMotion(CInitThing *init)	// FUNCTION: 0x004f4730
 		mMotionController = NULL;
 }
 
-SINT CMCThunderHead::Unknown13()	// FUNCTION: 0x004f4820
+SINT CMCThunderHead::GetStepPhaseLimit()	// FUNCTION: 0x004f4820
 {
 	return 180;
 }
@@ -70,7 +70,7 @@ void CThunderHead::InitTargeting()	// FUNCTION: 0x004f48a0
 }
 
 //******************************************************************************************
-// STAND-IN (budget accessors; review F 2026-10-15): the pitch accessors of Move's clamp, as file-statics: unit.h's declaration count is fixed by CGame::DrawDebugStuff
+// STAND-IN (inline-budget): the pitch accessors of Move's clamp, as file-statics: unit.h's declaration count is fixed by CGame::DrawDebugStuff
 // (it sees the class), and these are size <= 40 inline sites like the members they stand for. By reference, like GetPos:
 // a by-value float getter reloads a copy in the compares.
 static inline float &TargetPitch(CThunderHead *t) { return t->mTargetPitch; }

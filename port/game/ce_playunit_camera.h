@@ -175,7 +175,7 @@ inline bool CePlayUnitCameraBuild(CePlayUnitCameraRig *rig, const float *lo, con
 	rig->lift = lift;
 	rig->side = side;
 	rig->ground = ground;
-	if (CePlayUnitCameraFinite3(eye) && eye[0] >= lo[0] && eye[0] <= hi[0] && eye[1] >= lo[1] && eye[1] <= hi[1] && eye[2] >= lo[2] && eye[2] <= hi[2])
+	if (eye && CePlayUnitCameraFinite3(eye) && eye[0] >= lo[0] && eye[0] <= hi[0] && eye[1] >= lo[1] && eye[1] <= hi[1] && eye[2] >= lo[2] && eye[2] <= hi[2])
 	{
 		rig->firstPerson = true;
 		rig->eye[0] = eye[0];

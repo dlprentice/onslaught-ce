@@ -301,7 +301,7 @@ int OpGetBeConfig(int level, int index, char *out, int cap) {
 }
 
 bool OnlineKeyTrap(WORD key, KeyEventType event);
-pKeyTrapper OnlineTrapFn() { return (pKeyTrapper)(void (*)(void))OnlineKeyTrap; }
+pKeyTrapper OnlineTrapFn() { return &OnlineKeyTrap; }
 
 void SetKeyTrap(bool on) {
     if (on && !sTrapActive) {

@@ -95,8 +95,15 @@ LRESULT SendMessage(HWND h,UINT m,WPARAM w,LPARAM l){return dispatch?dispatch(h,
 HCURSOR SetCursor(HCURSOR p){return p;} BOOL GetCursorPos(POINT *p){*p={0,0};return TRUE;}
 BOOL ScreenToClient(HWND,POINT *){return TRUE;}
 static std::string dialogBody;
+static HRESULT restoreResult=S_OK;
 int MessageBox(HWND,const char *text,const char *,UINT){dialogBody=text;return 0;}
 void Sleep(unsigned ms){sleepDurations.push_back(ms);events.push_back("sleep");}
+#ifndef BEA_PUBLIC_D3DAPP_CUSTOM_MSG_PUMP
+BOOL PeekMessage(MSG *,HWND,UINT,UINT,UINT){return FALSE;}
+BOOL TranslateMessage(const MSG *){return FALSE;}
+LRESULT DispatchMessage(const MSG *msg){return msg?SendMessage(msg->hwnd,msg->message,msg->wParam,msg->lParam):0;}
+void PostQuitMessage(int){}
+#endif
 FLOAT DXUtil_Timer(TIMER_COMMAND c){if(c==TIMER_START)events.push_back("timer-start");if(c==TIMER_STOP)events.push_back("timer-stop");return c==TIMER_GETELAPSEDTIME?elapsedAppTime:0;}
 int PortWideModes(){return wide;} int PortWideDefaultSize(unsigned *w,unsigned *h){*w=1920;*h=1080;return wide;}
 int PortWideStartSize(unsigned w,unsigned h,int,unsigned *outW,unsigned *outH){if(!wide||w!=0)return 0;*outW=1920;*outH=1080;return 1;}
@@ -107,7 +114,7 @@ struct Application : CD3DApplication {
     IDirect3DDevice9 *callbackDevice=nullptr;
     HRESULT ConfirmDevice(D3DCAPS9 *,DWORD flags,D3DFORMAT colour) override{if(vpPolicy&&colour==desktop.Format&&flags!=D3DCREATE_SOFTWARE_VERTEXPROCESSING)return E_FAIL;if(vpPolicy==2&&colour!=desktop.Format&&flags==D3DCREATE_SOFTWARE_VERTEXPROCESSING)return E_FAIL;return rejectHardware&&(flags&D3DCREATE_HARDWARE_VERTEXPROCESSING)?E_FAIL:S_OK;}
     HRESULT InitDeviceObjects() override{events.push_back("init");shellObjectsLive=true;if(countedCallbacks){callbackDevice=m_pd3dDevice;++callbackDevice->refs;}if(initFailuresRemaining){--initFailuresRemaining;return E_FAIL;}return initFails?E_FAIL:S_OK;}
-    HRESULT RestoreDeviceObjects() override{events.push_back("restore");return restoreFails?E_FAIL:S_OK;}
+    HRESULT RestoreDeviceObjects() override{events.push_back("restore");if(FAILED(restoreResult))return restoreResult;return restoreFails?E_FAIL:S_OK;}
     HRESULT InvalidateDeviceObjects() override{events.push_back("invalidate");return S_OK;}
     HRESULT DeleteDeviceObjects() override{events.push_back("delete");if(!shellObjectsLive)++releaseNotLive;shellObjectsLive=false;if(callbackDevice){DeviceRelease(callbackDevice);callbackDevice=nullptr;}return S_OK;}
     HRESULT ReleaseDeviceObjects(bool progress) override{events.push_back(progress?"release-progress":"release");if(!m_pd3dDevice)++releaseWithoutDevice;if(!shellObjectsLive)++releaseNotLive;shellObjectsLive=false;if(callbackDevice){DeviceRelease(callbackDevice);callbackDevice=nullptr;}return S_OK;}

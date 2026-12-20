@@ -171,7 +171,7 @@ void CMCTentacle::Init(CMesh *mesh)	// FUNCTION: 0x0049cc40
 	mInitialised = TRUE;
 }
 
-// STAND-IN (ids) for CMCTentacle::UpdateBone below: the bone's quarter turn through a file-local copy of maths.h's
+// STAND-IN (compiler-ids) for CMCTentacle::UpdateBone below: the bone's quarter turn through a file-local copy of maths.h's
 // MakeRotationF whose sines take their angles as three more parameters, and whose roll goes through a copy. Retail's
 // inline products of the turn (0049d538, 0049d560, 0049d5b6..0049d5cc) need the trig values' rank keys, which follow
 // symbol ids, as {cp, sp} above {cr, sr} above {cy, sy}. With maths.h's MakeRotationF the locals take ids the identity
@@ -206,20 +206,20 @@ struct FTentacleRotation : public FMatrix
 // Places a part: the tether and the head where the curve's ends are, each bone on the curve turned along it, and
 // every other part from its keys; then its children.
 // Matched (on a measured budget window, verbose forms and id
-// measurements) with code-neutral STAND-INs. Specimen: BEA.exe.original.backup, SHA-256
+// measurements) with code-neutral stand-ins. Specimen: BEA.exe.original.backup, SHA-256
 // 74154bfae14ddc8ecb87a0766f5bc381c7b7f1ab334ed7a753040eda1e1e7750.
 // - The written-out tests and braces (`mInitialised == FALSE`, `thing != NULL`, braced single-statement bodies) are
 //   Stuart's style (eventmanager.cpp:174 `if (mValid == FALSE)`, activereader.cpp:13 braces), not a concession. They also
 //   set the budget: retail expands the identity's second row FVector and the hierarchical `pos +=` and calls the flat
 //   case's (the out-of-line AddInPlace), which needs own size 988..1001. This source measures 992 (decisions
 //   EEEEEEEDEDDDD, retail's); with the terse forms 952 (143/301). Relabelled in the 2026-10-14 natural-form review.
-// - STAND-IN (ids): the children are updated with snapshots of `unused` and `dt` (`SINT u = unused; float t = dt;`),
+// - STAND-IN (compiler-ids): the children are updated with snapshots of `unused` and `dt` (`SINT u = unused; float t = dt;`),
 //   and the two flags are declared before `m`. Both are new or reordered front-end symbols, which move the ids that
 //   later inline sites take. With the budget held: without the snapshots 18/22, with one of them 12/14, with `m`
 //   declared first 10/12.
 // - The bone's matrix is read through a named const reference, `const FMatrix &bone = mBoneOri[b];`, as Stuart names
 //   them (DXEngine.cpp:458 `const SHeightFieldProperties &hfp = ...`); it also sets ids: without it, budget held, 6/8.
-// - STAND-IN (ids): FTentacleRotation, the turn's MakeRotationF copy above (see there).
+// - STAND-IN (compiler-ids): FTentacleRotation, the turn's MakeRotationF copy above (see there).
 // The struct, the reference, the snapshots and the verbose forms emit no code of their own.
 void CMCTentacle::UpdateBone(FVector pos, FMatrix ori, CMeshPart *part, SINT unused, float dt)	// FUNCTION: 0x0049d280
 {

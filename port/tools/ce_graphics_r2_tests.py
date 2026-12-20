@@ -921,8 +921,27 @@ class GraphicsR2Tests(unittest.TestCase):
         sh = texts["shadows.h"]
         dxs = texts["DXShadows.cpp"]
         # 1. Verify #line 105 is NOT inside #ifdef CE_VERSION and post-block __LINE__ matches retail.
-        patch_368 = (ROOT / "port/patches/0368-ce-dynamic-shadow-res.patch").read_text()
-        self.assertNotIn("+#line 105", patch_368)
+        for rel, _, pl, _, _ in build.overlay_blocks("0368"):
+            if rel != "DXShadows.cpp":
+                continue
+            ce_arm = []
+            depth, in_ce = 0, False
+            for ln in pl:
+                s = ln.strip()
+                if s.startswith("#ifdef CE_VERSION") and depth == 0:
+                    in_ce = True
+                elif s.startswith("#if"):
+                    depth += 1
+                elif s.startswith("#else") and depth == 0:
+                    in_ce = False
+                elif s.startswith("#endif"):
+                    if depth == 0:
+                        in_ce = False
+                    else:
+                        depth -= 1
+                elif in_ce:
+                    ce_arm.append(ln)
+            self.assertNotIn("#line 105", "".join(ce_arm))
         self.assertIn('static_assert(sizeof(nextTex) / sizeof(nextTex[0]) >= 32', dxs)
         a = dxs.index("#line 46")
         b = dxs.index("ResetShads();") + len("ResetShads();")
@@ -1004,25 +1023,21 @@ class GraphicsR2Tests(unittest.TestCase):
             self.assertIn("->mTexture", fn, pat)
 
     def test_patches_0367_and_0368_leave_faithful_build_unchanged(self):
-        hook_sites = tuple(sorted(p.name for p in (ROOT / "port/patches").glob("03[0-9][0-9]-ce-hook-*.patch")))
-        post_380 = tuple(sorted(p.name for p in (ROOT / "port/patches").glob("03[89][0-9]-*.patch")))
-        later = (*post_380, *hook_sites)
-        with tempfile.TemporaryDirectory(prefix="r2-patch-") as td:
-            base = Path(td)
-            files_367 = ("DXEngine.cpp", "DXLandscape.cpp", "DXWater.cpp", "State.cpp", "game.cpp", "renderinfo.cpp")
-            with_367 = patched(base / "with367", files_367, skip=later)
-            without_367 = patched(base / "without367", files_367, skip=("0367-ce-water-reflection-res.patch", *later))
-            for name in files_367:
-                with self.subTest(patch="0367", file=name):
-                    self.assertNotEqual(with_367[name], without_367[name])
-                    self.assertEqual(faithful(with_367[name]), faithful(without_367[name]))
-            files_368 = ("shadows.h", "DXShadows.cpp", "game.cpp")
-            with_368 = patched(base / "with368", files_368, skip=later)
-            without_368 = patched(base / "without368", files_368, skip=("0368-ce-dynamic-shadow-res.patch", *later))
-            for name in files_368:
-                with self.subTest(patch="0368", file=name):
-                    self.assertNotEqual(with_368[name], without_368[name])
-                    self.assertEqual(faithful(with_368[name]), faithful(without_368[name]))
+        sys.path.insert(0, str(ROOT / "port"))
+        import build as ce_build
+        for bid, files in (
+            ("0367", ("DXEngine.cpp", "DXLandscape.cpp", "DXWater.cpp", "State.cpp", "game.cpp", "renderinfo.cpp")),
+            ("0368", ("shadows.h", "DXShadows.cpp", "game.cpp")),
+        ):
+            blocks = ce_build.overlay_blocks(bid)
+            for name in files:
+                file_blocks = [(pl, sl) for rel, _, pl, sl, _ in blocks if rel == name]
+                with self.subTest(patch=bid, file=name):
+                    self.assertTrue(file_blocks, f"expected overlay blocks for {bid} in {name}")
+                    for pl, sl in file_blocks:
+                        port_s, sealed_s = "".join(pl), "".join(sl)
+                        self.assertNotEqual(port_s, sealed_s)
+                        self.assertEqual(faithful(port_s), faithful(sealed_s))
 
     def test_causal_mutants_are_caught(self):
         orig = (COMMON / "reflection_quality.cpp").read_text()

@@ -111,7 +111,7 @@ void CActor::Move()	// FUNCTION: 0x004015e0
 
 	// SRG end temp check
 
-	// STAND-IN (review): Stuart writes `mPos += mVelocity;`; that form loses CActor::Move's match
+	// STAND-IN (inline-budget): Stuart writes `mPos += mVelocity;`; that form loses CActor::Move's match
 	// (the alias changes the += expansion), so the reference stays until the real cause is found.
 	FVector &position = mPos;
 	position += mVelocity;

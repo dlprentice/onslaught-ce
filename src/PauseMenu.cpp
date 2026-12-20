@@ -1506,7 +1506,7 @@ inline CSimpleGameMenu::CSimpleGameMenu(DWORD title, float x, float y, BOOL pane
 	mList.LoadResources();
 }
 
-// STAND-IN: the guard and four consumed getter sites model unknown original source boundaries.
+// STAND-IN (operand-order): the guard and four consumed getter sites model unknown original source boundaries.
 // Pinned VC6 measures ButtonPressed at own 750 / budget 1500: after credits, the constructor gets
 // (1344 - 147) / 26 = 46, so typed SPtrSet<CMenuEvent> (size 47) stays called (00505d00 -> 004e5840).
 // The guard alone is own 754 / budget 1508, with constructor quota 50; without it the layout differs.

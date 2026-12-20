@@ -2,7 +2,7 @@
 // dropship's guide: it flies as the air guide does while its doors are shut, turns to its landing yaw while they open,
 // and settles onto the ground, levelled to its slope, while it folds and unfolds.
 
-// STAND-IN: this guard selects const/nonconst cross-product
+// STAND-IN (operand-order): this guard selects const/nonconst cross-product
 // overloads with grouped consumed scalar fields in maths.h. The borrowed forward
 // vector and mutable side vector have different retail multiplication load orders.
 // Original overload ownership and source expressions are unknown; revisit if found.
@@ -44,7 +44,7 @@ static inline float SurfaceHeight(const FVector &pos)
 // Local reconstruction of lateral projection: the retail x87 reduction at
 // 00448b78 and 00448cc9 combines Y and Z before X. Grouping the Y product and
 // commuting its and Z's real factors selects their retail load order (35 -> 27
-// differing bytes). This helper is a source-control stand-in; original API unknown.
+// differing bytes). STAND-IN (operand-order): local projection helper; original API unknown.
 static inline float LateralProjection(const FVector &right, const FVector &offset)
 {
 	return ((offset.Y * right.Y) + offset.Z * right.Z) + right.X * offset.X;
@@ -57,7 +57,7 @@ void CDropshipGuide::Unknown3()	// FUNCTION: 0x00448930
 		float	current = GetUnit()->GetCurrentOrientation().mYaw;
 		CDropship	*dropship = (CDropship *)GetUnit();
 		FVector	pos = GetUnit()->GetPos();
-		// Source-width stand-in: float ground left 27 differing bytes; double leaves
+		// STAND-IN (operand-order): double ground replaces float (27 -> 16 differing bytes
 		// 16 by removing a scheduling dependency, with no additional emitted round
 		// or arithmetic operation. SurfaceHeight still returns float; original local
 		// width is unknown. The guarded cross overloads complete the remaining match.

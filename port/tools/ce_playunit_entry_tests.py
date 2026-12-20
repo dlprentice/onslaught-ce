@@ -23,6 +23,11 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 PORT = ROOT / "port"
 MODULE = PORT / "game/ce_playunit.cpp"
+PLAYUNIT_FILES = ("ce_playunit.cpp", "ce_playunit_camera.cpp", "ce_playunit_drive.cpp", "ce_playunit_weapons.cpp", "ce_playunit_render.cpp")
+
+
+def read_playunit():
+    return "\n".join((PORT / "game" / n).read_text() for n in PLAYUNIT_FILES)
 HUD = PORT / "game/ce_playunit_hud.cpp"
 HUD_H = PORT / "game/ce_playunit_hud.h"
 RULES = PORT / "game/ce_playunit_rules.h"
@@ -197,7 +202,7 @@ def swap(text, old, new):
 class TakeKey(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.module = MODULE.read_text()
+        cls.module = read_playunit()
         cls.hud = HUD.read_text()
         cls.hud_h = HUD_H.read_text()
         cls.rules = RULES.read_text()
@@ -256,7 +261,7 @@ class BoundTakeHintTests(unittest.TestCase):
         import subprocess
         import tempfile
         root = Path(__file__).resolve().parents[2]
-        module = (root / "port/game/ce_playunit.cpp").read_text()
+        module = read_playunit()
         take = function(module, "bool Take(")
         start = take.index("if (gOnFoot)", take.index("MorphKeyName(key,"))
         last = take.index('PortCeActionName(CeControlAction::TakeUnit));', take.index('"Morph: Return'))
@@ -307,7 +312,7 @@ class SharedPilotInputTests(unittest.TestCase):
     def test_take_edges_follow_the_current_view_across_open_and_close(self):
         import tempfile, subprocess
         from pathlib import Path
-        code = comments_off(MODULE.read_text())
+        code = comments_off(read_playunit())
         body = function(code, "void CePlayUnitMapBoundary()")
         owns = function(code, "bool CePlayUnitOwnsPilot()")
         with tempfile.TemporaryDirectory() as tmp:
@@ -361,7 +366,7 @@ class UnitViewHelpTests(unittest.TestCase):
         import resource
         import tempfile
         root = Path(__file__).resolve().parents[2]
-        module = (root / "port/game/ce_playunit.cpp").read_text()
+        module = read_playunit()
         helpers = "\n".join(function(module, name) for name in (
             "void UnitKeyName(", "void MorphKeyName(", "void UnitViewHelp("))
         take = function(module, "bool Take(")

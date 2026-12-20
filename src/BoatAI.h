@@ -10,7 +10,7 @@ class CBoatAI : public CUnitAI
 {
 public:
 	CBoatAI(CUnit *unit, CInitThing *init) : CUnitAI(unit, init) {}
-	virtual void	Unknown8(CEvent *event);		// 8 (00415b90)
+	virtual void	FollowWaypoints(CEvent *event);		// 8 (00415b90)
 };
 
 #endif

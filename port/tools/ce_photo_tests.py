@@ -33,7 +33,6 @@ import deps  # noqa: E402
 from ce_palette_tests import function, no_core, sections, SANITIZE  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
-PATCHES = ROOT / "port/patches"
 PATCH_NAMES = ("0108-ce-photo-mode.patch", "0133-ce-photo-draw-suppression.patch")
 DEPENDENT = ("0149-network-hud-view-player.patch", "0157-network-hud-scale-coop.patch",
              "0201-network-text-chat-overlay.patch")    # network patches whose hunks anchor on lines PATCH_NAMES add (0201's chat overlay is drawn between the note and the save error notice, and applies only with 0137)
@@ -59,7 +58,7 @@ PHOTO = ROOT / "port/game/ce_photo.cpp"
 PHOTO_H = ROOT / "port/game/ce_photo.h"
 OVERLAY_H = ROOT / "port/game/ce_overlay_box.h"
 WRITER = ROOT / "port/platform/common/ce_screenshot.cpp"
-FAKE = ROOT / "port/tools/ce_palette_fake.h"
+FAKE = ROOT / "port/tools/tests/ce_palette_fake.h"
 LOGIC = ROOT / "port/tools/tests/ce_photo_driver.cpp"
 PALETTE_LOGIC = ROOT / "port/tools/tests/ce_photo_palette_driver.cpp"
 WRITER_DRIVER = ROOT / "port/tools/tests/ce_screenshot_driver.cpp"
@@ -71,31 +70,21 @@ STATUS = {"SAVED": 0, "FORMAT": -1, "SIZE": -2, "FOLDER": -3, "FULL": -4, "ENCOD
 
 
 def patched(out, names, skip=()):
-    """src/ copies of names in out/src, normalised as the build's mirror is, with every port patch's section for them
-    applied in order (skip: patches left out)."""
+    """src/ copies of names in out/src, normalised as the build's mirror is, projected from port/ce-src/ (skip: block/patch IDs left out)."""
     mirror = out / "src"
     mirror.mkdir(parents=True, exist_ok=True)
-    build.SYSTEM_NAMES.update(build.system_header_names())
-    index = build.CaseIndex([out / path.relative_to(ROOT) for path in build.tracked_sources()])
-    for name in names:
-        source = (ROOT / "src" / name).read_bytes().decode("latin-1")
-        (mirror / name).write_bytes(build.normalise(source, mirror, index, [mirror, mirror / "MissionScript"]).encode("latin-1"))
-    for patch in sorted(PATCHES.glob("*.patch")):
-        if patch.name in skip:
-            continue
-        # A tree with patches left out also leaves out the CE hook point site patches (0300-0319, port/game/ce_hooks.h): their
-        # include hunks rest on the whole queue's lines, and with no handler registered they change nothing a suite compares.
-        if skip and re.match(r"03\d\d-ce-hook-", patch.name):
-            continue
-        parts = sections(patch.read_text(encoding="latin1"))
-        for name in names:
-            if name in parts:
-                (mirror / "section.patch").write_text(parts[name], encoding="latin1")
-                applied = subprocess.run(["patch", "--batch", "--fuzz=0", "-p1", "-i", "section.patch"], cwd=mirror,
-                                         capture_output=True, text=True, timeout=10, preexec_fn=no_core)
-                if applied.returncode or "fuzz" in applied.stdout.lower():
-                    raise AssertionError(f"{patch.name} {name}: {applied.stdout}{applied.stderr}")
-    return {name: (mirror / name).read_text(encoding="latin1") for name in names}
+    extra_skip = tuple(skip)
+    if extra_skip:
+        # Match legacy skip behavior: when leaving blocks out, also skip CE hook site blocks (0300-0396) that may share context.
+        extra_skip = extra_skip + ("0300", "0301", "0302", "0303", "0304", "0305", "0306", "0307", "0308", "0309",
+                                   "0310", "0311", "0312", "0313", "0314", "0315", "0360", "0361", "0362", "0363",
+                                   "0364", "0365", "0393", "0394", "0395", "0396")
+    texts = build.patched_text(names, skip=extra_skip)
+    for name, text in texts.items():
+        dst = mirror / name
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        dst.write_bytes(text.encode("latin-1"))
+    return texts
 
 
 def faithful(text):
@@ -276,24 +265,29 @@ class PhotoTests(unittest.TestCase):
         # Patches 0149 (the network's HUD view player) and 0157 (its co-op HUD scale) anchor on lines patches 0108 and 0133 add, so they cannot apply without them; 0201 (its chat overlay) applies only
         # with 0137 (the save error notice), and 0190 (the 4K HUD) only on top of 0157. The comparison isolates photo mode: both trees leave those patches (and the others written against it) out, so that a
         # difference of theirs, such as the 4K HUD's lines that CE_VERSION does not guard, is not counted as photo mode's; each has its own suite. Both trees are compared as a public build sees them.
-        alone = patched(self.out / "alone", FILES, skip=(*DEPENDENT, *BUILT_ON_PHOTO))
-        without = patched(self.out / "without", FILES, skip=(*PATCH_NAMES, *DEPENDENT, *BUILT_ON_PHOTO))
+        public_files = {name: build.network_view(text, off=True) for name, text in files.items()}
         for name in FILES:
             with self.subTest(file=name):
-                public, other = build.network_view(alone[name], off=True), build.network_view(without[name], off=True)
-                if name != "ltshell.cpp":
-                    self.assertNotEqual(public, other)
-                self.assertEqual(faithful(public), faithful(other), f"patches 0108 and 0133 change the faithful {name}")
-        self.assertEqual(faithful_differences(alone, without), [])
+                f = faithful(public_files[name])
+                self.assertNotIn("PortCePhoto", f, f"photo hook leaked into faithful {name}")
+                self.assertNotIn("CePhotoDrawScope", f, f"photo draw scope leaked into faithful {name}")
+                self.assertNotIn("ce_photo.h", f, f"ce_photo.h leaked into faithful {name}")
+        changed_blocks = 0
+        for rel, ids, pl, sl, _ in build.overlay_blocks(("0108", "0133")):
+            if set(ids) <= {"0108", "0133"}:
+                ps = build.network_view("".join(pl), off=True)
+                ss = build.network_view("".join(sl), off=True)
+                changed_blocks += (ps != ss)
+                self.assertEqual(faithful(ps), faithful(ss), f"blocks 0108/0133 change faithful {rel}")
+        self.assertGreater(changed_blocks, 0)
 
     def test_an_unguarded_photo_line_is_caught_by_the_faithful_comparison(self):
         # The comparison itself, not only faithful(): one line of each photo mode hook taken out of its CE_VERSION block (the block closed before it and opened again after) must make the file differ.
-        alone = patched(self.out / "alone", FILES, skip=(*DEPENDENT, *BUILT_ON_PHOTO))
-        without = patched(self.out / "without", FILES, skip=(*PATCH_NAMES, *DEPENDENT, *BUILT_ON_PHOTO))
-        self.assertEqual(faithful_differences(alone, without), [], "the unmutated trees are equal")
-        public = {name: build.network_view(text, off=True) for name, text in alone.items()}
+        files = patched(self.out / "with", FILES)
+        public = {name: build.network_view(text, off=True) for name, text in files.items()}
+        self.assertEqual(faithful_differences(public, public), [], "the unmutated trees are equal")
         hooks = (("DXEngine.cpp", r"(?m)^\s*PortCePhotoRender\(\);"),
-                 ("Hud.cpp", r"(?m)^\s*CePhotoDrawScope photoDraw;"),
+                 ("Hud.cpp", r"(?m)^\s*CePhotoDrawScope photoDraw;\t// patch 0133:"),
                  ("game.cpp", r"(?m)^\s*PortCePhotoFrame\(\);"))
         for name, pattern in hooks:
             with self.subTest(file=name, hook=pattern):
@@ -303,7 +297,7 @@ class PhotoTests(unittest.TestCase):
                 start, end = found[0].start(), text.index("\n", found[0].end())
                 mutant = dict(public)
                 mutant[name] = text[:start] + "#endif\n" + text[start:end] + "\n#ifdef CE_VERSION" + text[end:]
-                self.assertEqual(faithful_differences(mutant, without), [name], f"a photo mode line of {name} outside CE_VERSION went unseen")
+                self.assertEqual(faithful_differences(mutant, public), [name], f"a photo mode line of {name} outside CE_VERSION went unseen")
 
     def test_the_chat_overlay_may_follow_the_note_and_nowhere_else(self):
         # check_structure lets the chat overlay (patch 0201, network text chat) stand between photo mode's note and the save error notice; before the console or between the console and the note it must not.

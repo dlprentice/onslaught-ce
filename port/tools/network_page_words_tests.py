@@ -43,8 +43,8 @@ EXPECTED = {
     "kHelpFirewall": "If Windows asks about the firewall, choose Allow Access.",
 }
 HELP_ORDER = ["kHelpNetwork", "t", "kHelpAddress", "kHelpFirewall"]
-# The private-address paragraph is router-manual text: it lives in port/README.md, where its ranges are checked.
-README = ROOT / "port/README.md"
+# The private-address paragraph is router-manual text: it lives in port/docs/port-details.md, where its ranges are checked.
+README = ROOT / "port/docs/port-details.md"
 PRIVATE_PARAGRAPH = re.compile(r"A public address starting (10\.), (192\.168\.), (172\.16 to 172\.31) or (100\.64 to 100\.127) means another router")
 MENU_ROWS = [("Host Game", "NA_HOST"), ("Join Game", "NA_JOIN"), ("CE_LOBBY_HELP_LABEL", "NA_HELP"), ("Back", "NA_BACK")]
 # The rows of the player's pages (direct connection): their labels, and the actions whose hint RowHint must give.
@@ -163,14 +163,14 @@ def check(pages, header, lobby, readme=None):
         bad.append("a help paragraph names the port as a literal")
     if not re.search(r"\t\tcase NP_HELP:\n\t\t\tShowMenu\(NA_HELP\);", pages):
         bad.append("Back on Connection Help does not return to its row")
-    # the numbers: the private-address paragraph, in port/README.md
+    # the numbers: the private-address paragraph, in port/docs/port-details.md
     nets = {"10.": ipaddress.ip_network("10.0.0.0/8"), "192.168.": ipaddress.ip_network("192.168.0.0/16"),
             "172.16 to 172.31": ipaddress.ip_network("172.16.0.0/12"), "100.64 to 100.127": ipaddress.ip_network("100.64.0.0/10")}
     readme = README.read_text(encoding="utf-8") if readme is None else readme
     m = PRIVATE_PARAGRAPH.search(" ".join(readme.split()))
     private = " ".join(m.groups()) if m else ""
     if not m:
-        bad.append("port/README.md lacks the private-address paragraph")
+        bad.append("port/docs/port-details.md lacks the private-address paragraph")
     for words, net in nets.items():
         if words not in private:
             bad.append("the private-address paragraph lacks %r" % words)

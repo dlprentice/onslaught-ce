@@ -17,7 +17,10 @@ import shutil
 import subprocess
 import tempfile
 
+import sys
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'port'))
+import build as ce_build  # noqa: E402
 SDL = '#pragma once\n#include <cstdint>\nusing Uint64=uint64_t;\nUint64 SDL_GetTicks();\n'
 
 
@@ -33,7 +36,7 @@ def main():
     env.update(ASAN_OPTIONS='halt_on_error=1:detect_leaks=1:exitcode=65', TMPDIR=str(out))
     try:
         files = ['src/DXWater.cpp', 'src/DXEngine.cpp', 'src/DXKempyCube.cpp', 'src/RenderMethod.cpp',
-                 'port/patches/0070-render-path-diagnostics.patch', 'port/platform/common/portlog.cpp',
+                 'port/ce-src/DXWater.cpp', 'port/ce-src/DXEngine.cpp', 'port/ce-src/DXKempyCube.cpp', 'port/platform/common/portlog.cpp',
                  'port/platform/common/portlog.h', 'port/platform/common/ce_record_mode.h',
                  'port/tools/tests/render_diagnostics_driver.cpp',
                  'port/tools/render_diagnostics_tests.py', 'src/tweak.h', 'src/heightfield.h']
@@ -42,15 +45,12 @@ def main():
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / name, dest)
             receipt['inputs'][name] = hashlib.sha256(dest.read_bytes()).hexdigest()
-        result = subprocess.run(['patch', '--batch', '--forward', '--fuzz=0', '-p1', '-i', str(out / files[4])],
-                                cwd=out / 'src', capture_output=True, text=True, timeout=10)
-        (out / 'patch.log').write_text(result.stdout + result.stderr)
-        if result.returncode or 'fuzz' in result.stdout: raise RuntimeError('0070 patch did not apply exactly')
         def function(raw, name):
             found = re.findall(r'^(?:static )?[^\n]*\b' + re.escape(name) + r'\([^\n]*\)[^\n]*\n\{\n.*?^\}', raw, re.M | re.S)
             if len(found) != 1: raise RuntimeError('expected one complete function: ' + name)
             return found[0] + '\n'
-        water, engine, sky = [(out / 'src' / name).read_text() for name in ('DXWater.cpp', 'DXEngine.cpp', 'DXKempyCube.cpp')]
+        overlaid = ce_build.patched_text(['DXWater.cpp', 'DXEngine.cpp', 'DXKempyCube.cpp'], only=('0070',))
+        water, engine, sky = [overlaid[name] for name in ('DXWater.cpp', 'DXEngine.cpp', 'DXKempyCube.cpp')]
         helpers = '\n'.join(function(raw, name) for raw, name in ((water, 'PortWaterRenderPath'), (engine, 'PortRenderContext'), (sky, 'PortSkyCubeLoad')))
         (out / 'diagnostics.inc').write_text('#ifdef CE_VERSION\n' + helpers + '#endif\n')
         methods = (out / 'src/RenderMethod.cpp').read_text()

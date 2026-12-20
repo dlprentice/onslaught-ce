@@ -80,7 +80,7 @@ static inline void NoteNewThreat(CRadarWarningReceiver *rwr)
 	EVENT_MANAGER.AddEvent(RWR_EVENT_NEW_THREAT, rwr->mAttachedTo, NEXT_FRAME);
 }
 
-// STAND-IN (scope; review F 2026-10-15): the forget loop's iterator has its own block. In a function with an exception frame, C2's slot packer (the pre-
+// STAND-IN (frame-layout): the forget loop's iterator has its own block. In a function with an exception frame, C2's slot packer (the pre-
 // pass at 0x1074b243) treats every call that may throw as a use of the alias class of the last block scope holding
 // an address-taken local, so that scope's symbols stay live back to each such call. Without the block that scope is
 // NoteNewThreat's NEXT_FRAME temporary, which then conflicts with count and takes yaw's slot (esp+0x10) instead of

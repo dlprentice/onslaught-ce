@@ -396,6 +396,6 @@ SINT	CSystem::Run()	// FUNCTION: 0x004f0330
 	}
 	return result;
 }
-// STAND-IN (link layout): retail's 16 unreferenced .bss bytes at the end of this object; no code in the specimen addresses them (an
+// STAND-IN (link-layout): retail's 16 unreferenced .bss bytes at the end of this object; no code in the specimen addresses them (an
 // end-stage concession, applied 2026-10-16; sized from the data-event alignment measurement).
 char gLinkBss_System[16] = { 0 };

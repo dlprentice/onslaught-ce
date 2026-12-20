@@ -3,6 +3,7 @@
 // The shell function runs whole (public_device_recovery_tests.py writes its text, with the pad poll, the release
 // chain and the pad state they share, into public_device_recovery_shell.h): nothing of it is cut away.
 #define main PreviousHostMain
+#define BEA_PUBLIC_D3DAPP_CUSTOM_MSG_PUMP 1
 #include "public_d3dapp_driver.cpp"
 #undef main
 #undef LT
@@ -14,16 +15,10 @@ int PortWideStartSizeOnDesktop(unsigned,unsigned,int,unsigned,unsigned,unsigned 
 extern "C" int CE_LockstepRequested(void){return 0;}
 
 namespace {
-struct MSG { HWND hwnd; UINT message; WPARAM wParam; LPARAM lParam; };
 MSG lastMessage{};
 std::deque<MSG> messages;
-const UINT WM_QUIT=18, PM_REMOVE=1;
-BOOL PeekMessage(MSG *out,HWND,UINT,UINT,UINT)
-{
-    ++peekReads;
-    if(messages.empty())return FALSE;
-    *out=messages.front();messages.pop_front();events.push_back("message");return TRUE;
-}
+unsigned postQuitCount=0;
+int lastPostQuitCode=0;
 BOOL GetMessage(MSG *out,HWND h,UINT a,UINT b)
 {
     ++getReads;
@@ -31,9 +26,21 @@ BOOL GetMessage(MSG *out,HWND h,UINT a,UINT b)
     return PeekMessage(out,h,a,b,PM_REMOVE)&&out->message!=WM_QUIT;
 }
 int TranslateAccelerator(HWND,void *,MSG *){return 0;}
-BOOL TranslateMessage(MSG *){return FALSE;}
-LRESULT DispatchMessage(MSG *msg){return SendMessage(msg->hwnd,msg->message,msg->wParam,msg->lParam);}
 }
+BOOL PeekMessage(MSG *out,HWND,UINT,UINT,UINT)
+{
+    ++peekReads;
+    if(messages.empty())return FALSE;
+    *out=messages.front();messages.pop_front();events.push_back("message");return TRUE;
+}
+BOOL TranslateMessage(const MSG *){return FALSE;}
+LRESULT DispatchMessage(const MSG *msg)
+{
+    if(msg->message==WM_EXITSIZEMOVE&&msg->lParam)
+        client={0,0,static_cast<LONG>(msg->lParam&0xffff),static_cast<LONG>((msg->lParam>>16)&0xffff)};
+    return SendMessage(msg->hwnd,msg->message,msg->wParam,msg->lParam);
+}
+void PostQuitMessage(int code){++postQuitCount;lastPostQuitCode=code;messages.push_back({nullptr,WM_QUIT,static_cast<WPARAM>(code),0});}
 
 struct RecoveryApplication : Application
 {
@@ -67,10 +74,11 @@ struct RecoveryApplication : Application
 #define ASSERT(x) do { if (!(x)) throw std::runtime_error("shell assertion"); } while (0)
 using UBYTE=unsigned char;
 void *operator new(size_t size,int){return ::operator new(size);}
+const HRESULT S_FALSE=static_cast<HRESULT>(1);
 const HRESULT DIERR_INPUTLOST=static_cast<HRESULT>(0x8007001eu);
 struct DIJOYSTATE2 { LONG lX,lY,lZ,lRx,lRy,lRz,rglSlider[2]; DWORD rgdwPOV[4]; BYTE rgbButtons[128]; LONG more[24]; };
 namespace {
-unsigned padPolls,padReads,particleFrees,waitScreens,objectsAliveAtReset,releasesInsideRelease;
+unsigned padPolls,padReads,particleFrees,particleRecreates,waitScreens,objectsAliveAtReset,releasesInsideRelease;
 bool waitScreenOpen,insideShellRelease,shellOrdinary=true;
 unsigned authoredPads=1;	// fewer pads than slots: the keyboard-and-mouse player's one placeholder
 int sKeysRead[32],*spKeysRead=sKeysRead;
@@ -84,16 +92,37 @@ struct PadDevice
 };
 struct PadFactory { unsigned refs=0; unsigned Release(){if(!refs)throw std::runtime_error("input factory double release");return --refs;} } padFactory;
 std::vector<std::unique_ptr<PadDevice>> padDevices;
+unsigned PadDeviceRefs(){unsigned refs=0;for(auto &p:padDevices)refs+=p->refs;return refs;}
 struct DeviceObject
 {
     DeviceObject *mNext=nullptr;
-    bool made=false,restored=false;
-    HRESULT InitDeviceObjects(){made=true;return S_OK;}
-    HRESULT RestoreDeviceObjects(){restored=true;return S_OK;}
-    HRESULT InvalidateDeviceObjects(){restored=false;return S_OK;}
+    bool made=false,restored=false,hasDefaultPool=false;
+    HRESULT initResult=S_OK,restoreResult=S_OK;
+    bool initOnce=false,restoreOnce=false;
+    HRESULT InitDeviceObjects()
+    {
+        if(FAILED(initResult))
+        {
+            HRESULT r=initResult;
+            if(initOnce){initResult=S_OK;initOnce=false;}
+            return r;
+        }
+        made=true;return S_OK;
+    }
+    HRESULT RestoreDeviceObjects()
+    {
+        if(FAILED(restoreResult))
+        {
+            HRESULT r=restoreResult;
+            if(restoreOnce){restoreResult=S_OK;restoreOnce=false;}
+            return r;
+        }
+        restored=true;hasDefaultPool=true;return S_OK;
+    }
+    HRESULT InvalidateDeviceObjects(){restored=false;hasDefaultPool=false;return S_OK;}
     HRESULT DeleteDeviceObjects(){made=false;return S_OK;}
 };
-struct CPARTICLETEXTURE { static void FreeAllSurfaces(){++particleFrees;} };
+struct CPARTICLETEXTURE { static void FreeAllSurfaces(){++particleFrees;} static void RecreateAllSurfaces(){++particleRecreates;} };
 struct ShellConsole { bool mRenderingLoadingScreen=false; void RenderLoadingScreen(BOOL,char); } shellConsole;
 }
 HRESULT IDirect3DDevice9::SetIndices(void *){volatile unsigned *touch=&refs;*touch=*touch;return S_OK;}	// uses the device, as the real call does
@@ -113,11 +142,25 @@ struct ShellApplication : RecoveryApplication
     BOOL HandlingSystemStuff(bool first);
     HRESULT UpdateJoystick(int joypad,bool first);
     VOID FreeDirectInput();
+    HRESULT RealRestoreDeviceObjects();
     HRESULT RealInvalidateDeviceObjects();
     HRESULT RealDeleteDeviceObjects();
     HRESULT RealReleaseDeviceObjects(bool show_progress);
-    void RealInitPadState();
+    HRESULT RealInitDeviceObjects();
+    HRESULT InitDirectInput(HWND)
+    {
+        // authored: the pad enumeration; the count is the test's, and never four
+        pDI=&padFactory;++padFactory.refs;mJoypads=static_cast<int>(authoredPads);
+        for(int i=0;i<mJoypads;++i){padDevices.emplace_back(new PadDevice);pJoystick[i]=padDevices.back().get();}
+        return S_OK;
+    }
     void D3D_SetTexture(int,void *){volatile unsigned *touch=&m_pd3dDevice->refs;*touch=*touch;}
+    HRESULT RestoreDeviceObjects() override
+    {
+        HRESULT shellResult=RealRestoreDeviceObjects();
+        HRESULT baseResult=RecoveryApplication::RestoreDeviceObjects();
+        return FAILED(shellResult)?shellResult:baseResult;
+    }
     HRESULT InvalidateDeviceObjects() override{Application::InvalidateDeviceObjects();return RealInvalidateDeviceObjects();}
     HRESULT DeleteDeviceObjects() override{Application::DeleteDeviceObjects();return RealDeleteDeviceObjects();}
     HRESULT ReleaseDeviceObjects(bool progress) override
@@ -131,19 +174,13 @@ struct ShellApplication : RecoveryApplication
     }
     HRESULT InitDeviceObjects() override
     {
-        RealInitPadState();
-        // authored: the walk of both device-object lists, each object made and restored behind a wait screen
-        for(DeviceObject *list:{mFirstDeviceObjects,mDeviceObjects})
-        {
-            for(DeviceObject *o=list;o;o=o->mNext){o->InitDeviceObjects();shellConsole.RenderLoadingScreen(0,2);}
-            for(DeviceObject *o=list;o;o=o->mNext){o->RestoreDeviceObjects();shellConsole.RenderLoadingScreen(0,2);}
-        }
-        // authored: the pad enumeration; the count is the test's, and never four
-        pDI=&padFactory;++padFactory.refs;mJoypads=static_cast<int>(authoredPads);
-        for(int i=0;i<mJoypads;++i){padDevices.emplace_back(new PadDevice);pJoystick[i]=padDevices.back().get();}
-        return RecoveryApplication::InitDeviceObjects();
+        HRESULT shellResult=RealInitDeviceObjects();
+        HRESULT baseResult=RecoveryApplication::InitDeviceObjects();
+        return FAILED(shellResult)?shellResult:baseResult;
     }
     unsigned ObjectsRestored(){unsigned n=0;for(auto &o:objects)n+=o.restored;return n;}
+    unsigned ObjectsMade(){unsigned n=0;for(auto &o:objects)n+=o.made;return n;}
+    unsigned DefaultPoolsAlive(){unsigned n=0;for(auto &o:objects)n+=o.hasDefaultPool;return n;}
     bool PadStateReleased(){for(int i=0;i<MAX_JOYPADS;++i)if(mJoyState[i]||mOldJoyState[i])return false;return true;}
 };
 static ShellApplication *shell;
@@ -220,13 +257,86 @@ int main(int argc,char **argv)
         std::string name=argv[1];
         const bool network=name.compare(0,4,"net-")==0;
         elapsedAppTime=name=="zero-elapsed"||name=="zero-healthy"||name=="initial-cooperative-lost-zero"||network?0.f:0.01f;
-        if(name=="resize"||name=="resize-refused"||name=="windowed-mode-change"||name=="windowed-mode-change-refused"||name=="external-wm-size")CLIPARAMS.mForceWindowed=TRUE;
+        if(name=="resize"||name=="resize-refused"||name=="windowed-mode-change"||name=="windowed-mode-change-refused"||name=="external-wm-size"||name=="resize-partial-restore-lost"||name=="exitsizemove-partial-restore-lost"||name=="startup-lost-exitsizemove")CLIPARAMS.mForceWindowed=TRUE;
         countedCallbacks=true;
         modes={{640,480,60,D3DFMT_X8R8G8B8},{800,600,60,D3DFMT_X8R8G8B8}};
         const bool apply=name.compare(0,6,"apply-")==0;
         if(name=="apply-to-fullscreen")CLIPARAMS.mForceWindowed=TRUE;
         if(name=="four-pads")authoredPads=4;
         ShellApplication app;shell=&app;flipTarget=&app;
+        if(name=="startup-lost-wmquit"||name=="startup-lost-wmclose")
+        {
+            dialogBody.clear();
+            attempts.assign(8,D3DERR_DEVICELOST);
+            if(name=="startup-lost-wmquit")
+                messages.push_back({nullptr,WM_QUIT,7,0});
+            else
+                messages.push_back({reinterpret_cast<HWND>(1),WM_CLOSE,0,0});
+            const HRESULT r=app.Create(nullptr);
+            Require(r==D3DERR_DEVICELOST,"startup D3DERR_DEVICELOST with quit/close returns lost immediately");
+            Require(createCount==1,"startup quit/close stops after first CreateDevice attempt");
+            Require(sleepDurations.empty(),"startup quit/close does not sleep before returning");
+            Require(dialogBody.empty(),"user-initiated quit/close during startup suppresses error dialog");
+            if(name=="startup-lost-wmquit")
+                Require(postQuitCount==1&&lastPostQuitCode==7,"startup WM_QUIT re-posts exit code for outer loop");
+            else
+                Require(quitCount==1,"startup WM_CLOSE triggers LT.TriggerQuit() immediately");
+            Require(app.GetCurrentDevice()->DeviceType==D3DDEVTYPE_HAL,"startup D3DERR_DEVICELOST never falls back to REF");
+            Require(DeviceRefs()==0&&QueryRefs()==0&&d3d.refs==0,"startup failure releases all references");
+            std::cout<<name<<" checks=7 resets=0 creates="<<createCount<<" releases=0 inits=0 quits="<<quitCount<<"\n";
+            return 0;
+        }
+        if(name=="startup-lost-exitsizemove")
+        {
+            // During startup D3DERR_DEVICELOST pumping, m_pd3dDevice is NULL and m_bReady is FALSE.
+            // Receiving WM_SIZE (activating m_bActive) followed by WM_EXITSIZEMOVE with a changed client
+            // rect must record the new client bounds without calling Resize3DEnvironment() on a NULL device.
+            dialogBody.clear();
+            sleepDurations.clear();
+            attempts={D3DERR_DEVICELOST};
+            messages.push_back({reinterpret_cast<HWND>(1),WM_SIZE,SIZE_RESTORED,0});
+            messages.push_back({reinterpret_cast<HWND>(1),WM_EXITSIZEMOVE,0,static_cast<LPARAM>((768u<<16)|1024u)});
+            const HRESULT r=app.Create(nullptr);
+            Require(SUCCEEDED(r),"startup WM_SIZE + WM_EXITSIZEMOVE during device-loss pump recovers cleanly");
+            Require(createCount==2,"startup retries CreateDevice once after pumping WM_EXITSIZEMOVE");
+            Require(last.BackBufferWidth==1024&&last.BackBufferHeight==768,"startup retry uses updated WM_EXITSIZEMOVE client size");
+            Require(dialogBody.empty()&&quitCount==0,"no error dialog or quit triggered by startup WM_EXITSIZEMOVE");
+            Require(app.m_bReady&&app.m_pd3dDevice!=nullptr,"device is created and ready after startup retry");
+            app.Cleanup3DEnvironment();
+            Require(DeviceRefs()==0&&QueryRefs()==0&&d3d.refs==0&&padFactory.refs==0&&PadDeviceRefs()==0,"startup exitsizemove cleanup releases all references");
+            std::cout<<name<<" checks=6 resets=0 creates="<<createCount<<" releases="<<app.releases<<" inits="<<app.inits<<" quits="<<quitCount<<"\n";
+            return 0;
+        }
+        if(name=="init-lost-at-startup"||name=="init-notreset-at-startup")
+        {
+            // Real PCLTShell::InitDeviceObjects ce: 0381 walk: objects[2] and objects[0] succeed while objects[1]
+            // fails once with D3DERR_DEVICELOST (in devob->InitDeviceObjects, ltshell.cpp:1401) or
+            // D3DERR_DEVICENOTRESET (in devob->RestoreDeviceObjects, ltshell.cpp:1420). Startup must
+            // invalidate+delete partial objects, drop the device, and retry through the bounded startup loop.
+            dialogBody.clear();
+            sleepDurations.clear();
+            if(name=="init-lost-at-startup")
+            {
+                app.objects[1].initResult=D3DERR_DEVICELOST;
+                app.objects[1].initOnce=true;
+            }
+            else
+            {
+                app.objects[1].restoreResult=D3DERR_DEVICENOTRESET;
+                app.objects[1].restoreOnce=true;
+            }
+            const HRESULT r=app.Create(nullptr);
+            Require(SUCCEEDED(r),"startup InitDeviceObjects lost/notreset recovers on bounded retry");
+            Require(createCount==2,"startup retries CreateDevice once after lost-device init failure");
+            Require(sleepDurations==std::vector<unsigned>{50},"startup sleeps once before retrying lost-device init");
+            Require(dialogBody.empty(),"recoverable startup lost-device init shows no error dialog");
+            Require(app.GetCurrentDevice()->DeviceType==D3DDEVTYPE_HAL,"startup lost-device init never falls back to REF");
+            Require(app.ObjectsMade()==3&&app.ObjectsRestored()==3&&app.DefaultPoolsAlive()==3,"all device objects initialized and restored after retry");
+            app.Cleanup3DEnvironment();
+            Require(DeviceRefs()==0&&QueryRefs()==0&&d3d.refs==0&&padFactory.refs==0&&PadDeviceRefs()==0,"startup retry cleanup releases all references");
+            std::cout<<name<<" checks=7 resets=0 creates="<<createCount<<" releases="<<app.releases<<" inits="<<app.inits<<" quits="<<quitCount<<"\n";
+            return 0;
+        }
         Require(SUCCEEDED(app.Create(nullptr)),"initial device creation");
         const unsigned original=app.m_pd3dDevice->identifier;
         events.clear();
@@ -394,6 +504,91 @@ int main(int argc,char **argv)
             check(step()==TRUE&&quitCount==1&&!app.m_bReady,"refused external WM_SIZE closes the game cleanly");
             check(!app.PadStateReleased(),"pad state stays intact on refused resize");
         }
+        else if(name=="resize-partial-restore-lost"||name=="exitsizemove-partial-restore-lost")
+        {
+            // Real PCLTShell::RestoreDeviceObjects ce: 0381 walk: objects[2] and objects[0] succeed and allocate
+            // D3DPOOL_DEFAULT state, then objects[1] fails (direct D3DERR_DEVICELOST or flattened E_FAIL while
+            // TestCooperativeLevel reports lost). Both WM_SIZE and WM_EXITSIZEMOVE must run full
+            // ReleaseDeviceObjects (Invalidate + Delete) so objects[2]/objects[0] default-pool resources are freed
+            // before recovery Reset().
+            const UINT resizeMsg=(name=="exitsizemove-partial-restore-lost")?WM_EXITSIZEMOVE:WM_SIZE;
+            const WPARAM resizeWParam=(name=="exitsizemove-partial-restore-lost")?0:SIZE_RESTORED;
+            check(app.m_bWindowed&&app.m_bReady&&app.ObjectsRestored()==3&&app.DefaultPoolsAlive()==3,"windowed ready start with 3 live objects");
+            // 1) Direct D3DERR_DEVICELOST from objects[1] after objects[2] and objects[0] succeeded:
+            dialogBody.clear();
+            cooperativeLevel=S_OK;
+            app.objects[1].restoreResult=D3DERR_DEVICELOST;
+            const unsigned relBefore1=app.releases;
+            client={0,0,1280,720};Queue(app,resizeMsg,resizeWParam);
+            check(step()==TRUE,"resize with partial-restore D3DERR_DEVICELOST cancels frame");
+            check(app.releases==relBefore1+1&&app.PadStateReleased(),"partial-restore lost runs full ReleaseDeviceObjects (Invalidate+Delete)");
+            check(app.ObjectsRestored()==0&&app.DefaultPoolsAlive()==0&&app.ObjectsMade()==0&&objectsAliveAtReset==0,
+                  "object #1 default-pool resources invalidated and deleted before recovery Reset");
+            check(app.DeviceRecoveryPending()&&!app.m_bReady&&quitCount==0&&dialogBody.empty(),"hands off to recovery without error dialog");
+            app.objects[1].restoreResult=S_OK;cooperativeLevel=S_OK;
+            check(step()==TRUE&&app.m_bReady&&!app.DeviceRecoveryPending(),"cooperative recovery succeeds after full release");
+            check(app.ObjectsRestored()==3&&app.DefaultPoolsAlive()==3&&app.ObjectsMade()==3,"all 3 objects restored cleanly after recovery");
+            check(step()==FALSE,"resumes ordinary frames after first partial-restore recovery");
+            // 2) Flattened E_FAIL from objects[1] (CVertexShader pattern) while device is lost:
+            cooperativeLevels=(resizeMsg==WM_SIZE)?std::deque<HRESULT>{S_OK,D3DERR_DEVICELOST}:std::deque<HRESULT>{D3DERR_DEVICELOST};
+            cooperativeLevel=D3DERR_DEVICELOST;
+            app.objects[1].restoreResult=E_FAIL;
+            const unsigned relBefore2=app.releases;
+            client={0,0,1024,768};Queue(app,resizeMsg,resizeWParam);
+            check(step()==TRUE,"resize with E_FAIL + lost TestCooperativeLevel cancels frame");
+            check(app.releases==relBefore2+1&&app.PadStateReleased(),"flattened E_FAIL on lost device runs full ReleaseDeviceObjects");
+            check(app.ObjectsRestored()==0&&app.DefaultPoolsAlive()==0&&app.ObjectsMade()==0&&objectsAliveAtReset==0,
+                  "flattened E_FAIL invalidates and deletes earlier objects before recovery Reset");
+            check(app.DeviceRecoveryPending()&&!app.m_bReady&&quitCount==0&&dialogBody.empty(),"flattened E_FAIL on lost device never exits via DisplayErrorMsg");
+            app.objects[1].restoreResult=S_OK;cooperativeLevels.clear();cooperativeLevel=S_OK;
+            check(step()==TRUE&&app.m_bReady&&!app.DeviceRecoveryPending(),"recovers cleanly after flattened E_FAIL device loss");
+            check(app.ObjectsRestored()==3&&app.DefaultPoolsAlive()==3&&app.ObjectsMade()==3,"all 3 objects restored after second recovery");
+            check(step()==FALSE,"resumes ordinary frames after second partial-restore recovery");
+        }
+        else if(name=="init-lost-in-recovery"||name=="init-notreset-in-recovery")
+        {
+            // Real PCLTShell::InitDeviceObjects ce: 0381 walk during RecoverLostDevice(): objects[2] and objects[0]
+            // succeed and create default-pool resources, then objects[1] fails with D3DERR_DEVICELOST (via
+            // devob->InitDeviceObjects, ltshell.cpp:1401) or D3DERR_DEVICENOTRESET (via devob->RestoreDeviceObjects).
+            // Host must invalidate+delete partial objects, release pad refs, drop the device, keep recoveryOwner
+            // pending (no REF fallback, no WM_CLOSE), and recreate the device cleanly on a later cooperative tick.
+            const HRESULT initLost=(name=="init-lost-in-recovery")?D3DERR_DEVICELOST:D3DERR_DEVICENOTRESET;
+            dialogBody.clear();
+            cooperativeLevel=D3DERR_DEVICENOTRESET;
+            if(name=="init-lost-in-recovery") app.objects[1].initResult=initLost;
+            else app.objects[1].restoreResult=initLost;
+            const unsigned createsBefore=createCount;
+            check(step()==TRUE,"recovery tick where InitDeviceObjects hits lost/notreset cancels frame");
+            check(app.m_pd3dDevice==nullptr,"failed InitDeviceObjects drops device cleanly");
+            check(app.ObjectsRestored()==0&&app.DefaultPoolsAlive()==0&&app.ObjectsMade()==0&&app.PadStateReleased()&&padFactory.refs==0&&PadDeviceRefs()==0,
+                  "earlier objects and DirectInput pads cleaned up when InitDeviceObjects fails mid-walk");
+            check(app.DeviceRecoveryPending()&&!app.m_bReady&&quitCount==0&&dialogBody.empty(),
+                  "recoveryOwner stays pending with no WM_CLOSE and no error dialog");
+            check(app.GetCurrentDevice()->DeviceType==D3DDEVTYPE_HAL,"lost/notreset during recovery init never falls back to REF");
+            // Next tick while CreateDevice still returns D3DERR_DEVICELOST: active recoveryOwner with NULL device must retry cleanly without E_FAIL/WM_CLOSE.
+            attempts={D3DERR_DEVICELOST};
+            check(step()==TRUE&&app.m_pd3dDevice==nullptr&&app.DeviceRecoveryPending()&&quitCount==0,
+                  "subsequent tick with NULL device and active recoveryOwner retries CreateDevice without WM_CLOSE");
+            check(createCount==createsBefore+1,"retried CreateDevice once while still lost");
+            // Also verify flattened E_FAIL + lost/notreset TestCooperativeLevel inside InitDeviceObjects!
+            attempts.clear();
+            app.objects[1].initResult=S_OK;
+            app.objects[1].restoreResult=E_FAIL;
+            cooperativeLevel=initLost;
+            check(step()==TRUE&&app.m_pd3dDevice==nullptr&&app.DeviceRecoveryPending()&&quitCount==0,
+                  "flattened E_FAIL + lost/notreset TestCooperativeLevel in InitDeviceObjects stays in recovery");
+            check(app.ObjectsRestored()==0&&app.DefaultPoolsAlive()==0&&app.ObjectsMade()==0&&padFactory.refs==0&&PadDeviceRefs()==0,
+                  "flattened E_FAIL mid-init cleans up partial objects and pad refs");
+            // Now the device stabilizes: next recovery tick recreates HAL device and restores all 3 objects.
+            app.objects[1].initResult=S_OK;
+            app.objects[1].restoreResult=S_OK;
+            cooperativeLevel=S_OK;
+            check(step()==TRUE&&app.m_pd3dDevice!=nullptr&&app.m_bReady&&!app.DeviceRecoveryPending()&&quitCount==0,
+                  "later recovery tick recreates device and clears pending owner");
+            check(app.GetCurrentDevice()->DeviceType==D3DDEVTYPE_HAL,"recovered device remains HAL");
+            check(app.ObjectsRestored()==3&&app.DefaultPoolsAlive()==3&&app.ObjectsMade()==3,"all 3 objects live after recovery");
+            check(step()==FALSE,"resumes ordinary frames after InitDeviceObjects device-loss recovery");
+        }
         else if(name=="reset-reentrant"||name=="four-pads")
         {
             // Every entry is refused while the options reset is between its release and its restore, and is counted.
@@ -423,6 +618,44 @@ int main(int argc,char **argv)
             check(app.m_bReady&&!app.DeviceRecoveryPending()&&!app.m_bWindowed&&app.m_pd3dDevice,
                   "actual shell restores resources and clears the fence with a healthy cooperative status");
             check(step()==FALSE,"actual shell resumes ordinary game work on the following iteration");
+        }
+        else if(name=="dropped-device-lost-immediate")
+        {
+            nativeWindowOverride=true;
+            app.m_d3dpp.Windowed=TRUE;
+            client={0,0,640,480};
+            initFails=true;
+            check(FAILED(app.ForceWindowed(TRUE)),"failed init drops device and enters pending recovery");
+            check(app.m_pd3dDevice==nullptr&&app.DeviceRecoveryPending(),"device dropped with pending owner");
+            initFails=false;
+            sleepDurations.clear();
+            attempts.assign(10,D3DERR_DEVICELOST);
+            const unsigned createsBefore=createCount;
+            check(app.RecoverLostDevice()==D3DERR_DEVICELOST,"post-drop cooperative recovery returns lost");
+            check(createCount==createsBefore+1,"post-drop recovery tries CreateDevice once without inner retry loop");
+            check(sleepDurations.empty(),"post-drop recovery never sleeps inside Initialize3DEnvironment");
+            check(app.GetCurrentDevice()->DeviceType==D3DDEVTYPE_HAL,"post-drop lost device never falls back to REF");
+            check(app.DeviceRecoveryPending()&&!app.m_bReady,"pending owner preserved until device returns");
+            attempts.clear();cooperativeLevel=S_OK;
+            check(step()==TRUE&&app.m_bReady&&!app.DeviceRecoveryPending()&&app.m_pd3dDevice,"later recovery succeeds cleanly");
+            check(step()==FALSE,"healthy idle resumes game work");
+        }
+        else if(name=="runtime-reset-lost-no-ref")
+        {
+            app.GetCurrentDevice()->MultiSampleType=D3DMULTISAMPLE_4_SAMPLES;
+            sleepDurations.clear();
+            attempts.assign(20,D3DERR_DEVICELOST);
+            const unsigned createsBefore=createCount;
+            const HRESULT r=app.Reset3DEnvironment(TRUE,false);
+            check(r==D3DERR_DEVICELOST,"runtime reset reports transient lost device");
+            check(resetCount==4,"runtime reset bounds retries to 1 initial + 3 retries");
+            check(sleepDurations==std::vector<unsigned>({50,50,50}),"runtime reset sleeps 3x50ms without blocking indefinitely");
+            check(app.GetCurrentDevice()->MultiSampleType==D3DMULTISAMPLE_4_SAMPLES,"runtime lost device does not strip MSAA");
+            check(app.GetCurrentDevice()->DeviceType==D3DDEVTYPE_HAL&&createCount==createsBefore,"runtime lost device never falls back to REF");
+            check(app.DeviceRecoveryPending()&&!app.m_bReady,"runtime lost device hands off to cooperative recovery");
+            attempts.clear();cooperativeLevel=S_OK;
+            check(step()==TRUE&&app.m_bReady&&!app.DeviceRecoveryPending(),"cooperative recovery restores after transient loss");
+            check(step()==FALSE,"healthy idle resumes game work");
         }
         else if(network)
         {
@@ -655,7 +888,7 @@ int main(int argc,char **argv)
         app.Cleanup3DEnvironment();
         check(!app.DeviceRecoveryPending(),"cleanup clears pending owner");
         if(pending)check(app.releases==beforeCleanup,"pending cleanup never releases already released callbacks twice");
-        check(DeviceRefs()==0&&QueryRefs()==0&&d3d.refs==0,"all references released");
+        check(DeviceRefs()==0&&QueryRefs()==0&&d3d.refs==0&&padFactory.refs==0&&PadDeviceRefs()==0,"all references released");
         for(int i=0;i<MAX_JOYPADS;++i){delete app.mJoyState[i];delete app.mOldJoyState[i];app.mJoyState[i]=app.mOldJoyState[i]=nullptr;}	// idle pads made for a last pass
         std::cout<<name<<" checks="<<checks<<" resets="<<resetCount<<" creates="<<createCount
                  <<" releases="<<app.releases<<" inits="<<app.inits<<" quits="<<quitCount<<"\n";

@@ -5,10 +5,8 @@
 Held here: the table has a row for each of the game's 233 slots and every row is the rule a player reads, in the characters the game's
 font has (so no row is shown with a hole in it); a dozen rows are what the Companion's published rules give, written out here by hand
 (a level as the level select writes it, a Goodie by its kind and number, the evidence class of the slot); no row breaks the interface
-guide's forbidden words; every hint the Goodies page builds from a row fits in two lines of the hint area. Where the Toolkit checkout is
-beside this repository the table is also regenerated from its two files and must match byte for byte, and mutants of the generator (the
-level form, the Goodie names, the grade ranges, the evidence classes) are each caught. The mutants run on inputs written by the test, so
-they run everywhere; without the checkout only the byte-equal regeneration is reported as skipped, not passed.
+guide's forbidden words; every hint the Goodies page builds from a row fits in two lines of the hint area. The table is also regenerated from the tracked rule tables in port/tools/goodie_rules/ and must match byte for byte, and mutants of the
+generator (the level form, the Goodie names, the grade ranges, the evidence classes) are each caught.
 No game, display, sound or network is used.
 """
 import re
@@ -290,11 +288,11 @@ class GeneratorFixtureTests(unittest.TestCase):
             self.assertTrue(self.differences(self.table(script)), f"a change to {what} went unnoticed")
 
 
-@unittest.skipIf(SOURCE is None, "the Toolkit checkout is not beside this repository: the committed table was not regenerated from the Toolkit's own files")
 class GeneratorTests(unittest.TestCase):
     def test_the_table_is_what_its_inputs_give(self):
+        self.assertIsNotNone(SOURCE, "port/tools/goodie_rules/ is missing its rule source files")
         done = subprocess.run([sys.executable, "-I", str(Path(gen.__file__)), "--source", str(SOURCE), "--check"], capture_output=True, text=True, timeout=60)
-        self.assertEqual(done.returncode, 0)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
 
 
 if __name__ == "__main__":

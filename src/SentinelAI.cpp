@@ -17,10 +17,10 @@ static inline FMatrix GetSentinelTurretOrientation(CUnit *unit)
 	return turret * unit->GetOrientation();
 }
 
-float CSentinelAI::Unknown3()	// FUNCTION: 0x004df1a0
+float CSentinelAI::FireAtTarget()	// FUNCTION: 0x004df1a0
 {
 	float	delay = 0.5f;
-	Unknown4();
+	UpdateTarget();
 	if (mTarget.ToRead())
 	{
 		float facing = CEulerAngles(GetSentinelTurretOrientation(mForUnit)).mYaw;
@@ -39,7 +39,7 @@ float CSentinelAI::Unknown3()	// FUNCTION: 0x004df1a0
 		}
 		else
 		{
-			mForUnit->Unknown4fb840(mTarget.ToRead());
+			mForUnit->SelectWeaponForTarget(mTarget.ToRead());
 			mForUnit->Unknown86();
 		}
 	}

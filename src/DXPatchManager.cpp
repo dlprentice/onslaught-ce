@@ -124,7 +124,7 @@ void	CDXPatchManager::DeserializeAll(CChunkReader *c)	// FUNCTION: 0x00550750
 	c->Read(mData, 2, count);
 	mLoaded = TRUE;
 }
-// STAND-IN (link layout): retail's 16 unreferenced .bss bytes at the end of this object; no code in the specimen addresses them (an
+// STAND-IN (link-layout): retail's 16 unreferenced .bss bytes at the end of this object; no code in the specimen addresses them (an
 // end-stage concession, applied 2026-10-16; sized from the data-event alignment measurement).
 char gLinkBss_DXPatchManager[16] = { 0 };
 

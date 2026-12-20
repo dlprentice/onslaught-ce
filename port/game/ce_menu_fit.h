@@ -62,7 +62,8 @@ struct SCeListPlace
 // Where the original's RenderList puts the top of a list of `count` entries `rowh` apart for the row at y (its own arithmetic).
 inline int PortCeListOriginalTop(float y, long rowh, int count)
 {
-    return int(y - ((count - 1) * rowh) / 2);
+    const long half = ((count - 1) * rowh) / 2;
+    return int(y - half);
 }
 
 // The window of an expanded list. False, with nothing written, when the original's placement already lies inside [topLimit, bottomLimit]:

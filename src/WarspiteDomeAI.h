@@ -10,7 +10,7 @@ class CWarspiteDomeAI : public CUnitAI
 {
 public:
 	CWarspiteDomeAI(CUnit *unit, CInitThing *init) : CUnitAI(unit, init) {}
-	virtual CUnit	*Unknown11();					// 11 (00504e50)
+	virtual CUnit	*ChooseTarget();					// 11 (00504e50)
 };
 
 #endif

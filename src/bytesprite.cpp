@@ -35,7 +35,7 @@ SINT	CByteSprite::Load(char *name, SINT width, SINT height, SINT frames, UBYTE k
 		SINT	c0;
 		for (c0 = 0; c0 < enc->mFrames; c0++)
 		{
-			// STAND-IN (labelled 2026-10-15; origin not recorded): the encoder is read through a second pointer
+			// STAND-IN (inline-budget): the encoder is read through a second pointer
 			// for the frame read. Plain `enc->`: score 8/8/8; a file-local ReadFrame(enc, mb) helper 6/18/224. Original: unknown.
 			CByteSpriteEncoder	*e = enc;
 			if (mb.Read(e->mFrame, e->mWidth * e->mHeight) != e->mWidth * e->mHeight)

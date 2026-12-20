@@ -16,14 +16,14 @@
 //******************************************************************************************
 // A fighting step, by the head's state: tracking (0) it turns the head to the target, wanders it about and sweeps its
 // weapons; rearing (1) it lifts the head, then strikes (2) down and forward, and settles back once the head arrives.
-// Only the tracking step sweeps and calls Unknown3: retail's other states jump straight to the event (004f1358,
+// Only the tracking step sweeps and calls FireAtTarget: retail's other states jump straight to the event (004f1358,
 // 004f13ad, 004f13bd, 004f141c, 004f14c3 -> 004f1862). Retail calls Elevation's Magnitude out of line (004f1525) by the
 // inline-budget rule (README). The weapon call's target is read into a local first (`target`): retail's order of the two arguments. `head`
 // lives in the block that reads it (retail's 0x68 frame); the head length scales the vectors in place (`v *= ...`),
 // which keeps the final FVector constructor inline as retail does; the random wander components are locals of their
 // own (retail converts each draw between the calls); case 2's distance is computed before its pitch store, which
 // retail schedules between the squares.
-void CTentacleAI::Unknown9(CEvent *event)	// FUNCTION: 0x004f1330
+void CTentacleAI::Fight(CEvent *event)	// FUNCTION: 0x004f1330
 {
 	CTentacle	*t = (CTentacle *)mForUnit;
 	if (t->IsDying())
@@ -72,7 +72,7 @@ void CTentacleAI::Unknown9(CEvent *event)	// FUNCTION: 0x004f1330
 			SINT	target = (SINT)mTarget.ToRead();
 			mForUnit->WeaponUnknown509140(target, (SINT)&(ori * d + mForUnit->GetPos()));
 		}
-		Unknown3();
+		FireAtTarget();
 		break;
 
 	case 1:
@@ -104,5 +104,5 @@ void CTentacleAI::Unknown9(CEvent *event)	// FUNCTION: 0x004f1330
 void CTentacleAI::HandleEvent(CEvent *event)	// FUNCTION: 0x004f1890
 {
 	if (event->GetEventNum() == 3000)
-		Unknown9(event);
+		Fight(event);
 }

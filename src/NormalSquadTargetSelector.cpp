@@ -49,7 +49,7 @@ CThing *CNormalSquadTargetSelector::Unknown477cb0(CSquad *squad)	// FUNCTION: 0x
 				if (distanceSq > range * range)
 					visible = FALSE;
 			}
-			if (!squad->Unknown4e6680(unit->GetAllegiance()) || !first->Unknown4fb3d0(unit) || !visible)
+			if (!squad->Unknown4e6680(unit->GetAllegiance()) || !first->CanTargetUnit(unit) || !visible)
 				continue;
 
 			float priority = 0;
@@ -71,7 +71,7 @@ CThing *CNormalSquadTargetSelector::Unknown477cb0(CSquad *squad)	// FUNCTION: 0x
 
 			float distance = sqrtf(distanceSq);
 			float score = 1000.0f - distance + priority * 10.0f;
-			first->Unknown4fb840(unit);
+			first->SelectWeaponForTarget(unit);
 			if (first->GetMinRange(unit->GetPos()) <= distance)
 			{
 				if (first->GetMaxRange(unit->GetPos()) < distance)

@@ -7,7 +7,7 @@
 The first CE main menu adds the [Experimental] block to ce.ini (PortCeMenus in port/game/ce_frontend.cpp calls
 PortCeExperimentalBlock in port/platform/common/ce.cpp). PortCeMenus is fenced by PortCeLayer, which is off under a virtual
 clock, a tape, probes or a recording, so a faithful run never reaches the writer. This suite builds the actual PortCeMenus
-(extracted whole) and the actual ce.cpp with port/tools/ce_experimental_fence_driver.cpp and starts it in scratch user
+(extracted whole) and the actual ce.cpp with port/tools/tests/ce_experimental_fence_driver.cpp and starts it in scratch user
 folders with each of those variables set:
 
 - the faithful case: with BEA_PORT_CLOCK, BEA_PORT_TAPE, BEA_PORT_PROBES or BEA_PORT_RECORD set (each alone and all four),
@@ -42,7 +42,7 @@ PORT = ROOT / "port"
 CE_CPP = PORT / "platform/common/ce.cpp"
 CE_REPORT = PORT / "updater/ce_report.h"
 FRONTEND = PORT / "game/ce_frontend.cpp"
-DRIVER = PORT / "tools/ce_experimental_fence_driver.cpp"
+DRIVER = PORT / "tools/tests/ce_experimental_fence_driver.cpp"
 
 FENCES = ("BEA_PORT_CLOCK", "BEA_PORT_TAPE", "BEA_PORT_PROBES", "BEA_PORT_RECORD")
 HEADER = b"[Experimental]"
@@ -122,11 +122,12 @@ def faithful_problems(binary, base, tag=""):
 
 # name: (file, text that occurs once, its replacement)
 MUTANTS = {
-    "the layer ignores a tape": ("ce", '{"BEA_PORT_CLOCK", "BEA_PORT_TAPE", "BEA_PORT_PROBES", "BEA_PORT_RECORD"};\n\t\ton = 1;',
-                                 '{"BEA_PORT_CLOCK", "BEA_PORT_CLOCK", "BEA_PORT_PROBES", "BEA_PORT_RECORD"};\n\t\ton = 1;'),
-    "the layer ignores a recording": ("ce", '{"BEA_PORT_CLOCK", "BEA_PORT_TAPE", "BEA_PORT_PROBES", "BEA_PORT_RECORD"};\n\t\ton = 1;',
-                                      '{"BEA_PORT_CLOCK", "BEA_PORT_TAPE", "BEA_PORT_PROBES", "BEA_PORT_PROBES"};\n\t\ton = 1;'),
-    "the layer is on whatever is set": ("ce", "\t\t\tif (v && *v)\n\t\t\t\ton = 0;", "\t\t\tif (v && *v)\n\t\t\t\ton = 1;"),
+    "the layer ignores a tape": ("ce", '{"BEA_PORT_TAPE",      ENV_FENCE | ENV_RECORD_SRC},',
+                                 '{"BEA_PORT_CLOCK",     ENV_FENCE | ENV_RECORD_SRC},'),
+    "the layer ignores a recording": ("ce", '{"BEA_PORT_RECORD",    ENV_FENCE | ENV_RECORD_SRC},',
+                                      '{"BEA_PORT_PROBES",    ENV_FENCE | ENV_RECORD_SRC},'),
+    "the layer is on whatever is set": ("ce", "if (kEnvTable[i].roles & ENV_FENCE) fenced = true;",
+                                        "if (kEnvTable[i].roles & ENV_FENCE) fenced = false;"),
     "the menus do not ask the layer": ("frontend", "on = (PortCeLayer() && !CLIPARAMS.mAutoConfigTest && !PLAYABLE_DEMO) ? 1 : 0;",
                                        "on = (!CLIPARAMS.mAutoConfigTest && !PLAYABLE_DEMO) ? 1 : 0;"),
 }
@@ -178,7 +179,7 @@ class ExperimentalFenceTests(unittest.TestCase):
                 self.assertEqual(not FORCED_WRITES, same)
 
     def test_only_a_1_forces_the_layer(self):
-        old, new = "return (on = force[0] == '1');", "return (on = force[0] != '0');"
+        old, new = "ctx.layer = (force[0] == '1');", "ctx.layer = (force[0] != '0');"
         self.assertEqual(1, self.ce.count(old), "the force switch's test must occur once")
         folder = self.base / "mutant-any-force"
         folder.mkdir()

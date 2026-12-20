@@ -1,7 +1,7 @@
 # Contributing
 
 Status: active
-Last updated: 2026-11-21
+Last updated: 2026-12-07
 Summary: where each kind of work goes, what a first contribution needs and runs, how a pull request on this generated repository is taken in, the areas still changing quickly, and the evidence boundaries.
 
 Thank you for your interest. Please read this before opening an issue or a pull request.
@@ -14,17 +14,15 @@ worth a look when there are any. A first change can be as small as a corrected s
 
 ## Where to contribute
 
-The project is several public repositories, and each kind of work has one home. The
-[contributing guide in Onslaught-Career-Editor](https://github.com/dlprentice/Onslaught-Career-Editor/blob/main/CONTRIBUTING.md)
-is the canonical map; this is the short version.
+The project spans several public repositories, and each kind of work has one home. **This page (`onslaught-ce/CONTRIBUTING.md`) is the canonical cross-repository map for the Onslaught ecosystem:**
 
 | Your work is about | It goes to |
 | --- | --- |
-| Playing Onslaught CE: its bugs, Linux and Windows issues, the launcher and updates (Internet multiplayer is planned, not in this version yet) | This repository, [onslaught-ce](https://github.com/dlprentice/onslaught-ce). It is generated: open issues and pull requests here as usual (see [How a pull request is taken in](#how-a-pull-request-is-taken-in)). |
-| The byte-matching decompilation: functions, tools, matching notes | [onslaught-decomp](https://github.com/dlprentice/onslaught-decomp). Also generated, with the same route. Matching work needs your own copy of the game plus the compiler and SDK inputs its guide names. A change to `src/` is proposed there. |
-| The Godot rebuild | [onslaught-godot](https://github.com/dlprentice/onslaught-godot), edited directly. |
-| How the game works: file formats, saves, mechanics, levels, engine | [onslaught-preservation](https://github.com/dlprentice/onslaught-preservation), edited directly. It uses onslaught-decomp's function names. |
-| The Companion (saves, backups, settings, lore, music), and the program's goals and plan (`GOAL.md`, `PROGRAM.md`) | [Onslaught-Career-Editor](https://github.com/dlprentice/Onslaught-Career-Editor). Its old `rebuild/` folder now points directly to `onslaught-godot`, and documentation lives in `onslaught-preservation`. The Companion's player-facing features are moving into Onslaught CE, so new feature work belongs here. |
+| Playing Onslaught CE: bugs, Linux and Windows issues, the native port (`port/`), launcher, updater, and mod loader (`port/MODS.md`, `docs/mod-author-quickstart.md`) | This repository, [onslaught-ce](https://github.com/dlprentice/onslaught-ce). It is generated: open issues and pull requests here as usual (see [How a pull request is taken in](#how-a-pull-request-is-taken-in)). |
+| The byte-matching decompilation (`src/`, `linklib/`, `config/`), matching tools, and compiler notes | [onslaught-decomp](https://github.com/dlprentice/onslaught-decomp). Also generated, with the same route. Matching work needs your own copy of the game plus the compiler and SDK inputs its guide names. Propose `src/` changes there. |
+| How the game works: file formats, saves, mechanics, levels, engine, and history | [onslaught-preservation](https://github.com/dlprentice/onslaught-preservation), edited directly. It uses `onslaught-decomp`'s function names. |
+| Offline Python format decoders, content catalogue (`tools/content_catalog.py`), world mod staging, lore datasets, and toolkit goals/plan ([`docs/GOAL.md`](https://github.com/dlprentice/onslaught-toolkit/blob/main/docs/GOAL.md), [`docs/PROGRAM.md`](https://github.com/dlprentice/onslaught-toolkit/blob/main/docs/PROGRAM.md)) | [onslaught-toolkit](https://github.com/dlprentice/onslaught-toolkit), edited directly (formerly `Onslaught-Career-Editor`; player-facing career, lore, and settings features now live in Onslaught CE). |
+| The Godot 4.8 C# rebuild | [onslaught-godot](https://github.com/dlprentice/onslaught-godot) (**paused / frozen for later** while Onslaught CE settles; pre-freeze reference projects are preserved in its [tags](https://github.com/dlprentice/onslaught-godot/tags)). |
 
 The Onslaught and AYAResourceExtractor forks on the same account are kept as pinned references, not contribution
 targets. Security reports follow this repository's [SECURITY.md](SECURITY.md). [REUSE.toml](REUSE.toml)
@@ -46,6 +44,9 @@ reference to your pull request, runs the checks there, and the
 next export publishes it. The pull request is closed after the export that carries the change has landed. Do not
 hand-edit generated build mirrors or release artifacts: an export would erase the edit.
 
+After an accepted change lands, GitHub shows the pull request as **Closed**. Look in the closing comment for
+the public commit that includes your work. Its message identifies the pull request and credits the contributor.
+
 ## Your first hour
 
 What you need depends on what you change. There is no hosted CI: the checks below are yours to run, and your pull
@@ -54,7 +55,7 @@ request should say which you ran and which you could not.
 | You are changing | You need | Run before the pull request |
 | --- | --- | --- |
 | Text, links or documentation | Git; nothing else | `git diff --check`, then open every link you changed |
-| Port code (`port/`) | Linux x86-64 (WSL2 on Windows), Python 3.12 or newer, Git, Ninja, Make, patch, pkgconf, Bison 3.6 or newer and a host C/C++ compiler (`cc`, or the one `CC` names). To build and run: the dependency download and the two files from your own licensed copy of the game that [Building from source](README.md#building-from-source) names | The no-game baseline below, then the check for your area |
+| Port code (`port/`) | Linux x86-64 (WSL2 on Windows), Python 3.12 or newer, Git, Ninja, Make, patch, pkgconf, Bison 3.6 or newer and a host C/C++ compiler (`cc`, or the one `CC` names). To build and run: the dependency download and the two files from your own licensed copy of the game that [Building from source](README.md#building-from-source) ([full build guide](docs/BUILDING.md)) names | The no-game baseline below, then the check for your area |
 | Anything that reads or runs the game | Your own licensed copy of *Battle Engine Aquila*, used from a copy or an isolated user folder (`BEA_USER_DIR`), never your only install | The affected check, and a note of which system ran it: Wine, a Windows virtual machine or physical hardware |
 | `src/` | The matching check, which needs your own game, the compiler and the SDK (see [onslaught-decomp](https://github.com/dlprentice/onslaught-decomp#reproducing-the-match)) | Propose it in onslaught-decomp, where the check can run |
 
@@ -80,7 +81,7 @@ Steps:
 
 1. Fork this repository, clone your fork and create a branch from `main` (`git switch -c my-change`). Note the commit
    you started from (`git rev-parse HEAD`) and any edits you already had (`git status --short`).
-2. Read the [build guide](README.md#building-from-source), the [port documentation](port/README.md) and the licence
+2. Read the [build guide](docs/BUILDING.md) (overview in [README.md](README.md#building-from-source)), the [port documentation](port/README.md) and the licence
    notices. CE has no repository submodules to initialize. [AGENTS.md](AGENTS.md) holds the rules automated agents
    follow; as a person you need this file and the build guide.
 3. Run the baseline and write down the result. Then make one bounded change in the files that own the behaviour.
@@ -99,18 +100,21 @@ Commander, Video Options, camera feel and the planned network play, map editor a
 maintainers' working source has unreleased changes in these areas that this repository does not show yet. Open an issue
 before starting larger work in them, so the change is not made against code that is about to move.
 
-If your pull request adds new files under `port/patches/`, prefer numbers in the **`0800–0899`** range (reserved for
-public pull requests) so they do not collide with active maintainer patch slots; the maintainer assigns final canonical
-numbers when importing.
+If your pull request adds new `#ifndef BEA_SEALED /* ce: NNNN */` overlay blocks under `port/ce-src/`, prefer block IDs
+in the **`0800–0899`** range (reserved for public pull requests) so they do not collide with active maintainer block IDs;
+the maintainer assigns final canonical IDs when importing. Never add SPDX headers inside `port/ce-src/` (attribution lives
+in `REUSE.toml`), and verify with `python3 port/tools/ce_src_parity_tests.py`.
 
 ## Related repositories
 
 The project's public repositories are listed in [Where to contribute](#where-to-contribute). Onslaught CE is not a
 combined build of them. Read the owner's own contribution guide and evidence for work there;
 planned multiplayer, editor or commander features are not automatically available in a published package. You only
-need to clone and set up the repositories your task touches. For Companion work, follow
-[its setup](https://github.com/dlprentice/Onslaught-Career-Editor#build-and-run); for the rebuild,
-[Godot's setup](https://github.com/dlprentice/onslaught-godot#building-and-testing).
+need to clone and set up the repositories your task touches. For offline toolkit work, follow
+[onslaught-toolkit's setup](https://github.com/dlprentice/onslaught-toolkit#readme) (see its
+[docs/GOAL.md](https://github.com/dlprentice/onslaught-toolkit/blob/main/docs/GOAL.md) and
+[docs/PROGRAM.md](https://github.com/dlprentice/onslaught-toolkit/blob/main/docs/PROGRAM.md));
+[onslaught-godot](https://github.com/dlprentice/onslaught-godot) is currently paused and frozen.
 
 ## Useful contributions
 

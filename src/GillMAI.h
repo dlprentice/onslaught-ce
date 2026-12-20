@@ -10,8 +10,8 @@ class CGillMAI : public CUnitAI
 {
 public:
 	CGillMAI(CUnit *unit, CInitThing *init) : CUnitAI(unit, init) {}
-	virtual void	Unknown9(CEvent *event);		// 9 (0047a2a0)
-	virtual CUnit	*Unknown11();					// 11 (0047a400)
+	virtual void	Fight(CEvent *event);		// 9 (0047a2a0)
+	virtual CUnit	*ChooseTarget();					// 11 (0047a400)
 };
 
 #endif

@@ -20,10 +20,13 @@ import resource
 import shutil
 import struct
 import subprocess
+import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
-PATCH = '0078-ce-ogg-eof-status.patch'
+sys.path.insert(0, str(ROOT / 'port'))
+import build as ce_build  # noqa: E402
+BLOCK_ID = '0078'
 
 
 def sha(path):
@@ -76,23 +79,16 @@ def main():
         for name in ('OggFileRead.cpp', 'OggFileRead.h', 'oggvorbis.h', 'PCMusicStream.cpp'):
             shutil.copyfile(ROOT / 'src' / name, source / name)
             receipt['pins']['src/' + name] = sha(source / name)
-        for patch in sorted((ROOT / 'port/patches').glob('*.patch')):
-            parts = [s for s in re.split(r'(?=^--- a/)', patch.read_text(), flags=re.M)
-                     if s.startswith('--- a/PCMusicStream.cpp\n')]
-            if parts:
-                receipt['pins']['patch/' + patch.name] = sha(patch)
-                p = subprocess.run(['patch', '--batch', '--fuzz=0', '-p1', '-d', str(source)],
-                                   input=''.join(parts), capture_output=True, text=True, timeout=10)
-                if p.returncode:
-                    raise RuntimeError(p.stdout + p.stderr)
-        worker = function((source / 'PCMusicStream.cpp').read_text(), 'static int\tMusicStreamHandle(DWORD result)\n{')
+        receipt['pins'].update(ce_build.overlay_file_sha256(['OggFileRead.cpp', 'PCMusicStream.cpp']))
+        music_text = ce_build.patched_text(['PCMusicStream.cpp'])['PCMusicStream.cpp']
+        (source / 'PCMusicStream.cpp').write_text(music_text, encoding='latin-1')
+        worker = function(music_text, 'static int\tMusicStreamHandle(DWORD result)\n{')
         crt = ROOT / 'port/platform/common/crtfile.cpp'
         (source / 'crtfile.inc').write_text(re.sub(r'^#include[^\n]*\n', '', crt.read_text(), flags=re.M))
         receipt['pins']['crtfile'] = sha(crt)
-        baseline = (source / 'OggFileRead.cpp').read_text()
-        run(['patch', '--batch', '--fuzz=0', '-p1', '-d', source, '-i', ROOT / 'port/patches' / PATCH], 'patch-apply')
-        receipt['pins']['patch/' + PATCH] = sha(ROOT / 'port/patches' / PATCH)
-        fixed = (source / 'OggFileRead.cpp').read_text()
+        baseline = ce_build.patched_text(['OggFileRead.cpp'], skip=(BLOCK_ID,))['OggFileRead.cpp']
+        fixed = ce_build.patched_text(['OggFileRead.cpp'])['OggFileRead.cpp']
+        (source / 'OggFileRead.cpp').write_text(fixed, encoding='latin-1')
         assert baseline != fixed
         raw = out / 'authored.s16'
         with raw.open('wb') as f:

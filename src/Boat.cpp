@@ -143,7 +143,7 @@ BOOL CBoat::CanGoUnderWater()	// FUNCTION: 0x00415430
 //******************************************************************************************
 // Now and then, in the water, a small explosion at a random point about its hull: towards the ends, either side,
 // and never below the waterline.
-// STAND-IN (spelling, no code): the z offset's brackets keep it a value (README: parentheses are a value barrier): retail's
+// STAND-IN (operand-order): the z offset's brackets keep it a value (README: parentheses are a value barrier): retail's
 // order of the position's stores and its pop of ebx before the null test; without them the function is 21 bytes (2
 // instructions) off.
 void CBoat::Unknown96()	// FUNCTION: 0x00415450
@@ -156,7 +156,7 @@ void CBoat::Unknown96()	// FUNCTION: 0x00415450
 		float	x = (GAME.FloatRandom() * 0.25f + 0.75f) * GetBoundingBox()->mAxes.X;
 		float	sx = (GAME.FloatRandom() > 0.5f) ? x : -x;
 		float	y = GAME.FloatRandom() * GetBoundingBox()->mAxes.Y * 1.5f - GetBoundingBox()->mAxes.Y * 0.75f;
-		float	z = (GAME.FloatRandom() * GetBoundingBox()->mAxes.Z - GetBoundingBox()->mAxes.Z * 0.5f);	// STAND-IN (spelling, no code), see above
+		float	z = (GAME.FloatRandom() * GetBoundingBox()->mAxes.Z - GetBoundingBox()->mAxes.Z * 0.5f);	// STAND-IN (operand-order), see above
 		FVector	local = FVector(sx, y, z) + GetBoundingBox()->mOrigin;
 		init.mPos = mOrientation * local + mPos;
 

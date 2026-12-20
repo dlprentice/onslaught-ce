@@ -59,7 +59,7 @@ void CHLCollisionDetector::CheckCollision(CCSPersistentThing *other)	// FUNCTION
 	if (distanceSquared - radius * radius < 0.0)
 	{
 		if ((mThing->mCollisionFlags & 0x100) || (other->mCollisionFlags & 0x100))
-			if (!mThing->Unknown8(other) || !other->Unknown8(mThing))
+			if (!mThing->CanCollideWith(other) || !other->CanCollideWith(mThing))
 			{
 				mCheckingCollision = TRUE;
 				return;
@@ -72,7 +72,7 @@ void CHLCollisionDetector::CheckCollision(CCSPersistentThing *other)	// FUNCTION
 
 void CHLCollisionDetector::CheckCandidate(CCSPersistentThing *other)	// FUNCTION: 0x00480db0
 {
-	if (other && other != mThing && mThing->Unknown8(other) && other->Unknown8(mThing))
+	if (other && other != mThing && mThing->CanCollideWith(other) && other->CanCollideWith(mThing))
 	{
 		if (mCheckingCollision == TRUE)
 			LOG.AddMessage("WARNING: Unexpected collision check already done");
@@ -162,7 +162,7 @@ void CHLCollisionDetector::MovedSector(CSector &from, CSector &to)	// FUNCTION: 
 			for (SINT x = -1; x < 2; x++)
 				for (SINT y = -1; y < 2; y++)
 				{
-					// STAND-IN (review F 2026-10-15): the four const SINT references below; written plain, ProcessMapWhoCollisionSweep 00481060 loses its match.
+					// STAND-IN (inline-budget): the four const SINT references below; written plain, ProcessMapWhoCollisionSweep 00481060 loses its match.
 					const SINT &originX = newSector.GetX();
 					const SINT &originY = newSector.GetY();
 					const SINT &offsetY = y;

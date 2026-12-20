@@ -32,7 +32,7 @@ def main():
         (case / "ce_view_projection.h").write_text(content)
         exe = case / "checks"
         build = subprocess.run([compiler, "-std=c++17", "-Wall", "-Wextra", "-Werror", "-O2", "-I", str(case),
-                                str(root / "port/tools/ce_view_projection_tests.cpp"), "-o", str(exe)],
+                                str(root / "port/tools/tests/ce_view_projection_tests.cpp"), "-o", str(exe)],
                                capture_output=True, timeout=40)
         (case / "compile.private.log").write_bytes(build.stdout + build.stderr)
         run = subprocess.run([str(exe)], capture_output=True, timeout=15) if build.returncode == 0 else None

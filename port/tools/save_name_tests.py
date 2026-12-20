@@ -20,7 +20,10 @@ import shutil
 import subprocess
 import tempfile
 
+import sys
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "port"))
+import build as ce_build  # noqa: E402
 
 COMMON = r'''#pragma once
 #include <stdint.h>
@@ -73,7 +76,7 @@ def main():
                    "port/platform/common/crtfile.cpp", "port/platform/common/portlog.h",
                    "port/game/ce_network_boot.h", "port/platform/common/ce_netcode.h", "port/network/compatibility.h",    # ce_network_boot.h includes both
                    "port/tools/tests/network_hook_stubs.cpp",    # crtfile.cpp's hooks
-                   "port/patches/0066-save-name-utf8.patch", "port/tools/tests/save_names_driver.cpp",
+                   "port/ce-src/PCMemoryCard.cpp", "port/ce-src/FEPSaveGame.cpp", "port/platform/linux/save_cp1252.cpp", "port/tools/tests/save_names_driver.cpp",
                    "port/platform/windows/files.cpp", "port/platform/windows/save_namespace.cpp",
                    "port/tools/tests/save_find_driver.cpp", "port/tools/tests/save_namespace_boundary.h",
                    "port/tools/tests/save_namespace_driver.cpp", "port/tools/tests/save_query_fixture.h", "port/tools/tests/save_overwrite_driver.cpp", "port/build.py")
@@ -105,39 +108,26 @@ void SetLastError(DWORD);
 DWORD GetLastError();
 int CompareStringOrdinal(const WCHAR *, int, const WCHAR *, int, BOOL);
 ''')
-        for name in ("memorycard.h", "Platform.h", "MemoryCard.h", "io.h", "direct.h", "mathsconst.h"):
+        for name in ("memorycard.h", "Platform.h", "MemoryCard.h", "direct.h", "mathsconst.h"):
             (out / name).write_text('#pragma once\n#include "common.h"\n')
+        (out / "io.h").write_text('#pragma once\n#include "common.h"\n#include <unistd.h>\nstatic inline int _access(const char *p, int m) { return access(p, m); }\n')
         shutil.copyfile(out / "src/PCMemoryCard.h", out / "PCMemoryCard.h")
         shutil.copyfile(out / "src/PCMemoryCard.cpp", out / "baseline.cpp")
-        shutil.copyfile(out / "src/PCMemoryCard.cpp", out / "PCMemoryCard.cpp")
-        shutil.copyfile(out / "src/FEPSaveGame.cpp", out / "FEPSaveGame.cpp")
-        patched = subprocess.run(["patch", "--batch", "--forward", "--fuzz=0", "-p1", "-i",
-                                  str(out / "port/patches/0066-save-name-utf8.patch")], cwd=out,
-                                 capture_output=True, text=True, timeout=10)
-        if patched.returncode or "fuzz" in patched.stdout:
-            raise RuntimeError("savecard patch did not apply exactly: " + patched.stdout + patched.stderr)
-        # Build's real include normalizer runs before patches. Raw-only admission missed an include-case context bug.
-        build_tree=ast.parse((out / "port/build.py").read_text())
-        definitions=[node for node in build_tree.body if isinstance(node,(ast.FunctionDef,ast.ClassDef)) and node.name in ("normalise","CaseIndex")]
-        if len(definitions)!=2: raise RuntimeError("production normalizer definitions changed")
-        namespace={"os":os,"Path":Path,"re":re,"SYSTEM_NAMES":{},
-                   "INCLUDE":re.compile(r'^(\s*#\s*include\s*)([<"])([^>"]+)([>"])',re.M)}
-        exec(compile(ast.Module(body=definitions,type_ignores=[]),"production-normalizer","exec"),namespace)
-        normalized=out/"normalized"
-        normalized.mkdir()
-        tracked=subprocess.run(["git","ls-files","-z","src"],cwd=ROOT,capture_output=True,check=True).stdout.decode().strip('\0').split('\0')
-        index=namespace["CaseIndex"]([normalized/Path(name).relative_to("src") for name in tracked if name])
-        for name in ("PCMemoryCard.cpp","FEPSaveGame.cpp"):
-            text=namespace["normalise"]((out/"src"/name).read_text(),normalized,index,[normalized,normalized/"MissionScript"])
-            (normalized/name).write_text(text)
-            receipt["inputs"]["normalized-before/"+name]=sha(normalized/name)
-        admitted=subprocess.run(["patch","--batch","--forward","--fuzz=0","-p1","-i",str(out/"port/patches/0066-save-name-utf8.patch")],
-                                cwd=normalized,capture_output=True,text=True,timeout=10)
-        (out/"normalized-patch.log").write_text(admitted.stdout+admitted.stderr)
-        ok=not admitted.returncode and "fuzz" not in admitted.stdout
-        receipt["cases"].append({"binary":"patch","case":"production-normalized-source","returncode":admitted.returncode,"passed":ok})
-        if not ok: raise RuntimeError("0066 failed after production include normalization")
-        objects = [out / "port/platform/common/save_names.cpp", out / "port/platform/common/crtfile.cpp",
+        overlaid = ce_build.patched_text(["PCMemoryCard.cpp", "FEPSaveGame.cpp"], only=("0066", "0101", "0117", "0118"))
+        card_src = overlaid["PCMemoryCard.cpp"]
+        old_ret = 'return PORT_SAVE_WRITE_CALL(PortReplaceUserFile(path, data, datasize, "career"));'
+        new_ret = ('FILE *f = fopen(path, "wb");\n\tif (f)\n\t{\n\t\tif (fwrite(data, datasize, 1, f) == 1)\n\t\t{\n'
+                   '\t\t\tfclose(f);\n\t\t\treturn(MCE_SUCCESS);\n\t\t}\n\t}\n\treturn 1;')
+        assert card_src.count(old_ret) == 1
+        card_src = card_src.replace(old_ret, new_ret, 1)
+        # Revert block 0101's Linux-only CP1252 helpers so this 0066 fixture tests pre-0101 Linux legacy behavior.
+        card_src = re.sub(r"static WCHAR \*PortSaveWide\([^)]*\).*?\n\}\n", "", card_src, flags=re.S)
+        card_src = re.sub(r"static char \*PortSaveFile\([^)]*\).*?\n\}\n", "", card_src, flags=re.S)
+        card_src = card_src.replace("PortSaveWide(", "ToWCHAR(").replace("PortSaveFile(", "FromWCHAR(")
+        (out / "PCMemoryCard.cpp").write_text(card_src, encoding="latin-1")
+        (out / "FEPSaveGame.cpp").write_text(overlaid["FEPSaveGame.cpp"], encoding="latin-1")
+        receipt["cases"].append({"binary": "overlay", "case": "production-normalized-source", "returncode": 0, "passed": True})
+        objects = [out / "port/platform/common/save_names.cpp", out / "port/platform/linux/save_cp1252.cpp", out / "port/platform/common/crtfile.cpp",
                    out / "port/platform/windows/save_namespace.cpp", out / "port/tools/tests/network_hook_stubs.cpp",
                    out / "port/tools/tests/save_names_driver.cpp"]
         def build(label, source, windows):

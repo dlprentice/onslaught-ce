@@ -324,7 +324,7 @@ int CVBufTexture::GetVertexPtr(void **verts, int count)	// FUNCTION: 0x00500bb0
 
 // retail calls the two primitive counts out of line from Draw, DWATS, DrawIndexed and DrawNonIndexed
 // (00500ebf, 00500fff, 0050113f, 005011f7), where /Ob2 would inline them; only this pragma reproduces the calls.
-#pragma auto_inline(off)
+#pragma auto_inline(off) // STAND-IN (inline-budget): keeps primitive count getters out of line
 //******************************************************************************************
 int CVBufTexture::GetNumIndexedPrimitives()	// FUNCTION: 0x00500c50
 {

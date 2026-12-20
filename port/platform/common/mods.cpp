@@ -324,11 +324,8 @@ bool WorldFile(const std::string &key)
 	return true;
 }
 
-// data/resources/NNN_res_PC.aya (key is lowercase), NNN three digits in the multiplayer range: the second name a mod may
-// add, for a level the game has no archive for (the caller tests that: an archive the game has is replaced as any file
-// is). CResourceAccumulator::GetFileName builds this name for level NNN and ReadResources opens it; with no archive it
-// returns without loading anything, so a level with none has no textures, meshes or terrain.
-bool LevelArchiveName(const std::string &key, int *level)
+// data/resources/NNN_res_PC.aya (key is lowercase), NNN three digits 000..999: any level archive path.
+bool AnyLevelArchiveName(const std::string &key, int *level)
 {
 	static const char head[] = "data/resources/", tail[] = "_res_pc.aya";
 	const size_t h = sizeof head - 1, t = sizeof tail - 1;
@@ -341,6 +338,19 @@ bool LevelArchiveName(const std::string &key, int *level)
 			return false;
 		n = n * 10 + (key[h + i] - '0');
 	}
+	*level = n;
+	return true;
+}
+
+// data/resources/NNN_res_PC.aya (key is lowercase), NNN three digits in the multiplayer range: the second name a mod may
+// add, for a level the game has no archive for (a replaced level archive is also walked via AnyLevelArchiveName).
+// CResourceAccumulator::GetFileName builds this name for level NNN and ReadResources opens it; with no archive it
+// returns without loading anything, so a level with none has no textures, meshes or terrain.
+bool LevelArchiveName(const std::string &key, int *level)
+{
+	int n = 0;
+	if (!AnyLevelArchiveName(key, &n))
+		return false;
 	*level = n;
 	return n >= kArchiveFirst && n <= kArchiveLast;
 }
@@ -887,7 +897,7 @@ const char *CheckPacked(const unsigned char *d, size_t n, bool texture, std::vec
 		if (keep)
 		{
 			if (total > kMaxArchiveUnpacked)
-				return "an added level archive that unpacks to more than 32 MiB";
+				return "a level archive that unpacks to more than 32 MiB";
 			keep->insert(keep->end(), out.data(), out.data() + len);
 		}
 		pos += packed;
@@ -1403,7 +1413,7 @@ const char *CheckOneMesh(MeshCursor &c, unsigned &vertices, unsigned &indices, u
 // thing (CMeshRenderer::Render and CRTMesh::Render follow the next-in-chain pointer), and each part reads the modes of its own mesh, the one CMesh::Deserialize hands its reader, with the
 // index the thing's mode has in its render thing's mesh (CMesh::GetFrameIncrement), and no reader of a part's modes compares that index with its own mesh's mode count. So, as in every
 // shipped chain, every mesh of a chain has as many animation modes as the first, and the start and last of every mode of the chain are virtual frames of every part of the chain.
-const char *CheckInlineMesh(const unsigned char *stream, size_t n, unsigned firstId = 0)
+const char *CheckInlineMesh(const unsigned char *stream, size_t n, unsigned firstId = 0, bool allowRetailMeshIds = false)
 {
 	if (n > kMeshMaxBytes)
 		return "an inline mesh over 16 MiB";
@@ -1437,10 +1447,14 @@ const char *CheckInlineMesh(const unsigned char *stream, size_t n, unsigned firs
 			return "an inline mesh whose chained mesh has a reference name that is not all zero";
 		const unsigned id = Le32(reference + 300);
 		bool refused = id < 20000 || id > 29999;
+		if (allowRetailMeshIds)
+			refused = id > 29999;
 		for (unsigned i = 0; i < depth; i++)
 			refused = refused || ids[i] == id;
 		if (refused)
-			return "an inline mesh whose chained mesh has a runtime id outside 20000 to 29999 or one that another mesh of the chain has";
+			return allowRetailMeshIds
+				? "an inline mesh whose chained mesh has a runtime id outside 0 to 29999 or one that another mesh of the chain has"
+				: "an inline mesh whose chained mesh has a runtime id outside 20000 to 29999 or one that another mesh of the chain has";
 		if (Le32(reference + 304) || reference[308] > 1)
 			return "an inline mesh whose chained mesh has an optional word set or a kept flag that is not 0 or 1";
 		ids[depth] = id;
@@ -1448,9 +1462,10 @@ const char *CheckInlineMesh(const unsigned char *stream, size_t n, unsigned firs
 	}
 }
 
-// NULL when an added level archive's unpacked stream has, as its chunk headers declare it, the shape of the archives the
-// game ships; else the reason. The game's own archives are not walked (there is a shipped copy to trust); an added one has
-// none. This checks the declared structure, not the readers: CChunkReader::GetNext never skips to a chunk's declared end,
+// NULL when an added level archive's unpacked stream (or a replaced one's) has, as its chunk headers declare it, the shape of the archives the
+// game ships; else the reason. Both added and replaced level archives are walked; replaced retail archives pass
+// allowRetailMeshIds=true to permit retail inline-mesh runtime IDs outside 20000..29999 while keeping all structural
+// bounds enforced. This checks the declared structure, not the readers: CChunkReader::GetNext never skips to a chunk's declared end,
 // CWorld::Deserialize takes WRLD's sub-chunks by position and not by tag, and the readers below take fixed amounts whatever a
 // header says. LVLR, TARG and AYAD are read at fixed sizes. A TEXT is read as the DXTX and CTEX headers and the 344-byte record
 // (CDXTexture::Deserialize), then 12 bytes (a TFRM header and the level count) for each of the record's mNumFrames, whose array
@@ -1469,7 +1484,7 @@ const char *CheckInlineMesh(const unsigned char *stream, size_t n, unsigned firs
 // one WRLD of WDAT (8 bytes: -1 or a base level, and this level's number as the real world), a BSWD only when there is a base
 // world, and an RLWD, in that order and nothing else, each body of 2 bytes to 4 MiB and of a version CWorld::LoadWorld accepts
 // (43 to 50). What a world body, a texture record, a mesh or the terrain holds is not looked at here.
-const char *CheckLevelArchive(const std::vector<unsigned char> &raw, int level)
+const char *CheckLevelArchive(const std::vector<unsigned char> &raw, int level, bool allowRetailMeshIds = false)
 {
 	static const char *const tags[] = {"LVLR", "TARG", "AYAD", "TEXT", "MESH", "IMPS", "LNDS", "SURF", "ERES", "SSHD", "WRES"};
 	static const unsigned guard[5] = {344, 372, 316, 5084, 92};
@@ -1532,13 +1547,18 @@ const char *CheckLevelArchive(const std::vector<unsigned char> &raw, int level)
 					return "a level archive with more than one inline (unnamed) MESH chunk";
 				if (memchr(p + 16, 0, 300) != p + 16 || std::any_of(p + 16, p + 316, [](unsigned char c) { return c != 0; }))
 					return "a level archive inline MESH chunk whose reference name is not all zero";
-				if (Le32(p + 316) < 20000 || Le32(p + 316) > 29999 || Le32(p + 320) || p[324] > 1)
-					return "a level archive inline MESH chunk whose runtime id is outside 20000 to 29999, whose optional word is set, or whose kept flag is not 0 or 1";
-				if (const char *bad = CheckInlineMesh(p + 325, size - 325, Le32(p + 316)))
+				if (((!allowRetailMeshIds && Le32(p + 316) < 20000) || Le32(p + 316) > 29999) || Le32(p + 320) || p[324] > 1)
+					return allowRetailMeshIds
+						? "a level archive inline MESH chunk whose runtime id is outside 0 to 29999, whose optional word is set, or whose kept flag is not 0 or 1"
+						: "a level archive inline MESH chunk whose runtime id is outside 20000 to 29999, whose optional word is set, or whose kept flag is not 0 or 1";
+				if (const char *bad = allowRetailMeshIds
+						? CheckInlineMesh(p + 325, size - 325, Le32(p + 316), true)
+						: CheckInlineMesh(p + 325, size - 325, Le32(p + 316)))
 					return bad;
 			}
 #else
 			(void)inlineMeshes;
+			(void)allowRetailMeshIds;
 			(void)&CheckInlineMesh;
 #endif
 		}
@@ -1929,8 +1949,9 @@ const char *CheckEntry(const Mod *mod, const Entry &e, std::map<std::string, int
 	(*seen)[key] = 1;
 	const bool world = WorldFile(key);
 	const bool hasGameFile = PortGameHasFile(e.path.c_str());
-	int archiveLevel = 0;
+	int archiveLevel = 0, replacedLevel = 0;
 	const bool archive = !hasGameFile && LevelArchiveName(key, &archiveLevel);
+	const bool replacedArchive = hasGameFile && AnyLevelArchiveName(key, &replacedLevel);
 	gWhy = PORT_MOD_WHY_NOT_IN_GAME;
 	if (!world && !archive && !hasGameFile)
 		return (reason = "file " + e.path + ": the game has no such file (a mod can only replace the game's files, or add a "
@@ -1941,6 +1962,8 @@ const char *CheckEntry(const Mod *mod, const Entry &e, std::map<std::string, int
 		return (reason = "file " + e.path + ": a world file larger than 4 MiB").c_str();
 	if (archive && e.size > kMaxArchive)
 		return (reason = "file " + e.path + ": an added level archive larger than 8 MiB").c_str();
+	if (replacedArchive && e.size > kMaxArchive)
+		return (reason = "file " + e.path + ": a replaced level archive larger than 8 MiB").c_str();
 	File &f = *out;
 	f.key = key;
 	f.rel = e.path;
@@ -1983,10 +2006,13 @@ const char *CheckEntry(const Mod *mod, const Entry &e, std::map<std::string, int
 	if (EndsWith(key, ".aya"))
 	{
 		std::vector<unsigned char> unpacked;
-		if (const char *bad = CheckPacked(data.data(), data.size(), TexturePath(key), archive ? &unpacked : NULL))
+		if (const char *bad = CheckPacked(data.data(), data.size(), TexturePath(key), (archive || replacedArchive) ? &unpacked : NULL))
 			return (reason = "file " + e.path + ": " + bad).c_str();
 		if (archive)
 			if (const char *bad = CheckLevelArchive(unpacked, archiveLevel))
+				return (reason = "file " + e.path + ": " + bad).c_str();
+		if (replacedArchive)
+			if (const char *bad = CheckLevelArchive(unpacked, replacedLevel, true))
 				return (reason = "file " + e.path + ": " + bad).c_str();
 	}
 	return NULL;

@@ -158,7 +158,7 @@ static inline void SetIdentity(FMatrix &m)
 }
 
 //******************************************************************************************
-// STAND-IN (product rank keys and scheduler nodes): six of UpdateWheel's inline expansions go
+// STAND-IN (scheduling): six of UpdateWheel's inline expansions go
 // through file-local copies of maths.h's members, reached by static_cast, and one redundant bracket pair in the function's
 // text keeps their accounting. What the copies change:
 // - (double) conversions on single factors: the body's ground point (FBuggyGround: row 0 X, row 2 X and Z), the Axle's
@@ -185,7 +185,7 @@ static inline void SetIdentity(FMatrix &m)
 //   loop's rows are bracketed three times over as a whole: the wheel block's and the loop body's region cuts then fall
 //   where retail's do (the wheel orientation's last argument push after its second product, 00493de9; the four copies
 //   of the loop's result into v in the region of the distance's call, 00493bd1..00493bee). The redundant bracket pair
-//   on the Axle loop's distance, `fabsf(((MAP.Collide(v) - v.Z)))` (STAND-IN, labelled in place), restores the CSE
+//   on the Axle loop's distance, `fabsf(((MAP.Collide(v) - v.Z)))` (STAND-IN (control-flow), labelled in place), restores the CSE
 //   numbering after them.
 // FP ledger (commutation-insensitive, against main): all 62 of retail's trees, none of main's 53 lost;
 // the forwarding ledger agrees, and every x87 expression is retail's in operand order too. Retail's orders come from
@@ -247,7 +247,7 @@ struct FBuggyWheelOri : public FMatrix
 	}
 };
 
-// STAND-IN (scheduler node): the wheel's spin angle goes through a file-local copy of math.h's
+// STAND-IN (scheduling): the wheel's spin angle goes through a file-local copy of math.h's
 // atanf without that body's redundant outer brackets. math.h's `return ((float)atan((double)_X));` adds one no-code
 // scheduler node (as its cosf does; maths.h's MakeRotationF note), and the spin sits in the wheel block's fourth
 // 81-node region: one node fewer ends that region after the push of spin's address instead of before it, so the copy
@@ -289,7 +289,7 @@ static inline float BuggyAtanf(float x) { return (float)atan((double)x); }
 // divides in double, rolled.Y converted over fabsf's result: retail loads rolled.Y before the fabs and swaps the stack
 // twice before the division (00493f79..00493f88), which `(double)rolled.Y / fabsf(axle.Z)` reproduces (fabs in double
 // and a float conversion of the quotient do not). The key frame floors through floorf and the spin's angle comes from
-// atanf (through its bracket-free copy, STAND-IN above), the float functions Stuart uses; the Axle loop's distance goes
+// atanf (through its bracket-free copy, STAND-IN (control-flow) above), the float functions Stuart uses; the Axle loop's distance goes
 // through fabsf. The tail indexes the part arrays by part->mPartNumber at each use, as retail re-reads it
 // (004941c0..00494258).
 // The loop's sum is written product first (`world * v + origin`): with the ids that follow, origin's components are
@@ -305,7 +305,7 @@ static inline float BuggyAtanf(float x) { return (float)atan((double)x); }
 // reference is one more front-end symbol, which moves every later symbol id and with them the stand-ins' rank keys;
 // the two wheel-base searches share one function-scope `base` (one symbol fewer), which restores them (with two block
 // locals: the ground point's rows 0 and 2, the world product's C10 and the loop's X products differ, 28 instructions).
-// Budget: the operator copies (STAND-IN, above) spend more than maths.h's operators, so three single statements are
+// Budget: the operator copies (STAND-IN (operand-order), above) spend more than maths.h's operators, so three single statements are
 // braced (Init's call, the anim key's frame and the children's call; no code, 2 own size each). With them the wheel's
 // first operator- has 192 (retail's window 189..203), the inverse is denied and the tail's first `+=` is expanded, as
 // in retail. Matched: every instruction, register and slot is retail's.
@@ -384,7 +384,7 @@ void CMCBuggy::UpdateWheel(FVector pos, FMatrix ori, CMeshPart *part, SINT wheel
 			{
 				v = mWheelOffsets[(wheel - 1) * mNumFrames + i];
 				v = static_cast<const FBuggyLoop &>(world) * v + origin;
-				float	d = fabsf(((MAP.Collide(v) - v.Z)));	// STAND-IN (brackets; see the operator copies' note)
+				float	d = fabsf(((MAP.Collide(v) - v.Z)));	// STAND-IN (operand-order)
 				if ((best_dist == 0) || (d < best_dist))
 				{
 					best_dist = d;
@@ -413,7 +413,7 @@ void CMCBuggy::UpdateWheel(FVector pos, FMatrix ori, CMeshPart *part, SINT wheel
 		FVector	rolled = wp - mWheelPos[wheel - 1];
 		mWheelPos[wheel - 1] = wp;
 		rolled = wo.Inverse() * rolled;
-		mWheelSpin[wheel - 1] += BuggyAtanf((double)rolled.Y / fabsf(axle.Z));	// STAND-IN (atanf's copy, above)
+		mWheelSpin[wheel - 1] += BuggyAtanf((double)rolled.Y / fabsf(axle.Z));	// STAND-IN (operand-order)
 
 		FMatrix	spin;
 		spin.MakeRotationF(0, mWheelSpin[wheel - 1], 0);

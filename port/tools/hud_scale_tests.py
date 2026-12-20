@@ -173,24 +173,11 @@ def main():
         out = Path(directory)
         mirror = out / "src"
         mirror.mkdir()
-        build.SYSTEM_NAMES.update(build.system_header_names())
-        targets = [out / path.relative_to(ROOT) for path in build.tracked_sources()]
-        index = build.CaseIndex(targets)
-        for name in NAMES:
-            source = (ROOT / "src" / name).read_bytes().decode("latin-1")
-            normalized = build.normalise(source, mirror, index, [mirror, mirror / "MissionScript"])
-            (mirror / name).write_bytes(normalized.encode("latin-1"))
-        for patch in sorted((ROOT / "port/patches").glob("*.patch")):
-            for section in re.split(r"(?=^--- a/)", patch.read_text(), flags=re.M):
-                match = re.match(r"--- a/([^\n]+)\n\+\+\+ b/([^\n]+)\n", section)
-                if not match or match.group(1) not in NAMES:
-                    continue
-                applied = subprocess.run(["patch", "--batch", "--forward", "--fuzz=0", "-p1", "-d", str(mirror)],
-                                         input=section, text=True, capture_output=True, timeout=10)
-                if applied.returncode or "fuzz" in applied.stdout:
-                    raise RuntimeError(patch.name + ": " + applied.stdout + applied.stderr)
-        # patch 0190's files as patched, both arms of each CE_NETWORK_OFF conditional still in them (structure_problems takes each view)
-        texts = {name: (mirror / name).read_bytes().decode("latin-1") for name in ("Hud.cpp", "MessageLog.cpp", "LevelBriefingLog.cpp")}
+        all_texts = build.patched_text(NAMES)
+        for name, text in all_texts.items():
+            (mirror / name).write_bytes(text.encode("latin-1"))
+        # block 0190's files as overlaid, both arms of each CE_NETWORK_OFF conditional still in them (structure_problems takes each view)
+        texts = {name: all_texts[name] for name in ("Hud.cpp", "MessageLog.cpp", "LevelBriefingLog.cpp")}
         for name in NAMES:      # the text a build with the network sees: its CE_NETWORK_OFF conditionals resolved (build.network_view)
             (mirror / name).write_bytes(build.network_view((mirror / name).read_bytes().decode("latin-1")).encode("latin-1"))
         font = (mirror / "Font.cpp").read_text()
@@ -234,7 +221,7 @@ def main():
         (out / "compass_projection.inc").write_text(compass[start:end] + "\n")
         def compile_driver(gate, binary):
             command = ["g++", "-std=c++17", "-O2", "-Wall", "-Wextra", "-Werror", "-I" + str(out),
-                       "-I" + str(ROOT / "port/include"), str(ROOT / "port/tools/hud_scale_driver.cpp"),
+                       "-I" + str(ROOT / "port/include"), str(ROOT / "port/tools/tests/hud_scale_driver.cpp"),
                        str(gate), "-o", str(binary)]
             subprocess.run(command, check=True, timeout=30)
 

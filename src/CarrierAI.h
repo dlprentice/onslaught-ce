@@ -10,7 +10,7 @@ class CCarrierAI : public CUnitAI
 {
 public:
 	CCarrierAI(CUnit *unit, CInitThing *init) : CUnitAI(unit, init) {}
-	virtual void	Unknown12();					// 12 (00421db0)
+	virtual void	FlyToWaypoint();					// 12 (00421db0)
 };
 
 #endif

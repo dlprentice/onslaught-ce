@@ -28,7 +28,7 @@
 // SetPos then expands the first CFoR::SetCurrentPos and calls the second, as retail does; the volumetric arm's sites
 // follow it in the inliner's source order); GetRenderThing() is called twice (no `rt` local, a named variable took a
 // different register); each sound is tested inside its case.
-// STAND-INS (shape / instructions / bytes when written plainly): the splash offset's three products are named floats
+// STAND-IN (operand-order): (shape / instructions / bytes when written plainly): the splash offset's three products are named floats
 // with bracketed initialisers (the DiveBomberGuide form: each adds an IL node, which moves the two mBehaviour loads into
 // retail's latency slots; without the brackets 30/30/82, and `pos += FVector(d * ..., ...)` directly is 30/30/82 too), and
 // the splash block takes its own orientation reference `o` although `ori` names the same matrix (reusing `ori`:

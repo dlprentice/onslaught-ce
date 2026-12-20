@@ -824,7 +824,7 @@ bool DiagnosticMousePair(const char *text, unsigned button, unsigned pressed)
 		while (cursor[length] && cursor[length] != ',' && length < 128 && bytes + length < 16384) ++length;
 		if (!length || length == 128 || bytes + length == 16384) return false;
 		unsigned present = 0, a = 0, b = 0;
-		int x = 0, y = 0, end = -1;
+		int end = -1;
 		float fx = 0, fy = 0;
 		char edge = 0;
 		if (cursor[0] == 'b' || cursor[0] == 'm')

@@ -4201,9 +4201,9 @@ bool CePs2ImportRun(const char *source_path, const char *game_dir, const char *u
 		*enabled_out = 0;
 #ifdef _WIN32
 	const char *owner = PortModLevelOwner(kTargetLevel);
-	const bool modLoaded = (owner && strcmp(owner, kModId) == 0);
+	bool modLoaded = (owner && strcmp(owner, kModId) == 0);
 #else
-	const bool modLoaded = false;
+	bool modLoaded = false;
 #endif
 	char localErr[256] = "";
 	if (!RunCorePipeline(source_path, game_dir, user_dir, nullptr, modLoaded, [](const char *) {}, localErr, sizeof(localErr)))
@@ -4242,9 +4242,9 @@ bool CePs2ImportStart(const char *source_path, const char *game_dir, const char 
 	const std::string udir = user_dir ? user_dir : "";
 #ifdef _WIN32
 	const char *owner = PortModLevelOwner(kTargetLevel);
-	const bool modLoaded = (owner && strcmp(owner, kModId) == 0);
+	bool modLoaded = (owner && strcmp(owner, kModId) == 0);
 #else
-	const bool modLoaded = false;
+	bool modLoaded = false;
 #endif
 
 	std::lock_guard<std::mutex> hold(w.lock);

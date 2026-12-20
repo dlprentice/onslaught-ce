@@ -103,8 +103,8 @@ public:
 	virtual CMESH	*GetRTMesh() { return NULL; }				// 9
 	virtual CMESH	*Unknown10() { return NULL; }								// 10: a mesh (CBuilding::StartDieProcess 00417d6e; CRTMesh's returns NULL)
 	virtual void	CreatePolyBuckets();						// 11
-	virtual void	Unknown12();								// 12
-	virtual void	Unknown13();								// 13
+	virtual void	Activate();								// 12
+	virtual void	Reset();								// 13
 	virtual float	GetFrameIncrement(EAnimMode am, int* realindex) { return 0; }	// 14 (inline: RTCutscene.obj emits it, 004dbd40)
 	virtual BOOL	Unknown15() { return TRUE; }								// 15
 	virtual BOOL	Unknown16() { return TRUE; }								// 16

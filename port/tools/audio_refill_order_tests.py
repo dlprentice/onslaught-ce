@@ -13,9 +13,12 @@ from pathlib import Path
 import re
 import resource
 import subprocess
+import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "port"))
+import build as ce_build  # noqa: E402
 PATCH = "0132-ce-music-refill-order-diagnostics.patch"
 
 
@@ -60,20 +63,14 @@ def main():
         for variant in variants:
             folder = out / variant
             folder.mkdir()
+            music_text = ce_build.patched_text(["PCMusicStream.cpp"])["PCMusicStream.cpp"]
+            receipt["overlays"] = ce_build.overlay_file_sha256(["PCMusicStream.cpp"])
+            if variant == "predecessor":
+                music_text = replace_one(music_text, "\t\t\t\t\tPortRefillOrder(offset);\n", "", "predecessor-order")
+                music_text = re.sub(r"\bPortSessionObserve(?:Max)?\([^;]*\);", "(void)0;", music_text)
             music = folder / "PCMusicStream.cpp"
-            music.write_bytes((ROOT / "src/PCMusicStream.cpp").read_bytes())
-            for patch in sorted((ROOT / "port/patches").glob("*.patch")):
-                if variant == "predecessor" and patch.name in (PATCH, "0187-audio-observation-counters.patch"):
-                    continue
-                sections = [s for s in re.split(r"(?=^--- a/)", patch.read_text(), flags=re.M)
-                            if s.startswith("--- a/PCMusicStream.cpp\n")]
-                if sections:
-                    receipt["patches"][patch.name] = sha(patch)
-                    applied = subprocess.run(["patch", "--batch", "--fuzz=0", "-p1"], cwd=folder,
-                                             input="".join(sections), capture_output=True, text=True, timeout=10)
-                    if applied.returncode:
-                        raise RuntimeError("music patch failed: " + applied.stdout + applied.stderr)
-            code = re.sub(r"^#include[^\n]*\n", "", music.read_text(), flags=re.M)
+            music.write_text(music_text, encoding="latin-1")
+            code = re.sub(r"^#include[^\n]*\n", "", music_text, flags=re.M)
             observe = "\t\t\t\t\tPortRefillOrder(offset);\n"
             if variant == "no-observation":
                 code = replace_one(code, observe, "", variant)

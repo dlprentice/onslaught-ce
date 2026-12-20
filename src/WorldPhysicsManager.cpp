@@ -2,7 +2,7 @@
 // copy. The allocations' __LINE__ values are the retail ones; the #line directives place them, because the retail
 // file's layout is unknown.
 #include "common.h"
-class CHazard;class CFeature;class CExplosion;class CGillMHead;class CComponent;class CTentacle;class CMissile;class CRelaxedSquad;class CAirUnit;class CBigAirUnit;class CGroundUnit;class CCannon;class CHiveBoss;class CGroundVehicle;class CGroundAttackAircraft;class CThunderHead;class CFenrir;class CBoat;class CMech;class CDropship;class CSentinel;class CSubmarine;class CPod;class CPlane;class CCarrier;class CInfantryUnit;class CWarspite;class CCarver;class CGillM;class CMine;class CDiveBomber;class CBomber;class CSimpleBuilding;class CWarspiteDome;class CBuilding;	// STAND-IN (end-stage RTTI order): retail's ??_R4 order implies these type records were created in this order (an unidentified header mention); found by an RTTI-order search
+class CHazard;class CFeature;class CExplosion;class CGillMHead;class CComponent;class CTentacle;class CMissile;class CRelaxedSquad;class CAirUnit;class CBigAirUnit;class CGroundUnit;class CCannon;class CHiveBoss;class CGroundVehicle;class CGroundAttackAircraft;class CThunderHead;class CFenrir;class CBoat;class CMech;class CDropship;class CSentinel;class CSubmarine;class CPod;class CPlane;class CCarrier;class CInfantryUnit;class CWarspite;class CCarver;class CGillM;class CMine;class CDiveBomber;class CBomber;class CSimpleBuilding;class CWarspiteDome;class CBuilding;	// STAND-IN (rtti-order): retail's ??_R4 order implies these type records were created in this order (an unidentified header mention); found by an RTTI-order search
 #include "SpawnerThng.h"
 #include "weapon.h"
 #include "WorldPhysicsManager.h"
@@ -770,7 +770,7 @@ void CUnitData::Resolve()	// FUNCTION: 0x00511db0
 // FUNCTION: 0x00551fd0 ??0?$CActiveReader@VCUnit@@@@QAE@XZ
 
 //******************************************************************************************
-// STAND-IN (layout): the spawned classes' default answers, defined inline HERE rather than in their class bodies.
+// STAND-IN (control-flow): the spawned classes' default answers, defined inline HERE rather than in their class bodies.
 // Retail links them as INLINE functions: VC6's /OPT:ICF folds inline and out-of-line functions separately, and retail
 // keeps each small body once per class (stage-3 link research, link order notes 3b/3c), so these names sit at
 // the inline survivors 0x004014a0, 0x004014c0, 0x00405930, 0x004059c0, 0x004bfc60 and 0x004de700. An inline virtual is

@@ -1305,8 +1305,8 @@ static int PreparePlay(void) {
 			return st.phase == CE_NET_ACTIVE;
 		}, kStartMs, connect_why)) return 0;
 	L.connection_established = true;
-    if (L.campaign && ce_network_campaign_begin(&L.campaign_state, L.campaign_identity) != CE_CAMPAIGN_ACCEPTED)
-        return Fail("The campaign lifecycle could not begin.");
+	if (L.campaign && ce_network_campaign_begin(&L.campaign_state, L.campaign_identity) != CE_CAMPAIGN_ACCEPTED)
+		return Fail("The campaign lifecycle could not begin.");
 
 	{ volatile uint8_t *secret = L.config.secret; for (unsigned i = 0; i < sizeof L.config.secret; ++i) secret[i] = 0; }
 	if (!SendReady()) return 0;

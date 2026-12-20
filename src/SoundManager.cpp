@@ -323,7 +323,7 @@ bool allowed_to_load_sample = false;
 // The PC build restructures Stuart's early returns into nested tests with one return NULL at the end: every failure
 // shares that epilogue (004e0a85), and the reload path goes back to the load (004e0a7a). Retail's callers call it out
 // of line (PlayEffect 004e1940, PlayNamedSample 004e0a90, 004e0040) where this form would be inlined, so
-// auto_inline(off) stands in for whatever kept it out.
+// STAND-IN (inline-budget): auto_inline(off) keeps GetSample out of line.
 #pragma auto_inline(off)
 CSample	*CSoundManager::GetSample(char *sample_name,BOOL music,bool reload)	// FUNCTION: 0x004e0a00
 {

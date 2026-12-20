@@ -42,7 +42,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 PORT = ROOT / "port"
 GAME = PORT / "game"
-PATCH_0378 = PORT / "patches/0378-ce-living-sandbox.patch"
+sys.path.insert(0, str(PORT))
+import build as ce_build  # noqa: E402
+BLOCK_0378 = "0378"
 
 CXX = shutil.which("g++") or shutil.which("clang++") or "c++"
 
@@ -1382,7 +1384,7 @@ class LivingSandboxTests(unittest.TestCase):
                     self.assertNotEqual(rc, 0, f"mutant {label} survived:\n{out}")
 
     def test_patch_0378_ownership_and_guards(self):
-        text = PATCH_0378.read_text(encoding="utf-8")
+        text = ce_build.overlay_diff_text(BLOCK_0378)
         files = re.findall(r"^--- a/(.+)$", text, re.M)
         allowed = {
             "game.cpp", "FrontEnd.cpp",
@@ -1394,22 +1396,10 @@ class LivingSandboxTests(unittest.TestCase):
         # Walk the exact repo patch queue (via patch_shape_tests) for all 7 owned
         # target files and prove ZERO Living Sandbox / Sandbox / EventManager hook
         # symbols survive when CE_VERSION is undefined.
-        sys.path.insert(0, str(PORT / "tools"))
-        import patch_shape_tests as pst  # noqa: E402
-        queue = [(p.name, p.read_text(encoding="latin-1")) for p in sorted((PORT / "patches").glob("*.patch"))]
-        sources = pst.Sources()
-        starts = {}
-
-        def start_of(name):
-            if name not in starts:
-                starts[name] = [(label, sources.text(path, name), skipped) for label, path, skipped in pst.forms(name)]
-            return starts[name]
-
-        findings, _, texts, _ = pst.walk(queue, start_of, names=sorted(allowed))
-        self.assertEqual(findings, [], f"patch queue walk findings: {findings}")
+        overlaid = ce_build.patched_text(sorted(allowed))
         hook_re = re.compile(r"PortCeLivingSandbox|PortCeSandbox|PortCeEventManager")
         found_guarded = 0
-        for (fname, _label), patched_text in sorted(texts.items()):
+        for fname, patched_text in sorted(overlaid.items()):
             stack = []  # list of [is_ce_guard, in_else]
             for lineno, line in enumerate(patched_text.splitlines(), 1):
                 s = line.strip()

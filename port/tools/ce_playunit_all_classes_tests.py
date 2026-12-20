@@ -24,7 +24,9 @@ CAMERA_H = ROOT / "port/game/ce_playunit_camera.h"
 CMD_HUD_H = ROOT / "port/game/ce_cmd_hud.h"
 PLAYUNIT_CPP = ROOT / "port/game/ce_playunit.cpp"
 PLAYUNIT_HUD_CPP = ROOT / "port/game/ce_playunit_hud.cpp"
-PATCH_0358 = ROOT / "port/patches/0358-ce-playunit-class-hooks.patch"
+sys.path.insert(0, str(ROOT / "port"))
+import build as ce_build  # noqa: E402
+BLOCK_0358 = "0358"
 
 DRIVER = r'''// SPDX-License-Identifier: GPL-3.0-only
 #include "ce_playunit_rules.h"
@@ -992,8 +994,10 @@ MUTANTS = (
 def check_source_invariants() -> list[str]:
     errors: list[str] = []
     hud = PLAYUNIT_HUD_CPP.read_text()
-    cpp = PLAYUNIT_CPP.read_text()
-    p0358 = PATCH_0358.read_text()
+    cpp = "\n".join((ROOT / "port/game" / n).read_text() for n in (
+        "ce_playunit.cpp", "ce_playunit_camera.cpp", "ce_playunit_drive.cpp",
+        "ce_playunit_weapons.cpp", "ce_playunit_render.cpp"))
+    p0358 = ce_build.overlay_blocks_text(BLOCK_0358)
 
     if "WCHAR piece[kCePlayUnitPromptMaxPieces][2][kChars];" not in hud or "pieces < kCePlayUnitPromptMaxPieces" not in hud:
         errors.append("ce_playunit_hud.cpp Prompt() must size piece[] via kCePlayUnitPromptMaxPieces (>= 6)")
@@ -1088,7 +1092,9 @@ def check_source_invariants() -> list[str]:
     if "tel.barrelPipperValid" not in hud:
         errors.append("ce_playunit_hud.cpp missing world-space barrel-true pipper drawing")
 
-    cannon_hunk = p0358[p0358.index("void CCannon::Move()"):p0358.index("--- a/Component.cpp")]
+    cannon_src = ce_build.patched_text(["Cannon.cpp"])["Cannon.cpp"]
+    cannon_start = cannon_src.index("void CCannon::Move()")
+    cannon_hunk = cannon_src[cannon_start:cannon_src.index("\n}\n", cannon_start)]
     if "if (anim != AM_INVALID)" not in cannon_hunk:
         errors.append("0358 CCannon::Move must guard GetAnimModeByName(\"Activate\") against AM_INVALID")
 

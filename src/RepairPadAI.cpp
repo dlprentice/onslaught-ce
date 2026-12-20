@@ -13,7 +13,7 @@
 
 //******************************************************************************************
 // A battle engine within 3 across and up to 5 below the pad.
-CUnit *CRepairPadAI::Unknown11()	// FUNCTION: 0x004d6d10
+CUnit *CRepairPadAI::ChooseTarget()	// FUNCTION: 0x004d6d10
 {
 	mTarget = NULL;
 	mCanFireAtTarget = 0;

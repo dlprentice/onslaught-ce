@@ -167,7 +167,7 @@ FVector2	BL_MESH_SIZE(BL_MESH_MAX.X - BL_MESH_MIN.X, BL_MESH_MAX.Y - BL_MESH_MIN
 // variable each. As separate mn/mx variables the maximum (weight 3) sorts ahead of the sum temporary in the packer's list
 // and takes half's slot (7 of retail's 10 frame classes, 268 bytes off); as lo (weight 6) and hi (weight 5) they come
 // first and start the classes retail has, the sum temporary joins row and half, and the normal joins hi.
-// STAND-IN (spelling, no code): the upper X bound is built as BuildMesh builds it, `hi.X = size; hi.X += centre.X;`, which
+// STAND-IN (operand-order): the upper X bound is built as BuildMesh builds it, `hi.X = size; hi.X += centre.X;`, which
 // makes retail's `fld st(0); fadd`; `hi.X = centre.X + size` is 5 bytes off.
 void	CDXBattleLine::UpdateHeightmap()	// FUNCTION: 0x0053a390
 {
@@ -192,7 +192,7 @@ void	CDXBattleLine::UpdateHeightmap()	// FUNCTION: 0x0053a390
 	size *= 1.21f;
 	UBYTE		*row = (UBYTE *)lr.pBits;
 	lo.X = centre.X - size;
-	hi.X = size;		// STAND-IN (spelling, no code), see above
+	hi.X = size;		// STAND-IN (operand-order), see above
 	hi.X += centre.X;
 	lo.Y = centre.Y - size;
 	hi.Y = centre.Y + size;
@@ -235,7 +235,7 @@ void	CDXBattleLine::UpdateHeightmap()	// FUNCTION: 0x0053a390
 }
 
 //******************************************************************************************
-// Three STAND-INs (spelling, no code), each measured against the plain form (bytes off retail):
+// Three stand-ins (spelling, no code), each measured against the plain form (bytes off retail):
 // - `hi.X = size; hi.X += centre.X;` makes the bound retail's `fld st(0); fadd` (adding centre.X to a copy of size);
 //   `centre.X + size`, `size + centre.X` and bracketed forms all load centre.X first (5 bytes).
 // - The influence point `p` is declared with lo and hi: retail gives hi.X half's dead frame slot, which a point declared
@@ -257,9 +257,9 @@ void	CDXBattleLine::BuildMesh()	// FUNCTION: 0x0053a5e0
 	if (size < half.Y)
 		size = half.Y;
 	size *= 1.21f;
-	FVector2	lo, hi, p;	// STAND-IN (spelling, no code): p is declared here, see above
+	FVector2	lo, hi, p;	// STAND-IN (operand-order): p is declared here, see above
 	lo.X = centre.X - size;
-	hi.X = size;		// STAND-IN (spelling, no code), see above
+	hi.X = size;		// STAND-IN (operand-order), see above
 	hi.X += centre.X;
 	lo.Y = centre.Y - size;
 	hi.Y = centre.Y + size;
@@ -286,7 +286,7 @@ void	CDXBattleLine::BuildMesh()	// FUNCTION: 0x0053a5e0
 	}
 	mTriangulate->Relax();
 
-	SINT		tris = mTriangulate->mNumTris;	// STAND-IN (spelling, no code), see above
+	SINT		tris = mTriangulate->mNumTris;	// STAND-IN (operand-order), see above
 	mNumTriangles = tris;
 	SINT		verts = mTriangulate->mNumVerts;
 	mNumPoints = verts;

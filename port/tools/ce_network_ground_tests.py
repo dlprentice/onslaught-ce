@@ -19,7 +19,9 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 PORT = ROOT / "port"
-PATCH = PORT / "patches/0232-network-coop-ground-blend.patch"
+sys.path.insert(0, str(PORT))
+import build as ce_build  # noqa: E402
+BLOCK_ID = "0232"
 LOW, HIGH = -40, 36
 LIGHT_LOW, LIGHT_HIGH = 28, 33
 
@@ -159,10 +161,10 @@ def check_output(out):
 
 
 def check_patch():
-    text = PATCH.read_text(encoding="latin-1")
+    text = ce_build.overlay_diff_text(BLOCK_ID)
     files = re.findall(r"^--- a/(\S+)$", text, flags=re.M)
-    if files != ["Map.cpp", "DXWater.cpp"]:
-        raise AssertionError(f"patch 0232 must change Map.cpp and DXWater.cpp only, not {files}")
+    if sorted(files) != ["DXWater.cpp", "Map.cpp"]:
+        raise AssertionError(f"block 0232 must change Map.cpp and DXWater.cpp only, not {files}")
     added = [l[1:] for l in text.splitlines() if l.startswith("+") and not l.startswith("+++")]
     depth, calls, hides = 0, 0, 0
     for line in added:
@@ -176,12 +178,13 @@ def check_patch():
         hides += line.strip() == "wlevel += CeGroundWaterDrop();"
     if depth or calls != 1 or hides != 1:
         raise AssertionError("patch 0232 must add one guarded rewrite and one guarded water test")
-    hunk = re.search(r"^ \tMIXERMAP\.Init\(c\);\n\+#ifndef CE_NETWORK_OFF\n(\+\t//.*\n)*\+\tCeGroundSetApplied\(CeGroundEligible\(CE_LockstepSharing\(\), "
-                     r"CE_LockstepLevel\(\), mHeightData\) &&\n\+\t\tCeGroundRewrite\(", text, flags=re.M)
+    overlaid = ce_build.patched_text(["Map.cpp", "DXWater.cpp"])
+    hunk = re.search(r"^\tMIXERMAP\.Init\(c\);\n#ifndef CE_NETWORK_OFF\n(\t//.*\n)*\tCeGroundSetApplied\(CeGroundEligible\(CE_LockstepSharing\(\), "
+                     r"CE_LockstepLevel\(\), mHeightData\) &&\n\t\tCeGroundRewrite\(", overlaid["Map.cpp"], flags=re.M)
     if not hunk:
         raise AssertionError("the rewrite must follow MIXERMAP.Init, be gated by the session, the level and the heights, and set the water flag")
-    water = re.search(r"^ void CDXWater::Render\(float wlevel\)\t// FUNCTION: 0x0055b6c0\n \{\n\+#ifndef CE_NETWORK_OFF\n(\+\t//.*\n)*"
-                      r"\+\twlevel \+= CeGroundWaterDrop\(\);\n\+#endif\n", text, flags=re.M)
+    water = re.search(r"^void CDXWater::Render\(float wlevel\)\t// FUNCTION: 0x0055b6c0\n\{\n#ifndef CE_NETWORK_OFF\n(\t//.*\n)*"
+                      r"\twlevel \+= CeGroundWaterDrop\(\);\n#endif\n", overlaid["DXWater.cpp"], flags=re.M)
     if not water:
         raise AssertionError("the water test must open CDXWater::Render and lower the plane before it draws anything")
     if "0232-network-coop-ground-blend.patch" not in (PORT / "network/PATCHES.txt").read_text().split():

@@ -3,9 +3,9 @@
 from pathlib import Path
 import hashlib,json,os,re,shutil,subprocess,tempfile
 from ce_cmdunit_consumer_tests import function
-ROOT=Path(__file__).resolve().parents[2];SOURCE=ROOT/'port/game/ce_cmdmap.cpp';DRIVER=ROOT/'port/tools/tests/ce_cmdunit_pointer_driver.cpp'
+ROOT=Path(__file__).resolve().parents[2];SOURCE=ROOT/'port/game/ce_cmdmap_orders.cpp';CORE=ROOT/'port/game/ce_cmdmap.cpp';DRIVER=ROOT/'port/tools/tests/ce_cmdunit_pointer_driver.cpp'
 def main():
-    parent=ROOT/'local-data/ce-cmdunit-pointer-tests';parent.mkdir(parents=True,exist_ok=True);out=Path(tempfile.mkdtemp(prefix='run-',dir=parent));source=SOURCE.read_text()
+    parent=ROOT/'local-data/ce-cmdunit-pointer-tests';parent.mkdir(parents=True,exist_ok=True);out=Path(tempfile.mkdtemp(prefix='run-',dir=parent));source=SOURCE.read_text()+'\n'+CORE.read_text()
     dispatch='\n'.join(function(source,n) for n in ['UnitRequestHas','UnitWholeSquad'])+'\nstruct UnitTakeContext { const char* reason; };\n'+'\n'.join(function(source,n) for n in ['UnitCanTake','UnitTake','UnitFocusPosition','DispatchUnitRequest'])
     pointer='\n'.join(function(source,n) for n in ['UnitPanelAt','DrainUnitRequest','UnitTargetAt','ResetStrategicGesture','UnitPointerSeed','UnitPointerObserve','StrategicPointer'])
     changes={

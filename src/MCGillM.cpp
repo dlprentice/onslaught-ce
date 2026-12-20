@@ -12,13 +12,13 @@
 // FUNCTION: 0x004962d0 init:ID_FMATRIX
 
 //*********************************************************************************
-float	CMCGillM::Unknown11()	// FUNCTION: 0x004963a0
+float	CMCGillM::GetBodyPitch()	// FUNCTION: 0x004963a0
 {
 	return ((CGillM *)mThing)->GetGroundPitch();
 }
 
 //*********************************************************************************
-float	CMCGillM::Unknown12()	// FUNCTION: 0x004963c0
+float	CMCGillM::GetBodyRoll()	// FUNCTION: 0x004963c0
 {
 	return ((CGillM *)mThing)->GetGroundRoll();
 }
@@ -28,7 +28,7 @@ float	CMCGillM::Unknown12()	// FUNCTION: 0x004963c0
 // linker folds it into that one (/OPT:ICF).
 
 // FUNCTION: 0x004f4820
-SINT CMCGillM::Unknown13()
+SINT CMCGillM::GetStepPhaseLimit()
 {
 	return 180;
 }

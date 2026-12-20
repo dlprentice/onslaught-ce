@@ -11,7 +11,7 @@
 // FUNCTION: 0x00415ac0 init:ID_FMATRIX
 
 //******************************************************************************************
-void CBoatAI::Unknown8(CEvent *event)	// FUNCTION: 0x00415b90
+void CBoatAI::FollowWaypoints(CEvent *event)	// FUNCTION: 0x00415b90
 {
 	if (mWaypoint.ToRead())
 	{
@@ -21,10 +21,10 @@ void CBoatAI::Unknown8(CEvent *event)	// FUNCTION: 0x00415b90
 			FVector	d = mWaypoint->GetPos() - mForUnit->GetPos();
 			if (d.Y * d.Y + d.X * d.X + d.Z * d.Z < 16.0f)
 				mWaypoint = ((CWaypoint *)mWaypoint.ToRead())->mNext.ToRead();
-			Unknown3();
+			FireAtTarget();
 		}
 		EVENT_MANAGER.AddEvent(3001, this, EVENT_MANAGER.GetTime() + 1.0f, START_OF_FRAME, NULL, (CScheduledEvent *)event);
 	}
 	else
-		Unknown6();
+		StartFighting();
 }

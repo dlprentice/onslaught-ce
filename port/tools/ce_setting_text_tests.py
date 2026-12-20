@@ -87,7 +87,7 @@ def build(out, source_text, name):
     binary = folder / "driver"
     command = ["g++", "-std=c++17", "-O0", "-g", "-Wall", "-Wextra", "-DCE_VERSION=\"test\"", "-I", str(folder),
                "-I", str(PORT / "updater"), "-I", str(PORT / "platform/common"),
-               str(PORT / "tools/ce_setting_text_driver.cpp"), str(folder / "ce.cpp"), "-o", str(binary)]
+               str(PORT / "tools/tests/ce_setting_text_driver.cpp"), str(folder / "ce.cpp"), "-o", str(binary)]
     done = subprocess.run(command, capture_output=True, text=True, timeout=120)
     if done.returncode:
         raise RuntimeError("the driver did not compile:\n" + done.stdout + done.stderr)

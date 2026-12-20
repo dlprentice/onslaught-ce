@@ -551,7 +551,7 @@ void	CFEPBEConfig::RenderRatingPips(float x, float y, float value, DWORD colour)
 }
 
 //*********************************************************************************
-// STAND-IN: the up arrow reads GetCounter() and the down arrow reads mCounter: an inline-budget fit, not
+// STAND-IN (inline-budget): the up arrow reads GetCounter() and the down arrow reads mCounter: an inline-budget fit, not
 // read from retail's code. Retail calls GetNumWalkerWeapons' GetConfigName (00450fb1) where one offered site fewer
 // after it would expand it; the supplying accessor is unknown (Stuart's files use GetCounter()). Plain direct reads expand that call; replace only with a full sibling-preserving match.
 // FUNCTION: 0x004505b0

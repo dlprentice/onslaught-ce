@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
-"""Patch 0188: a static shadow bound to a thing that cannot hold it is left unbound (port/patches/0188-ce-static-shadow-unbound.patch).
+"""Block 0188: a static shadow bound to a thing that cannot hold it is left unbound (port/ce-src/StaticShadows.cpp).
 
 CStaticShadows::Reattach binds each shadow to the thing whose number it names (`s->mThing = t`) and then asks the thing to take the shadow (`SetStaticShadow`). Only the
 classes with a slot (features and buildings, and two unit classes) keep it; the base class does nothing. A shadow bound to any other thing kept a pointer that nothing ever
@@ -27,7 +27,9 @@ from pathlib import Path
 import quiet_crash
 
 ROOT = Path(__file__).resolve().parents[2]
-PATCH = ROOT / "port/patches/0188-ce-static-shadow-unbound.patch"
+sys.path.insert(0, str(ROOT / "port"))
+import build as ce_build  # noqa: E402
+BLOCK_ID = "0188"
 SOURCE = ROOT / "src/StaticShadows.cpp"
 
 
@@ -37,11 +39,8 @@ def added_lines(patch_text: str) -> list:
     return [line[1:] for line in patch_text.splitlines() if line.startswith("+") and not line.startswith("+++")]
 
 
-def apply_to(source_bytes: bytes):
-    tmp = Path(tempfile.mkdtemp(prefix="static-shadow-unbound-"))
-    (tmp / "StaticShadows.cpp").write_bytes(source_bytes)
-    done = subprocess.run(["patch", "-p1", "-d", str(tmp), "-i", str(PATCH), "--forward", "-r", "-"], capture_output=True, text=True)
-    return tmp, done
+def apply_to():
+    return ce_build.patched_text(["StaticShadows.cpp"])["StaticShadows.cpp"]
 
 
 STUBS = r'''
@@ -76,25 +75,16 @@ int main() {
 
 class PatchTests(unittest.TestCase):
     def test_the_patch_applies_with_the_builds_command_no_fuzz_and_adds_only_its_guarded_lines(self):
-        data = SOURCE.read_bytes()
-        tmp, done = apply_to(data)
-        try:
-            fuzz = [line for line in done.stdout.splitlines() if "fuzz" in line]
-            self.assertEqual((0, []), (done.returncode, fuzz))
-            patched = (tmp / "StaticShadows.cpp").read_bytes()
-            old_lines, new_lines = data.splitlines(), patched.splitlines()
-            self.assertEqual(len(new_lines), len(old_lines) + len(added_lines(PATCH.read_text())))
-            it = iter(new_lines)
-            self.assertTrue(all(any(x == y for y in it) for x in old_lines), "every old line is still there, in order")     # nothing was changed or removed
-        finally:
-            shutil.rmtree(tmp, ignore_errors=True)
+        sealed = ce_build.patched_text(["StaticShadows.cpp"], skip=(BLOCK_ID,))["StaticShadows.cpp"]
+        patched = apply_to()
+        old_lines, new_lines = sealed.splitlines(), patched.splitlines()
+        added = added_lines(ce_build.overlay_diff_text(BLOCK_ID))
+        self.assertEqual(len(new_lines), len(old_lines) + len(added))
+        it = iter(new_lines)
+        self.assertTrue(all(any(x == y for y in it) for x in old_lines), "every old line is still there, in order")
 
     def test_the_added_rule_comes_after_the_call_and_inside_the_function_and_its_guard(self):
-        tmp, done = apply_to(SOURCE.read_bytes())
-        try:
-            text = (tmp / "StaticShadows.cpp").read_text(errors="replace")
-        finally:
-            shutil.rmtree(tmp, ignore_errors=True)
+        text = apply_to()
         start = text.index("CStaticShadows::Reattach")
         brace = text.index("{", text.index(")", start))
         depth, end = 0, brace
@@ -117,7 +107,7 @@ class RuleTests(unittest.TestCase):
 
     @staticmethod
     def rule_text() -> str:
-        lines = added_lines(PATCH.read_text())
+        lines = added_lines(ce_build.overlay_diff_text(BLOCK_ID))
         i, j = lines.index("#if defined(CE_VERSION)"), lines.index("#endif")
         return "\n".join(lines[i:j + 1])
 

@@ -102,29 +102,23 @@ def main():
             end=box.index('\n',end)+1
             neighboring=box[directive:end]
             boxfile.write_text(box[:directive]+box[end:])
-    patch = ROOT / 'port/patches/0090-ce-tutorial-guidance-IScript.patch'
-    # A mirror from port/build.py already carries this patch: take it back out of the copy first.
-    reverse = subprocess.run(['patch', '--batch', '--fuzz=0', '-R', '-p1', '--dry-run', '-i', str(patch)], cwd=mirror,
-                             capture_output=True, text=True, timeout=10)
-    if not reverse.returncode:
-        subprocess.run(['patch', '--batch', '--fuzz=0', '-R', '-p1', '-i', str(patch)], cwd=mirror, check=True,
-                       capture_output=True, text=True, timeout=10)
-    pins = {str(p.relative_to(mirror)): sha(p) for p in sorted(mirror.rglob('*')) if p.is_file()}
+    without_0090 = build.patched_text(['MissionScript/IScript.cpp', 'HelpText.cpp', 'MessageBox.cpp'], skip=build.overlay_id_closure('0090', ('MissionScript/IScript.cpp', 'HelpText.cpp', 'MessageBox.cpp')), network=False)
+    with_0090 = build.patched_text(['MissionScript/IScript.cpp', 'HelpText.cpp', 'MessageBox.cpp'], network=False)
+    pins = build.overlay_file_sha256(['MissionScript/IScript.cpp', 'HelpText.cpp', 'MessageBox.cpp'])
     original_script = (ROOT / 'src/MissionScript/IScript.cpp').read_text()
     original_help = (ROOT / 'src/HelpText.cpp').read_text()
     for pattern in (r'^void\s+IScript::AddHelpMessage\(', r'^void\s+IScript::PlayCharMessageWait\('):
-        assert body(original_script, pattern) == body((mirror/'MissionScript/IScript.cpp').read_text(), pattern), pattern
+        assert body(original_script, pattern) == body(without_0090['MissionScript/IScript.cpp'], pattern), pattern
     for pattern in (r'^void\s+CHelpTextDisplay::AddMessage\(', r'^void\s+CHelpTextDisplay::Render\('):
-        assert body(original_help, pattern) == body((mirror/'HelpText.cpp').read_text(), pattern), pattern
+        assert body(original_help, pattern) == body(without_0090['HelpText.cpp'], pattern), pattern
     original_box = (ROOT / 'src/MessageBox.cpp').read_text()
     for pattern in QUEUE[:3]:	# StartMessage also carries patch 0022's virtual-clock voice wait: the fixture runs that form
-        assert body(original_box, pattern) == body((mirror/'MessageBox.cpp').read_text(), pattern), pattern
-    assert 'PortClockVirtual()' in body((mirror/'MessageBox.cpp').read_text(), QUEUE[3])
-    result = subprocess.run(['patch', '--batch', '--fuzz=0', '-p1', '-i', str(patch)], cwd=mirror,
-                            capture_output=True, text=True, timeout=10)
-    (out / 'patch.log').write_text(result.stdout + result.stderr)
-    if result.returncode:
-        raise RuntimeError('patch did not apply without fuzz: ' + str(out / 'patch.log'))
+        assert body(original_box, pattern) == body(without_0090['MessageBox.cpp'], pattern), pattern
+    assert 'PortClockVirtual()' in body(without_0090['MessageBox.cpp'], QUEUE[3])
+    for rel, text in with_0090.items():
+        dst = mirror / rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        dst.write_text(text, encoding='latin-1')
     if neighboring:
         transformed=boxfile.read_text()
         at=re.search(r'^#include\s+"game\.h"[^\n]*\n',transformed,re.M).end()
@@ -199,7 +193,7 @@ def main():
     }
     for name, value in pieces.items():
         (out / name).write_text(value)
-    driver = ROOT / 'port/tools/ce_tutorial_guidance_driver.cpp'
+    driver = ROOT / 'port/tools/tests/ce_tutorial_guidance_driver.cpp'
     SDL_INCLUDE = build.deps.PREFIX / 'include'	# the selected pinned SDL3 headers (types only; SDL is not linked)
     if not (SDL_INCLUDE / 'SDL3/SDL.h').exists():
         raise RuntimeError('pinned SDL3 headers missing; run port/tools/deps.py build: ' + str(SDL_INCLUDE))
@@ -512,7 +506,7 @@ def main():
             for future in dinput_futures:
                 rec, line = future.result()
                 objects.append(rec); print(line, flush=True)
-    inputs = [patch, driver, ROOT/'port/game/ce_tutorial_guidance.cpp', ROOT/'port/game/ce_gamepad.cpp',
+    inputs = [*build.overlay_files_for_id('0090'), driver, ROOT/'port/game/ce_tutorial_guidance.cpp', ROOT/'port/game/ce_gamepad.cpp',
               ROOT/'port/include/ce_tutorial_pad.h', ROOT/'src/Controller.h',
               ROOT/'src/Controller.cpp', ROOT/'src/PCController.cpp', ROOT/'src/game.cpp', ROOT/'src/console.h', ROOT/'src/MissionScript/IScript.cpp',
               ROOT/'src/HelpText.cpp', ROOT/'src/Font.cpp', ROOT/'src/BattleEngineWalkerPart.cpp', ROOT/'port/platform/linux/user.cpp', ROOT/'port/platform/common/ce.cpp',

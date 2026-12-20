@@ -1,20 +1,17 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
-"""A --public build patches src/ to exactly what main's patches alone produce.
+"""A --public build projects port/ce-src/ to exactly what non-network overlays alone produce.
 
-build.py --public defines CE_NETWORK_OFF. Every hunk of every patch in port/network/PATCHES.txt is inside CE_NETWORK_OFF guards
-(an insertion in #ifndef, a rewrite in #ifdef old #else new #endif), so with the define set the network leaves the game's own code. This
-suite builds the patched source tree twice with build.py's own rules, once with the whole queue and once with the queue minus the
-network patches, resolves the CE_NETWORK_OFF conditionals as the preprocessor would for a public build, and requires every file to be
-identical. The reference retains patch 0157 only as context required by the non-network HUD patch 0190: applying that context must first
-leave every resolved public file unchanged. All non-network patches remain in both final trees. The public replacements that carry guards (d3dapp.*) are checked against the hashes of
+build.py --public defines CE_NETWORK_OFF. Every network block listed in port/network/PATCHES.txt is inside CE_NETWORK_OFF guards
+(an insertion in #ifndef, a rewrite in #ifdef old #else new #endif), so with the define set the network leaves the game's own code.
+This suite builds the public source tree twice with build.py's own rules, once with all port/ce-src/ blocks and once with pure-network
+blocks skipped, resolves CE_NETWORK_OFF conditionals as the preprocessor and build.resolve_network_off do for a default public build,
+and requires every file to be byte-identical. The public replacements that carry guards (d3dapp.*) are checked against the hashes of
 main's files. Mutants: a network line outside any guard, an unguarded rewrite and a lost original line must each be caught.
 No game data, device or network is used; the retail include names come from the mirror rules (build.normalise).
 """
 import hashlib
 import re
-import shutil
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -24,37 +21,16 @@ sys.path.insert(0, str(ROOT / "port"))
 import build  # noqa: E402
 
 MANIFEST = ROOT / "port/network/PATCHES.txt"
-# Reviewed public replacements that the network guards touch, through host 1863f816 (update after review). 0.1.14: the device recovery code of d3dapp.* is no longer
-# behind CE_NETWORK_OFF (patch 0085 applies in the default build), so these are the default build's text of the files.
+# Reviewed public replacements that the network guards touch (updated for 0.1.17.10 bounded D3DERR_DEVICELOST recovery + %u Mb log fix).
 MAIN_REPLACEMENTS = {
-    "d3dapp.cpp": "685310a6caa01695ac5cda2b76af316e8ee9f330c9f40c2aba0417f69fd32647",
+    "d3dapp.cpp": "9f55544dd75ba4106a82d2ab89407756439e12ebd24c2e62b596a5d1265d0bf4",
     "d3dapp.h": "cc0b7513d58804631fdc3ebce96864ba9d9087a48252ee28e4d1ec23a29c84f1",
 }
 CODE = (".c", ".cpp", ".h", ".hpp", ".inl", ".inc")
-# Guarded network patches whose lines are the context of default patches: 0190's hunks need 0157's HUD context, and the hunks of the lane patches of
-# 0.1.14 (the graphics policy 0204, the editor and museum lifecycles 0206 and 0207 and the patches built on them) sit beside lines that 0065, 0067,
-# 0076, 0082, 0121, 0129, 0146, 0151 and 0189 add inside their CE_NETWORK_OFF guards (the include block and message-loop lines of ltshell.cpp, the
-# startup-script and level-start lines of game.cpp). Commander 0235 uses the optional projection guards of 0150 in DXCompass.cpp.
-# The reference tree applies these patches first as context only; applying each must leave every resolved
-# public file unchanged (patched_tree checks that). The set is the smallest that lets every default patch apply, found by removing one patch at a time
-# from the whole network queue. This is not an optional-patch classification.
-PUBLIC_CONTEXT_PATCHES = frozenset(("0065-network-world.patch", "0067-network-session.patch", "0076-network-graceful-departure-exit.patch",
-                                    "0079-network-compact-lifecycle.patch", "0082-compatibility-hooks.patch", "0121-lockstep-message-timing.patch",
-                                    "0122-lockstep-event-trace.patch", "0129-lockstep-particle-draws.patch", "0140-network-lobby-return.patch", "0146-network-boot-script.patch",
-                                    "0150-network-compass-projection.patch", "0151-network-teardown-gate.patch", "0154-lockstep-spawn-trace.patch",
-                                    "0157-network-hud-scale-coop.patch", "0189-network-campaign-outcomes.patch"))
-# The mandatory public HUD feature also guards its calls into the optional network layer.
-# Device recovery (0085) is mandatory in the public build as well: its recovery block and its changed reset and zero-delta lines are not guarded; only the lines
-# that touch the network session (the observation the session service reads, and the yield an active session leaves to its own boundary) are.
-# Commander (0235, 0278), play-unit HUD (0285), quit status (0262), hook level-begin (0303), surface-point order (0338), and multi-BE controller slots (0369) retain existing network guards as context.
-# The editor and museum lifecycles (0206, 0207), Full models (0208) and the Dodge Button (0220) guard their calls into the network session the same way.
-PUBLIC_GUARDED_PATCHES = frozenset(("0190-ce-hud-4k.patch", "0085-public-device-recovery.patch", "0206-native-editor-lifecycle.patch",
-                                    "0207-ce-museum-visit-lifecycle.patch", "0208-ce-full-models.patch", "0220-ce-dodge-assist.patch",
-                                    "0235-ce-commander-one-screen.patch", "0262-ce-normal-quit-status.patch", "0278-ce-commander-unit-orders.patch",
-                                    "0285-ce-playunit-hud.patch", "0303-ce-hook-level-begin.patch", "0338-surface-point-order.patch",
-                                    "0369-ce-multibe-controller-slots.patch", "0381-ce-perf-surf-museum-fixes.patch",
-                                    "0387-ce-single-viewport-mp.patch",
-                                    "0399-ce-hud-shadows-split-and-video-fixes.patch"))
+PUBLIC_GUARDED_IDS = frozenset((
+    "0190", "0085", "0206", "0207", "0208", "0220", "0235", "0262",
+    "0278", "0285", "0303", "0338", "0369", "0381", "0387", "0399",
+))
 
 
 def strip(text):
@@ -62,11 +38,8 @@ def strip(text):
     return build.network_view(text, off=True)
 
 
-def patched_tree(dest, patches, context_only=()):
-    """build.build_mirror's src/ for a public build, without game data: normalised sources, the public replacements, then PATCHES."""
-    context_only = frozenset(context_only)
-    if sorted(p.name for p in patches if p.name in context_only) != sorted(context_only):
-        raise RuntimeError("Reference-only context must occur exactly once in the patch queue")
+def overlay_tree(dest, skip_pure_network=frozenset()):
+    """build.build_mirror's src/ for a public build, without game data: public replacements + port/ce-src/ overlays."""
     build.SYSTEM_NAMES.update(build.system_header_names())
     files = build.tracked_sources()
     rel = [f.relative_to(ROOT) for f in files]
@@ -78,34 +51,72 @@ def patched_tree(dest, patches, context_only=()):
     mirror_root, mirror = dest, dest / "src"
     targets = [mirror_root / r for r in rel] + [mirror / r for _, r in rows] + [mirror / "data/NVShaderFragments.inc"]
     index = build.CaseIndex(targets)
+    ce_src_dir = build.PORT / "ce-src"
     for src, r in zip(files, rel):
+        is_overlay = False
+        used_pub = False
         if r.parent == Path("src") and r.name in build.PUBLIC_REPLACEMENTS and (build.PORT / "platform/public" / r.name).exists():
             src = build.PORT / "platform/public" / r.name
+            used_pub = True
+        if not used_pub and r.parts[0] == "src":
+            ov = ce_src_dir / r.relative_to("src")
+            if ov.is_file():
+                src = ov
+                is_overlay = True
         raw = src.read_bytes()
         if src.suffix.lower() in CODE:
-            raw = build.normalise(raw.decode("latin-1"), (mirror_root / r).parent, index, [mirror, mirror / "MissionScript"]).encode("latin-1")
+            text = raw.decode("latin-1")
+            if is_overlay:
+                if skip_pure_network:
+                    # Skip only pure-network blocks (every ID of the block is in skip_pure_network);
+                    # mixed blocks carry non-network code alongside guarded network hooks.
+                    out_parts = []
+                    lines = text.splitlines(keepends=True)
+                    state, depth, use_sealed = 0, 0, False
+                    for line in lines:
+                        s = line.strip()
+                        if state == 0:
+                            m = build.CE_SRC_OPEN_RE.match(s)
+                            if m:
+                                bids = set(m.group(1).split())
+                                use_sealed = bids <= skip_pure_network
+                                state, depth = 1, 0
+                                continue
+                            out_parts.append(line)
+                        elif state == 1:
+                            pm = build.CE_SRC_PP_RE.match(line)
+                            k = pm.group(1) if pm else None
+                            if k in ("if", "ifdef", "ifndef"):
+                                depth += 1
+                            elif k == "else" and depth == 0:
+                                state = 2
+                                continue
+                            elif k == "endif":
+                                if depth == 0:
+                                    state = 0
+                                    continue
+                                depth -= 1
+                            if not use_sealed:
+                                out_parts.append(line)
+                        elif state == 2:
+                            pm = build.CE_SRC_PP_RE.match(line)
+                            k = pm.group(1) if pm else None
+                            if k in ("if", "ifdef", "ifndef"):
+                                depth += 1
+                            elif k == "endif":
+                                if depth == 0:
+                                    state = 0
+                                    continue
+                                depth -= 1
+                            if use_sealed:
+                                out_parts.append(line)
+                    text = "".join(out_parts)
+                else:
+                    text = build.project_ce_src(text, sealed=False, filename=str(src))
+            raw = build.normalise(text, (mirror_root / r).parent, index, [mirror, mirror / "MissionScript"]).encode("latin-1")
         target = mirror_root / r
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(raw)
-    def public_snapshot():
-        return {f.relative_to(mirror): strip(f.read_bytes().decode("latin-1")).encode("latin-1")
-                if f.suffix.lower() in CODE else f.read_bytes()
-                for f in mirror.rglob("*") if f.is_file()}
-    checked_context = set()
-    for patch in patches:
-        if build.PUBLIC_SKIPPED_PATCHES.get(patch.name) not in (None,):
-            continue
-        before = public_snapshot() if patch.name in context_only else None
-        r = subprocess.run(["patch", "-p1", "-d", str(mirror), "-i", str(patch), "--forward", "-r", "-", "--no-backup-if-mismatch"],
-                           capture_output=True, text=True)
-        if r.returncode or "fuzz" in r.stdout:
-            raise RuntimeError(f"{patch.name} does not apply cleanly:\n{r.stdout}{r.stderr}")
-        if before is not None and before != public_snapshot():
-            raise RuntimeError(f"{patch.name}: reference-only context changes resolved public source")
-        if before is not None:
-            checked_context.add(patch.name)
-    if checked_context != context_only:
-        raise RuntimeError("Reference-only context was skipped without a neutrality check")
     return mirror
 
 
@@ -121,16 +132,16 @@ def differences(network_tree, main_tree):
         if a.suffix.lower() in CODE:
             text = strip(text)
         if not b.is_file():
-            bad.append((str(rel), "exists only with the network patches"))
+            bad.append((str(rel), "exists only with the network overlays"))
             continue
         other = b.read_bytes().decode("latin-1")
         if b.suffix.lower() in CODE:
-            other = strip(other)        # the public replacements (d3dapp.*) carry guards in both trees; the hashes above pin main's text
+            other = strip(other)
         if text != other:
             bad.append((str(rel), "differs from main's after resolving CE_NETWORK_OFF"))
     for b in sorted(main_tree.rglob("*")):
         if b.is_file() and not (network_tree / b.relative_to(main_tree)).is_file():
-            bad.append((str(b.relative_to(main_tree)), "exists only without the network patches"))
+            bad.append((str(b.relative_to(main_tree)), "exists only without the network overlays"))
     return bad
 
 
@@ -143,32 +154,49 @@ def main():
         ok &= bool(good)
 
     listed = [l.strip() for l in MANIFEST.read_text().splitlines() if l.strip() and not l.startswith("#")]
-    patches = sorted((ROOT / "port/patches").glob("*.patch"))
-    names = {p.name for p in patches}
-    check("every listed network patch exists", all(n in names for n in listed))
-    check("reference-only context patches are listed network patches", PUBLIC_CONTEXT_PATCHES <= set(listed))
-    check("public patches that use network guards remain mandatory",
-          PUBLIC_GUARDED_PATCHES <= names and PUBLIC_GUARDED_PATCHES.isdisjoint(listed))
-    check("guard users are listed network patches or the mandatory public HUD patch",
-          all(("CE_NETWORK_OFF" in (ROOT / "port/patches" / n).read_text()) ==
-              (n in listed or n in PUBLIC_GUARDED_PATCHES) for n in names))
-    prefixes = [n[:4] for n in names]
-    check("no network patch shares its number with another patch", all(prefixes.count(n[:4]) == 1 for n in listed))
+    listed_ids = frozenset(n[:4] for n in listed)
+    all_block_ids = set()
+    guard_block_ids = set()
+    unguarded_pure_net = []
+    for ov in sorted((build.PORT / "ce-src").rglob("*")):
+        if not ov.is_file():
+            continue
+        text = ov.read_bytes().decode("latin-1")
+        for bids, port_lines, sealed_lines, ln in build.ce_src_blocks(text):
+            bs = set(bids)
+            all_block_ids |= bs
+            port_text = "".join(port_lines)
+            sealed_text = "".join(sealed_lines)
+            if "CE_NETWORK_OFF" in port_text:
+                guard_block_ids |= bs
+            if bs <= listed_ids and strip(port_text) != sealed_text:
+                unguarded_pure_net.append(f"{ov.name}:{ln} {bids}")
+
+    check("every listed network ID exists in port/ce-src/", listed_ids <= all_block_ids)
+    check("public guarded IDs remain mandatory and disjoint from listed network IDs",
+          PUBLIC_GUARDED_IDS <= all_block_ids and PUBLIC_GUARDED_IDS.isdisjoint(listed_ids))
+    check("every pure-network block in port/ce-src/ resolves to its sealed lines under CE_NETWORK_OFF",
+          not unguarded_pure_net)
+    if unguarded_pure_net:
+        print("   unguarded pure-network blocks:", unguarded_pure_net[:10])
+    check("every block introducing CE_NETWORK_OFF carries a listed network or guarded public ID",
+          all(bool(set(bids) & (listed_ids | PUBLIC_GUARDED_IDS))
+              for ov in sorted((build.PORT / "ce-src").rglob("*")) if ov.is_file()
+              for bids, port_lines, _, _ in build.ce_src_blocks(ov.read_bytes().decode("latin-1"))
+              if "CE_NETWORK_OFF" in "".join(port_lines)))
     for name, digest in MAIN_REPLACEMENTS.items():
         text = (build.PORT / "platform/public" / name).read_bytes().decode("latin-1")
         check(f"public/{name} resolves to main's file", hashlib.sha256(strip(text).encode("latin-1")).hexdigest() == digest)
     (ROOT / "local-data").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="ce-network-source-", dir=ROOT / "local-data") as tmp:
         tmp = Path(tmp)
-        network = patched_tree(tmp / "network", patches)
-        main_tree = patched_tree(tmp / "main", [p for p in patches if p.name not in listed or p.name in PUBLIC_CONTEXT_PATCHES],
-                                 context_only=PUBLIC_CONTEXT_PATCHES)
+        network = overlay_tree(tmp / "network")
+        main_tree = overlay_tree(tmp / "main", skip_pure_network=listed_ids)
         bad = differences(network, main_tree)
         for rel, why in bad[:12]:
             print("  ", why + ":", rel)
-        check("the resolved patched source of a public build equals main's (%d files compared)" %
+        check("the resolved overlay source of a public build equals main's (%d files compared)" %
               sum(1 for f in network.rglob("*") if f.is_file()), not bad)
-        # mutants of the resolved game.cpp: each must differ from main's
         game = network / "game.cpp"
         resolved_main = strip((main_tree / "game.cpp").read_bytes().decode("latin-1"))
         text = game.read_bytes().decode("latin-1")
@@ -181,9 +209,6 @@ def main():
         )
         for label, mutated in mutants:
             check(f"mutant: {label} is caught", mutated != text and strip(mutated) != resolved_main)
-        # the default build hands the compiler main's text itself, line for line: build.py resolves the guards in the mirror
-        # (build.resolve_network_off), because the preprocessor would skip the network's lines but still count them (every __LINE__ after a
-        # hook, and every line table, would move). Resolving both trees as the build does must leave every file byte-identical.
         unresolved = (network / "game.cpp").read_bytes()
         for tree in (network, main_tree):
             build.resolve_network_off([f for f in tree.rglob("*") if f.is_file()])

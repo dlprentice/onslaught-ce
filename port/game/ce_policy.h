@@ -55,3 +55,32 @@ float                CePolicyMorphAnimMultiplier(bool intoWalker, bool airborneT
 CeDeathAction        CePolicyDeathAction(const void *be);
 
 #endif
+
+#if !defined(PORT_CE_RECORD_MODE_H) && !defined(PORT_H) && defined(__has_include)
+#if __has_include("../platform/common/ce_record_mode.h")
+#include "../platform/common/ce_record_mode.h"
+#endif
+#endif
+
+#if defined(PORT_CE_RECORD_MODE_H) && !defined(PORT_CE_POLICY_CAREER_DEFINED)
+#define PORT_CE_POLICY_CAREER_DEFINED
+
+bool PortCeMenus();
+bool PortCeProjectCareerAllowed() noexcept;
+bool PortCeExtrasActive();
+
+// Unified career file-I/O admission (backup, full-backup, preview/restore, edit, import).
+// Calls PortCeMenus(), PortCeProjectCareerAllowed(), and (when require_extras) PortCeExtrasActive() live,
+// and re-evaluates BEA_PORT_RECORD/BEA_PORT_TAPE per call so career I/O stays off during BEA_PORT_CE_LAYER=1
+// replay captures while permitting opt-in CE bug-recording sessions (BEA_PORT_RECORD_CE=1).
+inline bool CePolicyCareerFilesAllowed(bool require_extras)
+{
+	if (!PortCeMenus() || !PortCeProjectCareerAllowed())
+		return false;
+	if (require_extras && !PortCeExtrasActive())
+		return false;
+	const CeRunContext ctx = ce_run_context_eval();
+	return ctx.record_ce_allowed || !ctx.has_record_src;
+}
+
+#endif

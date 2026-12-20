@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // port/platform/common/d3d9hooks.cpp: the game's Direct3D 9 entry, on both targets. port.h renames the game's
 // Direct3DCreate9 to PortDirect3DCreate9, which returns the real object (dxvk-native on Linux, the system's d3d9 on
-// Windows) with these calls observed through its vtable (HookTable: a private copy on Linux, the object's own table on
-// Windows; the object keeps its own implementation):
+// Windows) with these calls observed through its vtable (HookTable: the object's own table patched in place on both
+// platforms; the object keeps its own implementation):
 // - IDirect3D9::GetAdapterModeCount/EnumAdapterModes: the standard 4:3 modes where the desktop offers none, or with
 //   widescreen modes on, the desktop's sizes (below).
 // - IDirect3D9::CreateDevice: retail creates its device without D3DCREATE_FPU_PRESERVE, so Direct3D leaves the
@@ -21,10 +21,17 @@
 #include <stdlib.h>
 #include <string.h>
 #include <cmath>
+#ifndef _WIN32
+#include <errno.h>
+#include <stdint.h>
+#include <sys/mman.h>
+#include <unistd.h>
+#endif
 
 #include "platform.h"
 #include "testhooks.h"
 #include "feel.h"
+#include "d3d9hooks_vtable.h"
 
 #include <SDL3/SDL.h>
 
@@ -40,9 +47,6 @@ bool PortDinputMouseAcquired();	// dinput.cpp owns the current gameplay/menu inp
 
 namespace
 {
-const int kSlots = 64;			// covers IDirect3D9Ex (20) and IDirect3DDevice9Ex (134 would be more; see Copy)
-const int kDeviceSlots = 160;	// IDirect3DDevice9Ex has 134 entries
-
 unsigned short ControlWord()
 {
 	unsigned short cw;
@@ -52,48 +56,8 @@ unsigned short ControlWord()
 
 void SetControlWord(unsigned short cw) { __asm__ volatile("fldcw %0" : : "m"(cw)); }
 
-// The vtable whose entries the caller replaces (with SetSlot), after reading the originals from it.
-// Linux: the object is pointed at a private copy of its vtable (two slots before it included: offset-to-top and RTTI).
-// Windows: the object's own vtable, changed in place. Windows' compatibility layer (apphelp.dll) hooks Direct3D 9
-// methods (IDirect3D9::CreateDevice, IDirect3DDevice9::Reset and others) by writing its own entries into the real
-// vtable, and each of its hooks finds the method it replaced by the object's current vtable pointer: an object pointed at
-// a copy makes the lookup fail and the hook call address 0 (the 0.1.1 and 0.1.2 startup crash). Direct3D's own code also
-// calls internal entries past the public interface through the object's vtable pointer, which a copy of the public
-// entries does not hold. Keeping the pointer, and changing only the entries the port observes, leaves both working; the
-// table is shared by every object of the class, which the guards below (the first original kept) already allow for.
-void **HookTable(void *object, int slots)
-{
-	void ***vptr = (void ***)object;
-	void **original = *vptr;
-#ifdef _WIN32
-	(void)slots;
-	return original;
-#else
-	void **copy = (void **)malloc(sizeof(void *) * (slots + 2));
-	memcpy(copy, original - 2, sizeof(void *) * (slots + 2));
-	*vptr = copy + 2;
-	return copy + 2;
-#endif
-}
-
-// Replaces one entry of a HookTable (on Windows, a read-only page of d3d9.dll made writable for the one write).
-void SetSlot(void **table, int slot, void *fn)
-{
-#ifdef _WIN32
-	if (table[slot] == fn)
-		return;
-	DWORD old;
-	if (!VirtualProtect(&table[slot], sizeof(void *), PAGE_READWRITE, &old))
-	{
-		fprintf(stderr, PORT_LOG_PREFIX "could not hook Direct3D entry %d (error %lu)\n", slot, (unsigned long)GetLastError());
-		return;
-	}
-	table[slot] = fn;
-	VirtualProtect(&table[slot], sizeof(void *), old, &old);
-#else
-	table[slot] = fn;
-#endif
-}
+using ce_d3d9_vtable::HookTable;
+using ce_d3d9_vtable::SetSlot;
 
 typedef HRESULT (STDMETHODCALLTYPE *CreateDeviceFn)(IDirect3D9 *, UINT, D3DDEVTYPE, HWND, DWORD, D3DPRESENT_PARAMETERS *,
 													IDirect3DDevice9 **);
@@ -1383,31 +1347,106 @@ int gDrawsDropped;				// open CePhotoDrawScopes: the render thread's (the game d
 void *gDrawsReal[4];			// the entries the filter replaced
 const int kDrawSlots[4] = {81, 82, 83, 84};		// DrawPrimitive, DrawIndexedPrimitive and their UP forms
 
+struct SavedDrawOriginals
+{
+	void **table;
+	void *real[4];
+};
+const int kMaxSavedDrawTables = 16;
+SavedDrawOriginals gSavedDrawTables[kMaxSavedDrawTables];
+int gSavedDrawTableCount;
+
+SavedDrawOriginals *FindSavedDrawTable(void **table)
+{
+	for (int i = 0; i < gSavedDrawTableCount; ++i)
+		if (gSavedDrawTables[i].table == table)
+			return &gSavedDrawTables[i];
+	return NULL;
+}
+
+void *ResolveDrawOriginal(IDirect3DDevice9 *d, int slotIndex)
+{
+	if (d)
+	{
+		SavedDrawOriginals *saved = FindSavedDrawTable(HookTable(d));
+		if (saved && saved->real[slotIndex])
+			return saved->real[slotIndex];
+	}
+	return gDrawsReal[slotIndex];
+}
+
 HRESULT STDMETHODCALLTYPE FilterDraw(IDirect3DDevice9 *d, D3DPRIMITIVETYPE t, UINT start, UINT count)
 {
-	return gDrawsDropped > 0 ? D3D_OK : ((DrawFn)gDrawsReal[0])(d, t, start, count);
+	return gDrawsDropped > 0 ? D3D_OK : ((DrawFn)ResolveDrawOriginal(d, 0))(d, t, start, count);
 }
 HRESULT STDMETHODCALLTYPE FilterDrawIdx(IDirect3DDevice9 *d, D3DPRIMITIVETYPE t, INT base, UINT minv, UINT nv, UINT si, UINT pc)
 {
-	return gDrawsDropped > 0 ? D3D_OK : ((DrawIdxFn)gDrawsReal[1])(d, t, base, minv, nv, si, pc);
+	return gDrawsDropped > 0 ? D3D_OK : ((DrawIdxFn)ResolveDrawOriginal(d, 1))(d, t, base, minv, nv, si, pc);
 }
 HRESULT STDMETHODCALLTYPE FilterDrawUP(IDirect3DDevice9 *d, D3DPRIMITIVETYPE t, UINT count, const void *data, UINT stride)
 {
-	return gDrawsDropped > 0 ? D3D_OK : ((DrawUPFn)gDrawsReal[2])(d, t, count, data, stride);
+	return gDrawsDropped > 0 ? D3D_OK : ((DrawUPFn)ResolveDrawOriginal(d, 2))(d, t, count, data, stride);
 }
 HRESULT STDMETHODCALLTYPE FilterDrawIdxUP(IDirect3DDevice9 *d, D3DPRIMITIVETYPE t, UINT minv, UINT nv, UINT count, const void *index,
 										  D3DFORMAT format, const void *data, UINT stride)
 {
-	return gDrawsDropped > 0 ? D3D_OK : ((DrawIdxUPFn)gDrawsReal[3])(d, t, minv, nv, count, index, format, data, stride);
+	return gDrawsDropped > 0 ? D3D_OK : ((DrawIdxUPFn)ResolveDrawOriginal(d, 3))(d, t, minv, nv, count, index, format, data, stride);
 }
 void *const kDrawFilters[4] = {(void *)&FilterDraw, (void *)&FilterDrawIdx, (void *)&FilterDrawUP, (void *)&FilterDrawIdxUP};
 
-// A device made (CreateDevice): its hook table. Linux gives each device a private copy, which holds the device's own draw
-// entries; Windows has one shared table, where the filter, if it is in, stays.
+bool RecordDrawOriginal(void **table, int slotIndex, void *entry)
+{
+	SavedDrawOriginals *saved = FindSavedDrawTable(table);
+	if (!saved)
+	{
+		if (gSavedDrawTableCount >= kMaxSavedDrawTables)
+			return false;
+		saved = &gSavedDrawTables[gSavedDrawTableCount++];
+		saved->table = table;
+		for (int k = 0; k < 4; ++k)
+			saved->real[k] = NULL;
+	}
+	saved->real[slotIndex] = entry;
+	return true;
+}
+
+bool LookupDrawOriginal(void **table, int slotIndex, void **outReal)
+{
+	void *entry = table[kDrawSlots[slotIndex]];
+	if (entry != kDrawFilters[slotIndex])
+	{
+		*outReal = entry;
+		return true;
+	}
+	SavedDrawOriginals *saved = FindSavedDrawTable(table);
+	if (saved && saved->real[slotIndex] && saved->real[slotIndex] != kDrawFilters[slotIndex])
+	{
+		*outReal = saved->real[slotIndex];
+		return true;
+	}
+	return false;
+}
+
+// A device made (CreateDevice): its hook table. Both Linux and Windows patch the class's shared vtable in place;
+// if a different table ever appears (e.g. a new device class or mock table), the filter starts unfiltered for it.
+// When returning to a live table that still carries our filter slots, restore its own originals without touching
+// the previously active table (which may belong to an unloaded module).
 void NoteDeviceTable(void **table)
 {
 	if (gDeviceTable != table)
+	{
 		gDrawsFiltered = false;
+		if (table)
+		{
+			SavedDrawOriginals *saved = FindSavedDrawTable(table);
+			if (saved)
+			{
+				for (int i = 0; i < 4; ++i)
+					if (table[kDrawSlots[i]] == kDrawFilters[i] && saved->real[i])
+						SetSlot(table, kDrawSlots[i], saved->real[i]);
+			}
+		}
+	}
 	gDeviceTable = table;
 }
 #endif
@@ -1624,7 +1663,7 @@ HRESULT STDMETHODCALLTYPE CreateDevice(IDirect3D9 *d3d, UINT adapter, D3DDEVTYPE
 		pp ? (unsigned long)pp->MultiSampleQuality : 0, pp ? (unsigned long)pp->PresentationInterval : 0);
 	if (SUCCEEDED(hr) && *out)
 	{
-		void **table = HookTable(*out, kDeviceSlots);
+		void **table = HookTable(*out);
 #ifdef CE_VERSION
 		NoteDeviceTable(table);
 		if (!gDeviceRelease)
@@ -1637,7 +1676,7 @@ HRESULT STDMETHODCALLTYPE CreateDevice(IDirect3D9 *d3d, UINT adapter, D3DDEVTYPE
 		if (!gReset)
 			gReset = (ResetFn)table[16];
 		SetSlot(table, 16, (void *)&Reset);
-		if (PORT_FEEL_ON()) PortFeelDeviceCreated(*out, table, SetSlot);		// BeginScene, EndScene, SetTransform and the draws, when measuring
+		if (PORT_FEEL_ON()) PortFeelDeviceCreated(*out, table, +[](void **t, int s, void *f) { (void)SetSlot(t, s, f); });		// BeginScene, EndScene, SetTransform and the draws, when measuring
 		if (const char *spec = getenv("BEA_PORT_D3DLOG"))
 		{
 			const char *colon = strchr(spec, ':');
@@ -1696,7 +1735,7 @@ extern "C" IDirect3D9 *__stdcall PortDirect3DCreate9(UINT sdk)
 	if (d3d)
 	{
 		ResetWideModes();
-		void **table = HookTable(d3d, kSlots);
+		void **table = HookTable(d3d);
 		if (!gCreateDevice)
 			gCreateDevice = (CreateDeviceFn)table[16];
 		SetSlot(table, 16, (void *)&CreateDevice);
@@ -1774,11 +1813,37 @@ void PortCeDrawHooks(bool on)
 {
 	if (on == gDrawsFiltered || !gDeviceTable)
 		return;
+	void *captured[4] = {};
+	const bool hadSaved = FindSavedDrawTable(gDeviceTable) != NULL;
+	const int savedCountBefore = gSavedDrawTableCount;
+	if (on)
+	{
+		for (int i = 0; i < 4; i++)
+			if (!LookupDrawOriginal(gDeviceTable, i, &captured[i]))
+				return;
+		for (int i = 0; i < 4; i++)
+			if (!RecordDrawOriginal(gDeviceTable, i, captured[i]))
+				return;
+		for (int i = 0; i < 4; i++)
+			gDrawsReal[i] = captured[i];
+	}
 	for (int i = 0; i < 4; i++)
 	{
-		if (on)
-			gDrawsReal[i] = gDeviceTable[kDrawSlots[i]];
-		SetSlot(gDeviceTable, kDrawSlots[i], on ? kDrawFilters[i] : gDrawsReal[i]);
+		if (!SetSlot(gDeviceTable, kDrawSlots[i], on ? kDrawFilters[i] : gDrawsReal[i]))
+		{
+			if (on)
+			{
+				for (int j = 0; j <= i; j++)
+					if (gDeviceTable[kDrawSlots[j]] == kDrawFilters[j])
+						SetSlot(gDeviceTable, kDrawSlots[j], gDrawsReal[j]);
+				bool anyFilterLeft = false;
+				for (int j = 0; j < 4; j++)
+					anyFilterLeft = anyFilterLeft || gDeviceTable[kDrawSlots[j]] == kDrawFilters[j];
+				if (!hadSaved && !anyFilterLeft && gSavedDrawTableCount == savedCountBefore + 1)
+					--gSavedDrawTableCount;
+			}
+			return;
+		}
 	}
 	gDrawsFiltered = on;
 	if (!on)

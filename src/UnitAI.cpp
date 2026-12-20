@@ -43,16 +43,16 @@ CUnitAI::CUnitAI(CUnit *unit, CInitThing *init)	// FUNCTION: 0x004fe710
 	if (mSpawnedBy.ToRead())
 	{
 		mEmitterType = init->mWaypointPath;
-		Unknown7();
+		StartFollowingEmitter();
 	}
 	else
 	{
 		if (mForUnit->GetMissionScript())
 			EVENT_MANAGER.AddEvent(READY_SCRIPT, mForUnit, NEXT_FRAME);
 		if (mWaypoint.ToRead())
-			Unknown5();
+			StartFollowingWaypoints();
 		else
-			Unknown6();
+			StartFighting();
 	}
 
 	if (unit->mUnitData->mSweeping)
@@ -60,7 +60,7 @@ CUnitAI::CUnitAI(CUnit *unit, CInitThing *init)	// FUNCTION: 0x004fe710
 }
 
 //******************************************************************************************
-BOOL CUnitAI::Unknown5()	// FUNCTION: 0x004fea30
+BOOL CUnitAI::StartFollowingWaypoints()	// FUNCTION: 0x004fea30
 {
 	if (mWaypoint.ToRead())
 	{
@@ -84,9 +84,9 @@ BOOL CUnitAI::Unknown5()	// FUNCTION: 0x004fea30
 //******************************************************************************************
 // A waypoint step: it takes the next waypoint within 4, fights at once when it has a target, and reschedules when it has
 // none. With no waypoint left it stops, holds and fights; with none to begin with it just fights. The target case has
-// its own fight call and those two share ONE, after the blocks (`if (waypoint) reschedule else Unknown6()`): that is
+// its own fight call and those two share ONE, after the blocks (`if (waypoint) reschedule else StartFighting()`): that is
 // retail's block order and register picks (004feb4d, 004feb6c); a flag chain, or a call in each arm, is not.
-void CUnitAI::Unknown8(CEvent *event)	// FUNCTION: 0x004feac0
+void CUnitAI::FollowWaypoints(CEvent *event)	// FUNCTION: 0x004feac0
 {
 	CThing	*waypoint = mWaypoint.ToRead();
 	if (waypoint)
@@ -98,10 +98,10 @@ void CUnitAI::Unknown8(CEvent *event)	// FUNCTION: 0x004feac0
 		if (waypoint)
 		{
 			mForUnit->GoToPoint(waypoint->GetPos(), FALSE);
-			Unknown4();
+			UpdateTarget();
 			if (mTarget.ToRead())
 			{
-				Unknown6();
+				StartFighting();
 				return;
 			}
 		}
@@ -114,11 +114,11 @@ void CUnitAI::Unknown8(CEvent *event)	// FUNCTION: 0x004feac0
 	if (waypoint)
 		EVENT_MANAGER.AddEvent(UNIT_AI_FOLLOW_WAYPOINTS, this, EVENT_MANAGER.GetTime() + (GAME.FloatRandom() + 1.0f), START_OF_FRAME, NULL, (CScheduledEvent *)event);
 	else
-		Unknown6();
+		StartFighting();
 }
 
 //******************************************************************************************
-BOOL CUnitAI::Unknown6()	// FUNCTION: 0x004febe0
+BOOL CUnitAI::StartFighting()	// FUNCTION: 0x004febe0
 {
 	if (mAIMode == 1)
 	{
@@ -134,7 +134,7 @@ BOOL CUnitAI::Unknown6()	// FUNCTION: 0x004febe0
 }
 
 //******************************************************************************************
-void CUnitAI::Unknown9(CEvent *event)	// FUNCTION: 0x004fec60
+void CUnitAI::Fight(CEvent *event)	// FUNCTION: 0x004fec60
 {
 	if (mForUnit->IsDying())
 		return;
@@ -148,7 +148,7 @@ void CUnitAI::Unknown9(CEvent *event)	// FUNCTION: 0x004fec60
 	{
 		if (mTarget.ToRead())
 		{
-			if (!mForUnit->Unknown4fb670(mTarget.ToRead()))
+			if (!mForUnit->CompareTargetRange(mTarget.ToRead()))
 				mForUnit->GuideUnknown6(mTarget->GetPos());
 		}
 		else
@@ -158,7 +158,7 @@ void CUnitAI::Unknown9(CEvent *event)	// FUNCTION: 0x004fec60
 	{
 		if (mTarget.ToRead())
 		{
-			switch (mForUnit->Unknown4fb670(mTarget.ToRead()))
+			switch (mForUnit->CompareTargetRange(mTarget.ToRead()))
 			{
 			case 0:
 				mForUnit->GuideUnknown6(mTarget->GetPos());
@@ -189,7 +189,7 @@ void CUnitAI::Unknown9(CEvent *event)	// FUNCTION: 0x004fec60
 		swept = TRUE;
 	}
 
-	float	delay = Unknown3();
+	float	delay = FireAtTarget();
 	if (swept)
 		delay = 0;
 	EVENT_MANAGER.AddEvent(UNIT_AI_FIGHT, this, EVENT_MANAGER.GetTime() + delay, START_OF_FRAME, NULL, (CScheduledEvent *)event);
@@ -199,9 +199,9 @@ void CUnitAI::Unknown9(CEvent *event)	// FUNCTION: 0x004fec60
 // GetForUnit() spends the inline budget that sends the FVector constructors out of line, as retail has them. The unit's data
 // is read through a local (`data`): retail's term order in the matrix product above it (README, how a value is read); without
 // it two rows of that product are 4 instructions off.
-float CUnitAI::Unknown3()	// FUNCTION: 0x004fef40
+float CUnitAI::FireAtTarget()	// FUNCTION: 0x004fef40
 {
-	Unknown4();
+	UpdateTarget();
 	if ((GetForUnit()->Unknown84()) && (mTarget.ToRead()))
 	{
 		float	delay;
@@ -224,7 +224,7 @@ float CUnitAI::Unknown3()	// FUNCTION: 0x004fef40
 		if (GetForUnit()->mUnitData->mUnknown128)
 		{
 			mTarget = NULL;
-			GetForUnit()->Unknown4fb840(NULL);
+			GetForUnit()->SelectWeaponForTarget(NULL);
 			mUnknown10 = 0;
 		}
 		return delay;
@@ -232,7 +232,7 @@ float CUnitAI::Unknown3()	// FUNCTION: 0x004fef40
 
 	if ((mCanFireAtTarget) && (mTarget.ToRead()))
 	{
-		GetForUnit()->Unknown4fb840(mTarget.ToRead());
+		GetForUnit()->SelectWeaponForTarget(mTarget.ToRead());
 		if ((!GetForUnit()->mUnitData->mSweeping) && (GetForUnit()->mUnknown168 != 1))
 		{
 			mTarget->GetTargetablePos(&mAimPos);
@@ -261,7 +261,7 @@ void CUnitAI::HandleEvent(CEvent *event)	// FUNCTION: 0x004ff330
 		ok = FALSE;
 
 	if (mForUnit->GetAIState() == AI_ONF)
-		Unknown3();
+		FireAtTarget();
 	else if (ok)
 	{
 		switch (event->GetEventNum())
@@ -269,19 +269,19 @@ void CUnitAI::HandleEvent(CEvent *event)	// FUNCTION: 0x004ff330
 		case UNIT_AI_FOLLOW_WAYPOINTS:
 			if (mForUnit->mActive)
 			{
-				Unknown8(event);
+				FollowWaypoints(event);
 				return;
 			}
 			break;
 		case UNIT_AI_FIGHT:
 			if ((mForUnit->GetAIState() == AI_ON) && (mForUnit->mActive))
 			{
-				Unknown9(event);
+				Fight(event);
 				return;
 			}
 			break;
 		case UNIT_AI_FOLLOW_EMITTER:
-			Unknown10(event);
+			FollowEmitter(event);
 			return;
 		case UNIT_AI_RESTART:
 			if (mAIMode == 1)
@@ -300,7 +300,7 @@ void CUnitAI::HandleEvent(CEvent *event)	// FUNCTION: 0x004ff330
 // Near miss: register roles around the squad's slot 72 call (004ff5fc..004ff637). The in-reach flag is read through a local
 // (`reach`) in the squad branch: retail's order of the squared terms below it (README, how a value is read); without it
 // the function is 18 shape / 32 instructions off.
-void CUnitAI::Unknown4()	// FUNCTION: 0x004ff4f0
+void CUnitAI::UpdateTarget()	// FUNCTION: 0x004ff4f0
 {
 	if ((mTarget.ToRead()) && (mTarget->IsDying()))
 		mTarget = NULL;
@@ -314,8 +314,8 @@ void CUnitAI::Unknown4()	// FUNCTION: 0x004ff4f0
 			return;
 		if (mForUnit->IsLiveUnit(mTarget.ToRead()))
 		{
-			mForUnit->Unknown4fb840(mTarget.ToRead());
-			BOOL	reach = mForUnit->Unknown4fb5a0(mTarget.ToRead());
+			mForUnit->SelectWeaponForTarget(mTarget.ToRead());
+			BOOL	reach = mForUnit->IsTargetInReach(mTarget.ToRead());
 			mTargetInReach = reach;
 			if (reach)
 				mCanFireAtTarget = mForUnit->CanFireAt(mTarget.ToRead(), FALSE);
@@ -333,7 +333,7 @@ void CUnitAI::Unknown4()	// FUNCTION: 0x004ff4f0
 			if (s == mForUnit->mSquad.ToRead())
 				continue;
 			CUnit	*leader = s->Unknown73();
-			if ((!leader) || (!mForUnit->IsTargetAlligence(leader->GetAllegiance())) || (!mForUnit->Unknown4fb3d0(leader)))
+			if ((!leader) || (!mForUnit->IsTargetAlligence(leader->GetAllegiance())) || (!mForUnit->CanTargetUnit(leader)))
 				continue;
 			FVector	d = s->Unknown72() - mForUnit->GetPos();
 			CUnitData	*data = mForUnit->mUnitData;
@@ -346,24 +346,24 @@ void CUnitAI::Unknown4()	// FUNCTION: 0x004ff4f0
 
 	if ((mTarget.ToRead()) && (mUnknown10))
 	{
-		mForUnit->Unknown4fb840(mTarget.ToRead());
-		mTargetInReach = mForUnit->Unknown4fb5a0(mTarget.ToRead());
+		mForUnit->SelectWeaponForTarget(mTarget.ToRead());
+		mTargetInReach = mForUnit->IsTargetInReach(mTarget.ToRead());
 		if (mTargetInReach)
 			mCanFireAtTarget = mForUnit->CanFireAt(mTarget.ToRead(), FALSE);
 		else
 			mCanFireAtTarget = 0;
 		return;
 	}
-	Unknown11();
+	ChooseTarget();
 }
 
 //******************************************************************************************
-CUnit *CUnitAI::Unknown11()	// FUNCTION: 0x004ff710
+CUnit *CUnitAI::ChooseTarget()	// FUNCTION: 0x004ff710
 {
 	if ((mTarget.ToRead()) && (mTarget->GetStealth() == 0) && (mUnknown14) && (mForUnit->IsLiveUnit(mTarget.ToRead())))
 	{
-		mForUnit->Unknown4fb840(mTarget.ToRead());
-		mTargetInReach = mForUnit->Unknown4fb5a0(mTarget.ToRead());
+		mForUnit->SelectWeaponForTarget(mTarget.ToRead());
+		mTargetInReach = mForUnit->IsTargetInReach(mTarget.ToRead());
 		if (mTargetInReach)
 			mCanFireAtTarget = mForUnit->CanFireAt(mTarget.ToRead(), FALSE);
 		else
@@ -392,7 +392,7 @@ CUnit *CUnitAI::Unknown11()	// FUNCTION: 0x004ff710
 			unit = (CUnit *)thing;
 		else
 			continue;
-		if ((!unit) || (!mForUnit->IsLiveUnit(unit)) || (!mForUnit->IsTargetAlligence(unit->GetAllegiance())) || (!mForUnit->Unknown4fb3d0(unit)))
+		if ((!unit) || (!mForUnit->IsLiveUnit(unit)) || (!mForUnit->IsTargetAlligence(unit->GetAllegiance())) || (!mForUnit->CanTargetUnit(unit)))
 			continue;
 
 		FVector	d = thing->GetPos() - mForUnit->GetPos();
@@ -434,7 +434,7 @@ CUnit *CUnitAI::Unknown11()	// FUNCTION: 0x004ff710
 
 		float	distance = sqrtf(distanceSq);
 		float	score = 1000.0f - distance;
-		mForUnit->Unknown4fb840(unit);
+		mForUnit->SelectWeaponForTarget(unit);
 		if (mForUnit->GetMinRange(unit->GetPos()) <= distance)
 		{
 			if (mForUnit->GetMaxRange(unit->GetPos()) < distance)
@@ -452,10 +452,10 @@ CUnit *CUnitAI::Unknown11()	// FUNCTION: 0x004ff710
 	if (best)
 	{
 		Unknown4ffdd0(best, FALSE);
-		mForUnit->Unknown4fb840(mTarget.ToRead());
+		mForUnit->SelectWeaponForTarget(mTarget.ToRead());
 		if (mForUnit->IsLiveUnit(mTarget.ToRead()))
 		{
-			mTargetInReach = mForUnit->Unknown4fb5a0(mTarget.ToRead());
+			mTargetInReach = mForUnit->IsTargetInReach(mTarget.ToRead());
 			if (mTargetInReach)
 				mCanFireAtTarget = mForUnit->CanFireAt(mTarget.ToRead(), FALSE);
 		}
@@ -467,7 +467,7 @@ CUnit *CUnitAI::Unknown11()	// FUNCTION: 0x004ff710
 }
 
 //******************************************************************************************
-BOOL CUnitAI::Unknown7()	// FUNCTION: 0x004ffb60
+BOOL CUnitAI::StartFollowingEmitter()	// FUNCTION: 0x004ffb60
 {
 	if ((mSpawnedBy.ToRead()) && (mEmitterType))
 	{
@@ -484,7 +484,7 @@ BOOL CUnitAI::Unknown7()	// FUNCTION: 0x004ffb60
 // block before the follow call: the chooser gives the cst block's mForUnit load ecx (004ffd7d), and the shared AddEvent
 // tail and the return label stay in the follow block, whose epilogue (004ffd75) the no-script exit jumps to. With the
 // follow code as an early-return arm C2 put the follow block first (a near miss, 3 bytes).
-void CUnitAI::Unknown10(CEvent *event)	// FUNCTION: 0x004ffbb0
+void CUnitAI::FollowEmitter(CEvent *event)	// FUNCTION: 0x004ffbb0
 {
 	if ((!mSpawnedBy.ToRead()) || (mSpawnedBy->IsDying()))
 	{
@@ -528,7 +528,7 @@ void CUnitAI::Unknown10(CEvent *event)	// FUNCTION: 0x004ffbb0
 		CCollisionSeekingThing	*cst = mForUnit->GetCST();
 		if (cst)
 			cst->mIgnoreThing = NULL;
-		Unknown6();
+		StartFighting();
 		CUnit	*unit = mForUnit;
 		if (unit->GetMissionScript())
 			EVENT_MANAGER.AddEvent(READY_SCRIPT, unit, NEXT_FRAME);
@@ -541,7 +541,7 @@ void CUnitAI::Unknown10(CEvent *event)	// FUNCTION: 0x004ffbb0
 void CUnitAI::Unknown4ffdd0(CUnit *unit, BOOL a)	// FUNCTION: 0x004ffdd0
 {
 	mTarget = unit;
-	mForUnit->Unknown4fb840(unit);
+	mForUnit->SelectWeaponForTarget(unit);
 	mUnknown10 = a;
 }
 

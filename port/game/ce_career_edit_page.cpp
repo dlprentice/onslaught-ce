@@ -15,6 +15,7 @@
 #include "../platform/common/ce_career_backup.h"
 #include "../platform/common/ce_career_publish.h"
 #include "../platform/common/ce_record_mode.h"
+#include "ce_policy.h"
 #include "../platform/common/portlog.h"
 
 #include <stdio.h>
@@ -99,9 +100,7 @@ int						sDoneCount = 0;
 
 bool	permit()
 {
-	const char *r = getenv("BEA_PORT_RECORD"), *t = getenv("BEA_PORT_TAPE");
-	return PortCeMenus() && PortCeProjectCareerAllowed() && PortCeExtrasActive() &&
-		   (ce_record_ce_allowed() || ((!r || !*r) && (!t || !*t)));
+	return CePolicyCareerFilesAllowed(true);
 }
 
 bool	permitAdapter(void *)

@@ -330,7 +330,7 @@ void CSnow::RenderFlakes()	// FUNCTION: 0x00555460
 }
 
 //******************************************************************************************
-// STAND-IN (spelling, no code): the bracketed time is one more IL tuple: it moves a scheduling region edge (README), so the
+// STAND-IN (operand-order): the bracketed time is one more IL tuple: it moves a scheduling region edge (README), so the
 // fall vector's X is stored before its Z and Y are loaded (0055589d..005558a6), as in retail. Without the bracket the
 // function is 9 bytes off.
 void CSnow::Render()	// FUNCTION: 0x00555600
@@ -373,7 +373,7 @@ void CSnow::Render()	// FUNCTION: 0x00555600
 	LT.GetDevice()->SetVertexShaderConstantF(95, (float *)&one, 1);
 
 	D3DXVECTOR4	c;
-	c.x = (GAME.GetFrameRenderFraction() / 20.0f + ENGINE.GetRenderTime());	// STAND-IN (spelling, no code), see above
+	c.x = (GAME.GetFrameRenderFraction() / 20.0f + ENGINE.GetRenderTime());	// STAND-IN (operand-order), see above
 	LT.GetDevice()->SetVertexShaderConstantF(10, (float *)&c, 1);
 	c.x = mFallVector.X;
 	c.y = mFallVector.Y;
@@ -418,4 +418,4 @@ void CSnow::Render()	// FUNCTION: 0x00555600
 }
 
 // Inline functions from headers that this object emits; its vtables and matched code place them.
-// FUNCTION: 0x0040c640 ?Process@CSnow@@UAEXXZ
+// (CSnow::Process at 0x0040c640 is already annotated at its out-of-line definition above.)

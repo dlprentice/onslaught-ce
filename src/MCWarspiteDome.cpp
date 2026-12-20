@@ -61,7 +61,7 @@ void CMCWarspiteDome::GetPartTransform(CMeshPart *part, FVector *pos, FMatrix *o
 	else if (!strnicmp(name, "gun", 3))
 	{
 		SINT	n = atoi(part->mName + 3) - 1;
-		// STAND-IN (order; review F 2026-10-15): copy-initialised; `FVector old(...)` loses 0049efe0
+		// STAND-IN (operand-order): copy-initialised; `FVector old(...)` loses 0049efe0
 		FVector	old = FVector(dome->mOldRecoil[n], 0, 0);
 		FVector	now = FVector(dome->mRecoil[n], 0, 0);
 		float	f = GAME.GetFrameRenderFraction();

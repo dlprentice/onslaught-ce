@@ -131,14 +131,14 @@ def _read(root: Path, name: str) -> bytes:
         raise SourceIDError("input unavailable: " + name) from exc
 
 
-def _literal_settings(blob: bytes) -> tuple[tuple[str, ...], dict[str, str], int]:
+def _literal_settings(blob: bytes) -> tuple[tuple[str, ...], int]:
     try:
         tree = ast.parse(blob)
         found = {}
         for node in tree.body:
             if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
                 name = node.targets[0].id
-                if name in ("PUBLIC_REPLACEMENTS", "PUBLIC_SKIPPED_PATCHES", "NV_FRAGMENTS_SIZE"):
+                if name in ("PUBLIC_REPLACEMENTS", "NV_FRAGMENTS_SIZE"):
                     if name in found:
                         raise SourceIDError("duplicate public build setting")
                     if name == "NV_FRAGMENTS_SIZE" and isinstance(node.value, ast.BinOp) and isinstance(node.value.op, ast.Sub):
@@ -147,15 +147,12 @@ def _literal_settings(blob: bytes) -> tuple[tuple[str, ...], dict[str, str], int
                         value = ast.literal_eval(node.value)
                     found[name] = value
         replacements = found["PUBLIC_REPLACEMENTS"]
-        skipped = found["PUBLIC_SKIPPED_PATCHES"]
         size = found["NV_FRAGMENTS_SIZE"]
         if (type(replacements) is not tuple or not replacements or len(replacements) != len(set(replacements))
                 or any(type(n) is not str or "/" in n or _name(n) != n for n in replacements)
-                or type(skipped) is not dict or any(type(k) is not str or type(v) is not str
-                    or _name(k) != k or "/" in k or v not in replacements for k, v in skipped.items())
                 or type(size) is not int or size < 16 or size > 1024 * 1024):
             raise SourceIDError("invalid public build settings")
-        return replacements, skipped, size
+        return replacements, size
     except (KeyError, SyntaxError, ValueError, TypeError) as exc:
         raise SourceIDError("public build settings are not explicit literals") from exc
 
@@ -163,14 +160,17 @@ def _literal_settings(blob: bytes) -> tuple[tuple[str, ...], dict[str, str], int
 def _port_input(name: str) -> bool:
     parts = PurePosixPath(name).parts
     return (name.startswith("port/") and not name.startswith(NONPRODUCTION_PORT_ROOTS)
+            and not name.startswith("port/ce-src/")
             and "tests" not in parts and "docs" not in parts
             and (PurePosixPath(name).suffix.lower() in SOURCE_SUFFIXES or parts[-1] == "flags.txt")
             and name != "port/platform/common/nvtristrip_bridge.cpp")
 
 
 def _source_input(name: str) -> bool:
-    return ((name.startswith(("src/", "linklib/")) and not name.startswith("src/data/")) or _port_input(name)
-            or name.startswith(("port/patches/", "port/deps-patches/")) and name.endswith(".patch"))
+    return ((name.startswith(("src/", "linklib/")) and not name.startswith("src/data/"))
+            or name.startswith("port/ce-src/")
+            or _port_input(name)
+            or (name.startswith("port/deps-patches/") and name.endswith(".patch")))
 
 
 def _check_untracked(root: Path, tracked: frozenset[str]) -> None:
@@ -222,16 +222,6 @@ def _data_pins(blob: bytes) -> dict[str, str]:
 
 def _includes(logical: str, blob: bytes):
     text = blob.decode("latin-1")
-    if logical.startswith("port/patches/"):
-        here = None
-        for line in text.splitlines():
-            if line.startswith("+++ "):
-                path = line[4:].split("\t", 1)[0].split(" ", 1)[0]
-                here = "src/" + path.split("/", 1)[1] if "/" in path and path != "/dev/null" else None
-            elif here and line.startswith("+") and not line.startswith("+++"):
-                for name in INCLUDE.findall(line[1:]):
-                    yield here, name, '"' in line
-        return
     if PurePosixPath(logical).suffix.lower() not in SOURCE_SUFFIXES:
         return
     for name in QUOTED_INCLUDE.findall(text):
@@ -299,11 +289,15 @@ def source_entries(root: Path, *, with_ice=False) -> dict[str, bytes]:
         if name not in tracked:
             raise SourceIDError("required recipe is not indexed: " + name)
     recipes = {name: _read(root, name) for name in wanted_recipes}
-    replacements, skipped, nv_size = _literal_settings(recipes["port/build.py"])
-    excluded = set(PUBLIC_OMISSIONS) | {"src/" + name for name in replacements}
+    replacements, nv_size = _literal_settings(recipes["port/build.py"])
+    excluded = (set(PUBLIC_OMISSIONS) | {"src/" + name for name in replacements}
+                | {"port/ce-src/" + name for name in replacements})
     excluded.add("port/platform/common/nvtristrip_bridge.cpp")
-    excluded |= {"port/patches/" + name for name in skipped}
-    sources = {name: name for name in tracked if _source_input(name) and name not in excluded}
+    sources = {name: name for name in tracked
+               if _source_input(name) and not name.startswith("port/ce-src/") and name not in excluded}
+    for name in sorted(tracked):
+        if name.startswith("port/ce-src/") and name not in excluded:
+            sources["src/" + name[len("port/ce-src/"):]] = name
     for name in replacements:
         source = "port/platform/public/" + name
         if source not in tracked:

@@ -25,7 +25,10 @@ import subprocess
 import tempfile
 
 
+import sys
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'port'))
+import build as ce_build  # noqa: E402
 FILES = ("ltshell.cpp", "ltshell.h", "PCPlatform.cpp")
 CASES = ("inactive-close", "inactive-unrelated-close", "inactive-close-unrelated", "active-close",
          "active-unrelated", "active-idle", "inactive-unrelated", "inactive-empty", "inactive-restore")
@@ -331,18 +334,17 @@ def main():
     try:
         raw = {name: (args.source_root / "src" / name).read_bytes() for name in FILES}
         receipt["source_sha256"] = {name: digest(data) for name, data in raw.items()}
+        receipt["overlays"] = ce_build.overlay_file_sha256(FILES, root=args.source_root)
+        overlaid = ce_build.patched_text(FILES, root=args.source_root)
         for name, data in raw.items():
-            (out / name).write_bytes(data)
             (out / ("original-" + name)).write_bytes(data)
-        patches = [*sorted((args.source_root / "port/patches").glob("*.patch")), *args.patch]
-        for patch in patches:
+            (out / name).write_text(overlaid[name], encoding="latin-1")
+        for patch in args.patch:
             data = patch.read_bytes()
             sections = [s for s in re.split(br"(?=^--- a/)", data, flags=re.MULTILINE)
                         if any(s.startswith(f"--- a/{name}\n+++ b/{name}\n".encode()) for name in FILES)]
             if not sections:
-                if patch in args.patch:
-                    raise RuntimeError(f"extra patch has no applicable source sections: {patch}")
-                continue
+                raise RuntimeError(f"extra patch has no applicable source sections: {patch}")
             proc = subprocess.run(["patch", "--batch", "--forward", "--fuzz=0", "-p1", "-d", str(out), "-r", "-"],
                                   input=b"".join(sections), capture_output=True, timeout=10)
             receipt["patches"].append({"name": patch.name, "sha256": digest(data), "exit": proc.returncode,

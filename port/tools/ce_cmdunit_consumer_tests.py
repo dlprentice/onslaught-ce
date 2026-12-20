@@ -2,7 +2,7 @@
 """Execute actual unit dispatch bodies over real selection and shaped callbacks."""
 from pathlib import Path
 import hashlib,json,os,re,shutil,subprocess,tempfile
-ROOT=Path(__file__).resolve().parents[2];SOURCE=ROOT/'port/game/ce_cmdmap.cpp';DRIVER=ROOT/'port/tools/tests/ce_cmdunit_consumer_driver.cpp'
+ROOT=Path(__file__).resolve().parents[2];SOURCE=ROOT/'port/game/ce_cmdmap_orders.cpp';DRIVER=ROOT/'port/tools/tests/ce_cmdunit_consumer_driver.cpp'
 def function(source,name):
     start=re.search(r'^(?:bool|void) '+name+r'\([^;{}]*\)\s*\{',source,re.M).start();brace=source.index('{',start);depth=1;end=brace+1
     while depth:depth+=(source[end]=='{')-(source[end]=='}');end+=1

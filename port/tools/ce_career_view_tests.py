@@ -31,10 +31,16 @@ MISSIONS, MISSION, ROUTES, ROUTE, GOODIES, KILLS = 0x0006, 64, 0x1906, 8, 0x1F46
 
 def toolkit_career():
     """The Toolkit's tracked career, by path, when that checkout is beside this repository (also from a worktree of it)."""
-    for base in (ROOT, *ROOT.parents):
-        candidate = base.parent / "Onslaught-Career-Editor/tests_shared/fixtures/gold_career_save.bin"
+    env = os.environ.get("BEA_TOOLKIT")
+    if env:
+        candidate = Path(env) / "tests_shared/fixtures/gold_career_save.bin"
         if candidate.is_file():
             return candidate
+    for base in (ROOT, *ROOT.parents):
+        for name in ("onslaught-toolkit", "Onslaught-Career-Editor"):
+            candidate = base.parent / name / "tests_shared/fixtures/gold_career_save.bin"
+            if candidate.is_file():
+                return candidate
     return None
 
 

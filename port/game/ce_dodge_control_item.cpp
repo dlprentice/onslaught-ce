@@ -19,8 +19,7 @@ enum Prompt { Ready,Waiting,Conflict,Unsupported,SaveFailed };
 class DodgeKeyItem;
 DodgeKeyItem *owner=nullptr;
 bool capture(WORD key,KeyEventType event);
-// The shell stores pKeyTrapper (void), while mouse.cpp casts LT.GetKeytrap() to bool (*)(WORD, int).
-pKeyTrapper captureTrap() { return (pKeyTrapper)(void (*)(void))capture; }
+pKeyTrapper captureTrap() { return &capture; }
 bool reverseConflict=false;
 CeControlAction reverseOwner=CeControlAction::Dodge;
 

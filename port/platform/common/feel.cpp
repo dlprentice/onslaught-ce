@@ -403,14 +403,6 @@ void NoteText(const char *text)
 	}
 }
 
-void ArmNow(const char *why)
-{
-	gScript.Arm(Now());
-	char note[64];
-	snprintf(note, sizeof note, "arm %s frame %u", why, gFrame);
-	NoteText(note);
-}
-
 bool LoadScript(const char *path)
 {
 	FILE *f = fopen(path, "r");
@@ -776,7 +768,8 @@ extern "C" void PortFeelPresentEnd(void *device, long result)
 		if (gHeapOn)
 		{
 			struct mallinfo mi = mallinfo();
-			e->f[2] = (float)((unsigned)mi.uordblks / 1024u);
+			const unsigned heapKiB = (unsigned)mi.uordblks / 1024u;
+			e->f[2] = (float)heapKiB;
 		}
 #endif
 #endif

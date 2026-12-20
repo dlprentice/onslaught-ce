@@ -56,7 +56,7 @@ CDebris::~CDebris()	// FUNCTION: 0x00441320
 {
 	CDebris	*prev = NULL;
 	CDebris	*d = sFirst;
-	while (d != this)	// STAND-IN (layout; review F 2026-10-15): the null test as a break; `while (d && d != this)` loses 00441320
+	while (d != this)	// STAND-IN (control-flow): the null test as a break; `while (d && d != this)` loses 00441320
 	{
 		if (!d)
 			break;
@@ -147,6 +147,6 @@ void	CDebris::ShuffleDebris(FVector pos)	// FUNCTION: 0x00441490
 		}
 	}
 }
-// STAND-IN (link layout): retail's 180 unreferenced .bss bytes at the end of this object; no code in the specimen addresses them (an
+// STAND-IN (link-layout): retail's 180 unreferenced .bss bytes at the end of this object; no code in the specimen addresses them (an
 // end-stage concession, applied 2026-10-16; sized from the data-event alignment measurement).
 char gLinkBss_debris[180] = { 0 };

@@ -4,7 +4,7 @@ Status: experimental source; Linux production link and isolated installed-map ru
 Last updated: 2026-11-11
 Summary: a career-independent prototype loads a Companion-authored project and repositions existing named objects on an installed map.
 
-The Mission project page of the Companion app (in [Onslaught-Career-Editor](https://github.com/dlprentice/Onslaught-Career-Editor), called the Toolkit in its guides) keeps authored placement IDs, XYZ coordinates and source text in a
+The Mission project page of the Companion app (in [onslaught-toolkit](https://github.com/dlprentice/onslaught-toolkit), formerly Onslaught-Career-Editor) keeps authored placement IDs, XYZ coordinates and source text in a
 `.ceproject` document. Linking an installed map adds version 2's `map` record. Opening and saving an
 unlinked version-1 document preserves that earlier format.
 
@@ -52,9 +52,9 @@ for the level, returning before any level loads, with the reason on standard err
 Windows project execution has not been accepted.
 
 Project selection fences career reads and all career storage create/write/delete boundaries even before
-project validation (patch 0139, which also holds the launch). Patch 0202 fences the gameplay progression mutators
-used for outcomes, base-object persistence, kill/goodie updates and unlock slots, and holds the world-loading
-placement hooks. Invalid input stays in project mode and cannot
+project validation (`port/ce-src/` block `0139`, which also holds the launch). Block `0202` in `port/ce-src/`
+fences the gameplay progression mutators used for outcomes, base-object persistence, kill/goodie updates and
+unlock slots, and holds the world-loading placement hooks. Invalid input stays in project mode and cannot
 fall back to a career launch. Existing manual and ordinary game paths retain their behavior when the project
 flag is absent. Project loading writes no project, installed map, asset or career file. Normal CE logs/settings
 belong to the explicitly selected custom user directory.
@@ -97,8 +97,8 @@ resources (exit status 1). No partial project is reported as loaded.
 python3 port/tools/ce_project_tests.py --causal-controls
 ```
 
-The runner applies the actual patches to a private copy of the mirror's source, in the build's order and at fuzz 0 as
-the build does, compiles the real runtime owner in C++14,
+The runner projects the `port/ce-src/` overlays onto a private copy of the mirror's source as the build does,
+compiles the real runtime owner in C++14,
 and extracts the actual launch/world/career entry hooks into an authored fixture. It checks coordinate
 application before object initialization, refusal paths, the acceptance of a binding no placement uses, ordinary-mode
 behavior, career fences and unchanged authored input files. Compiling causal controls must fail their intended
@@ -109,12 +109,13 @@ without retail data.
 Those checks establish the contract and hooks. In a production build `ce_project.cpp` is a host-allocator unit
 (`pcxx` in `build.py`, as the boot authority and invitation parser are): it owns host STL buffers, exceptions and
 native file handles. It is not a network module, because the default public build's hooks call it as well.
-Both of its patches are main's, not the network's: 0139 applies ahead of the network patches that share its files, so
-main's queue stands without them, and in a build with the network each card writer's first statement is still the
-network career guard, with the project's storage guard right after it.
+Both of its `port/ce-src/` overlay blocks (`0139` and `0202`) are main's, not the network's: `0139` stands
+independent of the `CE_NETWORK_OFF`-guarded network blocks that share its files, so main's default build compiles
+cleanly without them, and in a build with the network each card writer's first statement is still the network career
+guard, with the project's storage guard right after it.
 
 ```sh
-python3 port/tools/run_ce_project_tests.py --help    # lab-only, and not in this tree: an installed game copy, gdb and the offscreen runner
+python3 port/tools/run_ce_project_driver.py --help    # lab-only, and not in this tree: an installed game copy, gdb and the offscreen runner
 ```
 
 That runner holds a frozen production binary to an installed map, keeping names, coordinates and frames in ignored

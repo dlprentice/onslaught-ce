@@ -22,7 +22,10 @@ import input_lifetime_tests as callers
 import menu_driver_markers
 from window_tests import private_ui_compile_args
 
+import sys
 ROOT=Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT/'port'))
+import build as ce_build  # noqa: E402
 CASES=("queue-causal","raw-queue-only","final-motion","additive-once","physical-hold-survives-release",
        "unset","unset-after-feed","focus","focus-race","focus-queued-epoch","destroy-epoch","wrong-event-window","queue-filter-failure","pair-bounds","reacquire","before-acquire","wrong-window","destroy",
        "replay","record","record-queue","replay-queue","queue-failure","overflow","sample-overflow","invalid-pairs","invalid-motion","button-map",
@@ -47,15 +50,10 @@ def main():
         resource.setrlimit(resource.RLIMIT_CORE,(0,0))
         sources={name:(ROOT/'src'/name).read_bytes() for name in callers.SOURCES}
         receipt['caller_source_sha256']={n:sha(raw) for n,raw in sources.items()}
-        for name,raw in sources.items():(out/name).write_bytes(raw)
-        for patch in sorted((ROOT/'port/patches').glob('*.patch')):
-            raw=patch.read_bytes();sections=[s for s in re.split(br'(?=^--- a/)',raw,flags=re.MULTILINE)
-                if any(s.startswith(f'--- a/{name}\n+++ b/{name}\n'.encode()) for name in callers.SOURCES)]
-            if not sections:continue
-            result=subprocess.run(['patch','--batch','--forward','--fuzz=0','-p1','-d',str(out),'-r','-'],input=b''.join(sections),capture_output=True,timeout=10)
-            receipt['patches'].append({'name':patch.name,'sha256':sha(raw),'exit':result.returncode})
-            if result.returncode:raise RuntimeError('actual caller patch failed: '+patch.name)
-        bodies={name:callers.definition((out/file).read_text(encoding='latin-1'),signature) for name,(file,signature) in callers.FUNCTIONS.items()}
+        texts=ce_build.patched_text(callers.SOURCES)
+        receipt['overlays']=ce_build.overlay_file_sha256(callers.SOURCES)
+        for name,text in texts.items():(out/name).write_text(text,encoding='latin-1')
+        bodies={name:callers.definition(texts[file],signature) for name,(file,signature) in callers.FUNCTIONS.items()}
         receipt['functions_sha256']={name:sha(body.encode()) for name,body in bodies.items()};(out/'callers.inc').write_text('\n'.join(bodies.values()))
         for name in ('window.cpp','dinput.cpp','portlog.cpp','inventory.cpp','input_activity.h','portlog.h'):
             raw=(args.source_root/'port/platform/common'/name).read_bytes();(out/name).write_bytes(raw)

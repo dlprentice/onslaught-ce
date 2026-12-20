@@ -35,11 +35,11 @@ public:
 	virtual void	GetPartTransform(CMeshPart *part, FVector *pos, FMatrix *ori, bool world);	// 4 (0049be00)
 	virtual void	AdjustFrame(CMeshPart *part, float *frame);	// 5 (0049c1d0)
 	virtual BOOL	Unknown8();								// 8 (0049c240)
-	virtual BOOL	Unknown10() { return TRUE; }			// 10 (the shared 004014a0)
-	virtual float	Unknown11() { return 0; }				// 11 (the shared 004bfc60)
-	virtual float	Unknown12() { return 0; }				// 12 (the shared 004bfc60)
-	virtual SINT	Unknown13() { return 90; }				// 13 (00405a00, emitted in BattleEngine.obj)
-	virtual BOOL	Unknown14() { return FALSE; }			// 14 (the shared 00405930): trace the ground under a foot
+	virtual BOOL	AlignToGroundNormal() { return TRUE; }			// 10 (the shared 004014a0)
+	virtual float	GetBodyPitch() { return 0; }				// 11 (the shared 004bfc60)
+	virtual float	GetBodyRoll() { return 0; }				// 12 (the shared 004bfc60)
+	virtual SINT	GetStepPhaseLimit() { return 90; }				// 13 (00405a00, emitted in BattleEngine.obj)
+	virtual BOOL	TraceGroundUnderFoot() { return FALSE; }			// 14 (the shared 00405930): trace the ground under a foot
 
 	void	SetMechParameters(float a, float b, float c, float d, float e, float f, int g);	// 00498bf0 (Stuart's name)
 	// Stuart's name; inline (CBattleEngine::Init stores +0x2c directly, 00405486)
@@ -108,10 +108,10 @@ public:
 	CMCGillM(IRenderableThing *thing) : CMCMech(thing) {}
 	// Retail 005dbc74 slot 10 overrides CMCMech's TRUE with FALSE.
 	// FUNCTION: 0x00405930
-	virtual BOOL	Unknown10() { return FALSE; }
-	virtual float	Unknown11();										// 11 (004963a0)
-	virtual float	Unknown12();										// 12 (004963c0)
-	virtual SINT	Unknown13();										// 13 (004f4820)
+	virtual BOOL	AlignToGroundNormal() { return FALSE; }
+	virtual float	GetBodyPitch();										// 11 (004963a0)
+	virtual float	GetBodyRoll();										// 12 (004963c0)
+	virtual SINT	GetStepPhaseLimit();										// 13 (004f4820)
 };
 
 // A Thunderhead's motion controller (vtable 005df890), built inline by CThunderHead::InitLegMotion (004f4799). Its
@@ -122,9 +122,9 @@ public:
 	CMCThunderHead(IRenderableThing *thing) : CMCMech(thing) {}
 	// Retail 005df890 slot 10 overrides CMCMech's TRUE with FALSE.
 	// FUNCTION: 0x00405930
-	virtual BOOL	Unknown10() { return FALSE; }
-	virtual float	Unknown11();										// 11 (0049ee70)
-	virtual SINT	Unknown13();									// 13 (out of line, ThunderHead.cpp: retail folds CMCGillM::Unknown13 into it)
+	virtual BOOL	AlignToGroundNormal() { return FALSE; }
+	virtual float	GetBodyPitch();										// 11 (0049ee70)
+	virtual SINT	GetStepPhaseLimit();									// 13 (out of line, ThunderHead.cpp: retail folds CMCGillM::GetStepPhaseLimit into it)
 };
 
 // Built inline by CBattleEngine::Init on the engine's IRenderableThing (004053f4..0040540d); its vtable 005d88ec is
@@ -134,9 +134,9 @@ class CMCBattleEngine : public CMCMech
 public:
 	CMCBattleEngine(CBattleEngine *engine) : CMCMech(engine) {}
 
-	virtual BOOL	Unknown10() { return FALSE; }						// 10 (00405930)
-	virtual float	Unknown11();										// 11 (00492f10: the engine's CalculatePitch)
-	virtual BOOL	Unknown14();										// 14 (MCBattleEngine.cpp; folded into 0040ac30)
+	virtual BOOL	AlignToGroundNormal() { return FALSE; }						// 10 (00405930)
+	virtual float	GetBodyPitch();										// 11 (00492f10: the engine's CalculatePitch)
+	virtual BOOL	TraceGroundUnderFoot();										// 14 (MCBattleEngine.cpp; folded into 0040ac30)
 };
 
 #endif

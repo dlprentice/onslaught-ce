@@ -181,7 +181,14 @@ extern "C" void PortCeMuseumVisitCancel(void) {
 #if defined(CE_VERSION) && !defined(CE_MUSEUM_VISIT_HOST_FIXTURE)
         const CeMuseumKeptOptions kept = CeMuseumKeepOptions(CAREER);
 #endif
+#if defined(__clang__) && __clang_major__ >= 20
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wnontrivial-memcall"
+#endif
         std::memcpy(&CAREER, gMuseumCareer, sizeof(CCareer));
+#if defined(__clang__) && __clang_major__ >= 20
+#pragma clang diagnostic pop
+#endif
 #if defined(CE_VERSION) && !defined(CE_MUSEUM_VISIT_HOST_FIXTURE)
         CeMuseumRestoreOptions(CAREER, kept);
 #endif

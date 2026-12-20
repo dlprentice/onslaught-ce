@@ -8,7 +8,7 @@ BEA_CE_PROJECT is the developer switch of the project-launch prototype (port/PRO
 game then skips the front end, loads that project's level and reads or writes no career. port/game/ce_project.cpp asks
 only whether the variable EXISTS (PortCeProjectRequested), so an empty value counts as a request. Everywhere else in the
 port an empty variable is an unset one. This suite builds the actual ce_project.cpp with
-port/tools/ce_project_empty_variable_driver.cpp and asks it what each caller asks, with the variable unset, empty and set:
+port/tools/tests/ce_project_empty_variable_driver.cpp and asks it what each caller asks, with the variable unset, empty and set:
 
 - unset: no request, careers allowed, the preflight passes without looking, no launch;
 - any value that is not empty: a request, careers refused (the prototype's design, covered by ce_project_tests.py). That holds
@@ -38,7 +38,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 OWNER = ROOT / "port/game/ce_project.cpp"
-DRIVER = ROOT / "port/tools/ce_project_empty_variable_driver.cpp"
+DRIVER = ROOT / "port/tools/tests/ce_project_empty_variable_driver.cpp"
 
 # What an empty BEA_CE_PROJECT is today (see the docstring).
 EMPTY_IS_A_REQUEST = False

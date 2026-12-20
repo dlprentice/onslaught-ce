@@ -27,6 +27,7 @@
 #include "TransitionHelpers.h"
 #include "data/MissionScripts/text/text.stf"
 #include "../platform/common/portlog.h"
+#include "../platform/common/ce_record_mode.h"
 #include "ce_museum.h"
 #include "ce_photo.h"
 #include "ce_editor.h"
@@ -547,13 +548,10 @@ public:
 	}
 	char mValue[CE_CATALOGUE_QUERY_MAX + 1];
 };
-template <class A, class B> struct CeSameType { static constexpr bool value = false; };
-template <class A> struct CeSameType<A, A> { static constexpr bool value = true; };
 bool CatalogueKeyTrap(WORD key, KeyEventType event);
 pKeyTrapper CatalogueTrap()
 {
-	static_assert(CeSameType<decltype(&CatalogueKeyTrap), bool (*)(WORD, KeyEventType)>::value, "CatalogueKeyTrap must match mouse.cpp bool trap");
-	return (pKeyTrapper)(void (*)(void))&CatalogueKeyTrap;
+	return &CatalogueKeyTrap;
 }
 void CatalogueTextEnd() { if (LT.GetKeytrap() == CatalogueTrap()) LT.SetKeytrap(NULL); }
 
@@ -861,7 +859,8 @@ public:
 		{
 			SIZE size;
 			font->GetTextExtent(wrapped[l], &size);
-			font->DrawTextWithShadow(320.f - float(size.cx / 2), y + line * l, colour, wrapped[l], 0, 0, 1.f, 1.f);
+			const long half = size.cx / 2;
+			font->DrawTextWithShadow(320.f - float(half), y + line * l, colour, wrapped[l], 0, 0, 1.f, 1.f);
 		}
 		return total;
 	}
@@ -1011,6 +1010,9 @@ static const SCeRow kEditorLandingRows[] = {
 	{L"Bonus Maps", CEA_EDITOR_GROUP_FIRST + 8, {L"Edit single-player bonus and race maps.", L"Your careers are not changed."}},
 };
 static const int kEditorLandingCount = int(sizeof(kEditorLandingRows) / sizeof(kEditorLandingRows[0]));
+#if defined(__GNUC__)
+__attribute__((unused))
+#endif
 static WCHAR kEditorGroupTitles[CE_EDITOR_GROUP_COUNT][24] = {
 	L"Episode 1", L"Episode 2", L"Episode 3", L"Episode 4", L"Episode 5",
 	L"Episode 6", L"Episode 7", L"Episode 8", L"Bonus Maps"
@@ -2852,6 +2854,28 @@ public:
 		if (PortCeNetOpenOnEntry())
 			PortCeNetOpen();
 #endif
+		// v0.1.17.10 one-time retirement notice: shown once per profile when entering the Onslaught CE hub
+		// from the main menu outside recording/replay/fenced runs and never over an existing return notice.
+		static bool sRetirementNoticeShown = false;
+		if (from == FEP_MAIN && PortCeMenus() && !FEMESSBOX.BeingDisplayed() && !sRetirementNoticeShown)
+		{
+			const CeRunContext ctx = ce_run_context_eval();
+			if (!ctx.has_record_src && !ctx.fenced && !ctx.hard_blocked &&
+				CE_SettingGetBool("retirement_notice_011710", 0) == 0)
+			{
+				sRetirementNoticeShown = true;
+				CE_SettingSet("retirement_notice_011710", 1);
+				ShowMessage(
+					"Onslaught CE v0.1.17.10 Notice\n\n"
+					"Experimental modes (Museum, Map Editor, Commander, Play Any Unit, Sandbox, Carrier Clash, "
+#ifndef CE_NETWORK_OFF
+					"Flagship Duel, Mods, Network) will retire in v0.2.0 and are planned for the upcoming 64-bit edition.\n\n"
+#else
+					"Flagship Duel, Mods) will retire in v0.2.0 and are planned for the upcoming 64-bit edition.\n\n"
+#endif
+					"v0.1.17.10 stays archived on GitHub. Your mods and projects folders will not be deleted.");
+			}
+		}
 	}
 
 	CCeMenu	*mMenu;

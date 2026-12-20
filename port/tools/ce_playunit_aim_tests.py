@@ -13,7 +13,10 @@ import re
 import subprocess
 import tempfile
 
+import sys
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "port"))
+import build as ce_build  # noqa: E402
 
 
 def block(text, brace):
@@ -32,20 +35,10 @@ def function(text, name):
 
 
 def unit_mirror(folder, before_aim=False):
-    dest = folder / "Unit.cpp"
-    dest.write_text((ROOT / "src/Unit.cpp").read_text())
-    for patch in sorted((ROOT / "port/patches").glob("*.patch")):
-        if before_aim and patch.name.startswith("0275-"):
-            continue
-        parts = re.split(r"(?=^--- )", patch.read_text(), flags=re.M)
-        selected = "".join(part for part in parts
-                           if re.search(r"^\+\+\+ (?:[ab]/)?Unit\.cpp(?:\s|$)", part, re.M))
-        if selected:
-            result = subprocess.run(["patch", "--batch", "--fuzz=0", "-p1", "-d", str(folder)],
-                                    input=selected, text=True, capture_output=True)
-            if result.returncode:
-                raise RuntimeError("Unit.cpp patch did not apply: " + patch.name)
-    return dest.read_text()
+    skip = ce_build.overlay_id_closure("0275", ("Unit.cpp",)) if before_aim else ()
+    text = ce_build.patched_text(["Unit.cpp"], skip=skip)["Unit.cpp"]
+    (folder / "Unit.cpp").write_text(text, encoding="latin-1")
+    return text
 
 
 def native_aim(text):
@@ -98,7 +91,8 @@ def main():
         mirror = unit_mirror(work, before_aim=args.baseline)
         source = (ROOT / "port/tools/tests/ce_playunit_aim_driver.cpp").read_text()
         owner = (ROOT / "port/game/ce_playunit.cpp").read_text()
-        pieces = [native_aim(mirror), function(owner, "PortCePlayUnitAimPoint"), function(owner, "DriveFire")]
+        weapons = (ROOT / "port/game/ce_playunit_weapons.cpp").read_text()
+        pieces = [native_aim(mirror), function(owner, "PortCePlayUnitAimPoint"), function(weapons, "DriveFire")]
         variants = [("native", pieces)]
         if args.causal_controls:
             if args.baseline:

@@ -22,7 +22,7 @@ enum EMemoryType { FIXTURE_MEMORY };
 enum EPCText { FIXTURE_TEXT };
 enum EFontType { FONT_SMALL, FONT_NORMAL };
 enum KeyEventType { KEY_EVENT_DOWN, KEY_EVENT_UP, KEY_EVENT_CHAR };
-using pKeyTrapper = void (*)(WORD, KeyEventType);
+using pKeyTrapper = bool (*)(WORD, KeyEventType);
 enum {
     PORT_CE_NO_LISTS, FEP_LANGUAGE_TEST, FES_BACK, FES_SELECT, FES_MOVE,
     BUTTON_PAUSE_MENU_SELECT, BUTTON_FRONTEND_MENU_BACK,

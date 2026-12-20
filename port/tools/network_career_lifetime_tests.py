@@ -18,8 +18,11 @@ import subprocess
 import tempfile
 
 
+import sys
 ROOT = Path(__file__).resolve().parents[2]
-GUARD = ROOT / "port/patches/0185-network-career-write-fence.patch"
+sys.path.insert(0, str(ROOT / "port"))
+import build as ce_build  # noqa: E402
+GUARD_ID = "0185"
 BOOT = ROOT / "port/game/ce_network_boot.cpp"
 SESSION = ROOT / "port/game/ce_network_lockstep.cpp"
 
@@ -129,7 +132,7 @@ def extract_shutdown(source, lockstep_getter):
 
 
 def make_fixture(broken_guard=False, broken_lifetime=False):
-    names, blocks, pointer, reset_value = extract_guards(GUARD.read_text(encoding="utf-8"))
+    names, blocks, pointer, reset_value = extract_guards(ce_build.overlay_diff_text(GUARD_ID))
     boot, lockstep = names
     variable, getter_body, store = extract_boot(BOOT.read_text(encoding="utf-8"), boot)
     _shutdown, shutdown_body, calls, end_call = extract_shutdown(

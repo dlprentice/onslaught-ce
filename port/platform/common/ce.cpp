@@ -21,50 +21,71 @@
 
 bool PortCeLayer()
 {
-	static int on = -1;
-	if (on < 0)
+	// Lazily latched on first call (zero static constructors). Kept self-contained inside this function
+	// so standalone test harnesses that extract PortCeLayer() directly compile without extra headers.
+	struct CeRunContext
 	{
+		bool initialized;
+		bool layer;
+		bool recordCeAllowed;
+	};
+	static CeRunContext ctx = {false, false, false};
+	if (!ctx.initialized)
+	{
+		ctx.initialized = true;
 		const char *force = getenv("BEA_PORT_CE_LAYER");	// screenshots of the CE layer during a replay: 1 forces it on
 		if (force && *force)
-			return (on = force[0] == '1');
-		const char *names[] = {"BEA_PORT_CLOCK", "BEA_PORT_TAPE", "BEA_PORT_PROBES", "BEA_PORT_RECORD"};
-		on = 1;
-		for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); ++i)
 		{
-			const char *v = getenv(names[i]);
+			ctx.layer = (force[0] == '1');
+			return ctx.layer;
+		}
+		enum EnvRole
+		{
+			ENV_FENCE      = 1u << 0,
+			ENV_RECORD_SRC = 1u << 1,
+			ENV_HARD_BLOCK = 1u << 2
+		};
+		struct EnvRule
+		{
+			const char *name;
+			unsigned roles;
+		};
+		static const EnvRule kEnvTable[] = {
+			{"BEA_PORT_CLOCK",     ENV_FENCE},
+			{"BEA_PORT_TAPE",      ENV_FENCE | ENV_RECORD_SRC},
+			{"BEA_PORT_PROBES",    ENV_FENCE},
+			{"BEA_PORT_RECORD",    ENV_FENCE | ENV_RECORD_SRC},
+			{"BEA_PORT_PILOT",     ENV_HARD_BLOCK},
+			{"BEA_PORT_AUTOPILOT", ENV_HARD_BLOCK},
+			{"BEA_NET_HOST",       ENV_HARD_BLOCK},
+			{"BEA_NET_JOIN",       ENV_HARD_BLOCK},
+			{"BEA_LOCKSTEP_HOST",  ENV_HARD_BLOCK},
+			{"BEA_LOCKSTEP_JOIN",  ENV_HARD_BLOCK}
+		};
+		bool fenced = false;
+		bool hasRecordSrc = false;
+		bool hardBlocked = false;
+		for (size_t i = 0; i < sizeof(kEnvTable) / sizeof(kEnvTable[0]); ++i)
+		{
+			const char *v = getenv(kEnvTable[i].name);
 			if (v && *v)
-				on = 0;
+			{
+				if (kEnvTable[i].roles & ENV_FENCE) fenced = true;
+				if (kEnvTable[i].roles & ENV_RECORD_SRC) hasRecordSrc = true;
+				if (kEnvTable[i].roles & ENV_HARD_BLOCK) hardBlocked = true;
+			}
 		}
-#ifdef PORT_CE_RECORD_MODE_H
-		if (!on && ce_record_ce_allowed())
-			on = 1;
-#elif defined(CE_VERSION)
+#ifdef CE_VERSION
 		const char *recCe = getenv("BEA_PORT_RECORD_CE");
-		if (!on && recCe && recCe[0] == '1' && recCe[1] == '\0')
-		{
-			bool hasTapeOrRec = false;
-			for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); ++i)
-			{
-				const char *v = getenv(names[i]);
-				if (v && *v && strlen(names[i]) > 9 &&
-				    (strcmp(names[i] + 9, "TAPE") == 0 || strcmp(names[i] + 9, "RECORD") == 0))
-					hasTapeOrRec = true;
-			}
-			const char *hard[] = {"BEA_PORT_PILOT", "BEA_PORT_AUTOPILOT",
-								  "BEA_NET_HOST", "BEA_NET_JOIN", "BEA_LOCKSTEP_HOST", "BEA_LOCKSTEP_JOIN"};
-			bool blocked = !hasTapeOrRec;
-			for (size_t i = 0; i < sizeof(hard) / sizeof(hard[0]); ++i)
-			{
-				const char *v = getenv(hard[i]);
-				if (v && *v)
-					blocked = true;
-			}
-			if (!blocked)
-				on = 1;
-		}
+		ctx.recordCeAllowed = (recCe && recCe[0] == '1' && recCe[1] == '\0') && hasRecordSrc && !hardBlocked;
+#else
+		(void)hasRecordSrc;
+		(void)hardBlocked;
+		ctx.recordCeAllowed = false;
 #endif
+		ctx.layer = !fenced || ctx.recordCeAllowed;
 	}
-	return on == 1;
+	return ctx.layer;
 }
 
 extern "C" int PortCeRecordFeaturesAllowed(void)
@@ -289,7 +310,7 @@ static char *ce_ini_read(int *ok = NULL, size_t *length = NULL)
 	bool bad = false;
 #ifndef _WIN32
 	struct stat before, after, named;
-	if (fstat(fileno(f), &before) != 0 || before.st_size < 0 || before.st_size > (1u << 20)) bad = true;
+	if (fstat(fileno(f), &before) != 0 || before.st_size < 0 || static_cast<unsigned long long>(before.st_size) > (1ull << 20)) bad = true;
 #endif
 	char buf[4096];
 	while (!bad && (got = fread(buf, 1, sizeof(buf), f)) > 0)
@@ -1095,7 +1116,6 @@ extern "C" int CE_UserDirForDialog(char *out, int n, int (*shown)(int))
 		snprintf(out, (size_t)n, "%s%s", name, user + l);
 		return 1;
 	}
-	const char *xdg = getenv("XDG_DATA_HOME");
 	if (custom && *custom)
 		snprintf(out, (size_t)n, "the folder that was chosen for Onslaught CE's careers and settings");
 #ifdef _WIN32
@@ -1103,7 +1123,7 @@ extern "C" int CE_UserDirForDialog(char *out, int n, int (*shown)(int))
 		snprintf(out, (size_t)n, "the Onslaught CE folder in your AppData Roaming folder (to open it, type %%APPDATA%% "
 				 "into File Explorer's address bar)");
 #else
-	else if (xdg && *xdg)
+	else if (const char *xdg = getenv("XDG_DATA_HOME"); xdg && *xdg)
 		snprintf(out, (size_t)n, "the onslaught-ce folder in your data folder (the folder your XDG data home setting "
 				 "names)");
 	else

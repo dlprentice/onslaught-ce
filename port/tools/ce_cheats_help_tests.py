@@ -14,7 +14,7 @@ from ce_editor_lifecycle_tests import definition
 
 ROOT = Path(__file__).resolve().parents[2]
 FRONTEND = ROOT / "port/game/ce_frontend.cpp"
-DRIVER = ROOT / "port/tools/ce_cheats_help_driver.cpp"
+DRIVER = ROOT / "port/tools/tests/ce_cheats_help_driver.cpp"
 
 
 def function(source, signature):

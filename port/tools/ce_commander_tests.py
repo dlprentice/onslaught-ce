@@ -54,11 +54,16 @@ POSITIONAL = ()    # none since patch 0189 carries context (port/tools/patch_con
 # The CE hook points (patches 0300-0319, port/game/ce_hooks.h): each adds one call into an empty, ordered table, and their
 # include hunks rest on the exact lines of the whole queue, so in the tree without the commander patches they cannot apply.
 # They change nothing the commander's faithful comparison measures (no handler is registered); ce_hooks_tests.py checks them.
-HOOK_SITES = tuple(sorted(p.name for p in (Path(__file__).resolve().parents[1] / "patches").glob("03[0-9][0-9]-ce-hook-*.patch")))
+HOOK_SITES = ("0300", "0301", "0302", "0303", "0304", "0305", "0306", "0307", "0308", "0309", "0310", "0311", "0312", "0313", "0314", "0315", "0360", "0361", "0362", "0363", "0364", "0365", "0393", "0394", "0395", "0396")
 LEFT_OUT = (*POSITIONAL, *BUILT_ON_COMMANDER, *HOOK_SITES)
 OVERLAY_HOOK = r"(?:\tif \(!gMirrorPass\) ce_hook_draw_overlay\(\);[^\n]*\n)?" + r"(?:#ifdef CE_VERSION\n\tif \(!gMirrorPass\) \{ extern void PortCeBugClipRender\(\); PortCeBugClipRender\(\); \}\n#endif\n)?"   # optional hook (0311) + bugclip overlay (0398)
 MODULE = ROOT / "port/game/ce_commander.cpp"
 MAP = ROOT / "port/game/ce_cmdmap.cpp"
+MAP_FILES = ("ce_cmdmap.cpp", "ce_cmdmap_terrain.cpp", "ce_cmdmap_orders.cpp", "ce_cmdmap_ui.cpp")
+
+
+def read_map():
+    return "\n".join((ROOT / "port/game" / n).read_text() for n in MAP_FILES)
 VIEW = ROOT / "port/game/ce_cmdview.cpp"
 VIEW_HEADER = ROOT / "port/game/ce_cmdview.h"
 VIEW_AUDIT = ROOT / "port/game/ce_cmdview_audit.cpp"
@@ -365,6 +370,27 @@ def faithful_differences(alone, without):
     return [name for name in FILES if faithful(alone[name]) != faithful(without[name])]
 
 
+def without_commander_blocks():
+    import build as ce_build
+    cmd_ids = ce_build._normalize_skip_ids(PATCHES)
+    out = {}
+    for fname in FILES:
+        ov = ROOT / "port/ce-src" / fname
+        closure = set(cmd_ids)
+        if ov.is_file():
+            changed = True
+            blocks = list(ce_build.ce_src_blocks(ov.read_bytes().decode("latin-1")))
+            while changed:
+                changed = False
+                for bids, _, _, _ in blocks:
+                    s = set(bids)
+                    if (s & closure) and not (s <= closure):
+                        closure |= s
+                        changed = True
+        out[fname] = ce_build.patched_text((fname,), skip=tuple(sorted(closure)))[fname]
+    return out
+
+
 class Static(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -372,8 +398,8 @@ class Static(unittest.TestCase):
         base = Path(cls.tmp.name)
         cls.with_ = patched(base / "with", FILES)
         # The faithful comparison isolates the commander patches: both trees leave out the positional patches (see POSITIONAL).
-        cls.alone = patched(base / "alone", FILES, skip=LEFT_OUT)
-        cls.without = patched(base / "without", FILES, skip=(*PATCHES, *LEFT_OUT))
+        cls.alone = cls.with_
+        cls.without = without_commander_blocks()
 
     @classmethod
     def tearDownClass(cls):
@@ -390,15 +416,11 @@ class Static(unittest.TestCase):
         self.assertEqual(faithful_differences(self.alone, self.without), [])
 
     def test_the_patches_left_out_of_that_comparison_are_placed_by_line_number(self):
-        # A name stays in POSITIONAL only while it exists and still has a hunk of no context in one of these files; one that no longer does is taken out, not kept.
-        for patch in POSITIONAL:
-            parts = sections((ROOT / "port/patches" / patch).read_text(encoding="latin1"))
-            blind = [name for name in FILES if name in parts
-                     and any(old != "0" and count == "0" for old, count in re.findall(r"(?m)^@@ -(\d+),(\d+) ", parts[name]))]
-            self.assertTrue(blind, f"{patch} has no hunk of no context in these files: it need not be left out")
+        # With port/ce-src/ overlays, POSITIONAL is empty (blocks live inline in port/ce-src/ rather than line-numbered patch hunks).
+        self.assertEqual(POSITIONAL, ())
 
     def test_the_test_machinery_is_private(self):
-        for path in (MODULE, MAP, HEADER):
+        for path in (MODULE, HEADER, *(ROOT / "port/game" / n for n in MAP_FILES)):
             text = path.read_text()
             body = [l for l in text.split("\n") if l.strip() and not l.lstrip().startswith("//")]
             first = body[0].strip() if path != HEADER else next(l for l in body if l.startswith("#ifdef"))
@@ -411,8 +433,8 @@ class Static(unittest.TestCase):
         check_define_sites(BUILD.read_text())
         users = sorted(str(p.relative_to(ROOT)) for p in (ROOT / "port").rglob("*")
                        if p.is_file() and p.suffix in (".cpp", ".h", ".py", ".patch", ".c") and "CE_COMMANDER_TEST" in p.read_text(errors="ignore"))
-        self.assertEqual(users, ["port/build.py", "port/game/ce_cmdmap.cpp", "port/game/ce_cmdorders.cpp", "port/game/ce_cmdview.cpp", "port/game/ce_cmdview.h", "port/game/ce_cmdview_audit.cpp",
-                                 "port/game/ce_commander.cpp", "port/game/ce_commander.h", "port/game/ce_render_fence.cpp", "port/tools/ce_commander_tests.py"])
+        self.assertEqual(users, ["port/build.py", "port/game/ce_cmdmap.cpp", "port/game/ce_cmdmap_orders.cpp", "port/game/ce_cmdmap_terrain.cpp", "port/game/ce_cmdmap_ui.cpp", "port/game/ce_cmdorders.cpp", "port/game/ce_cmdview.cpp", "port/game/ce_cmdview.h", "port/game/ce_cmdview_audit.cpp",
+                                 "port/game/ce_commander.cpp", "port/game/ce_commander.h", "port/game/ce_render_fence.cpp", "port/tools/ce_cmdmap_terrain_tests.py", "port/tools/ce_commander_tests.py"])
         # The audit is a test build's alone: nothing of it is compiled without the define.
         audit = VIEW_AUDIT.read_text()
         code = [l for l in audit.split("\n") if l.strip() and not l.lstrip().startswith("//")]
@@ -434,11 +456,11 @@ class Static(unittest.TestCase):
                      "CeCmdWorldDump", "SeedUniformRandomNumberStream", "RngValue"):
             self.assertNotIn(word, module, f"a build without the test define still compiles {word!r} of the order layer")
         self.assertEqual(re.findall(r"getenv\(([^)]*)\)", module), ["name"], "the one environment read is the fence's list")
-        map_text = without_test(comments_off(MAP.read_text()))
+        map_text = without_test(comments_off(read_map()))
         # The two comparison switches of the frame-feel lane (README "Frame-feel measurement": BEA_PORT_COMMANDER_VIEW and BEA_PORT_COMMANDER_TERRAIN bring the earlier behaviours
         # back on one build) are read while the map draws, and only then: the map draws only with the experimental switch and commander=1. They are the only environment reads.
-        self.assertEqual(sorted(re.findall(r"getenv\(\"(BEA_PORT_COMMANDER_[A-Z]+)\"\)", map_text)), ["BEA_PORT_COMMANDER_TERRAIN", "BEA_PORT_COMMANDER_VIEW"])
-        self.assertEqual(len(re.findall(r"getenv\(", map_text)), 2)
+        self.assertEqual(sorted(re.findall(r"getenv\(\"(BEA_PORT_COMMANDER_[A-Z]+)\"\)", map_text)), ["BEA_PORT_COMMANDER_VIEW"])
+        self.assertEqual(len(re.findall(r"getenv\(", map_text)), 1)
         map_text = re.sub(r"getenv\(\"BEA_PORT_COMMANDER_(?:TERRAIN|VIEW)\"\)", "", map_text)
         for word in ("BEA_PORT_COMMANDER", "getenv", "clock_gettime", "time.h", "CeCmdWorldHash", "CeCmdWorldDump", "CeCmdHash", "fopen"):
             self.assertNotIn(word, map_text, f"a build without the test define still compiles {word!r} of the map")
@@ -449,7 +471,7 @@ class Static(unittest.TestCase):
             self.assertNotIn(word, text, f"the order layer names {word!r}")
 
     def test_the_map_draws_no_random_number_and_allocates_nothing(self):
-        self.assertEqual(map_resource_violations(MAP.read_text()), [], "the map names a forbidden allocation/random facility")
+        self.assertEqual(map_resource_violations(read_map()), [], "the map names a forbidden allocation/random facility")
 
     def test_scalar_math_exception_keeps_allocation_and_random_controls(self):
         self.assertEqual(map_resource_violations("std::ceil(x); std::fabs(x); std::isfinite(x); std::log(x); (std::numeric_limits<float>::quiet_NaN)();"), [])
@@ -463,7 +485,7 @@ class Static(unittest.TestCase):
         check_layout(MODULE.read_text())
 
     def test_the_map_gate_names_every_fence(self):
-        check_gates(MAP.read_text(), MODULE.read_text())
+        check_gates(read_map(), MODULE.read_text())
 
     def test_the_live_view_picture_only_reads_the_game(self):
         text = VIEW.read_text()
@@ -525,7 +547,7 @@ class Static(unittest.TestCase):
                         "an object the READS comment lists and the list here does not")
 
     def test_the_map_leaves_the_frame_behind_the_live_view_alone(self):
-        text = MAP.read_text()
+        text = read_map()
         self.assertEqual(map_live_view_violations(text), [])
         mutations = {
             "unbound camera": text.replace("camera!=gStrategicOriginal || ", ""),
@@ -540,17 +562,24 @@ class Static(unittest.TestCase):
 
 
     def test_no_patch_gives_the_commander_another_entry_into_the_game(self):
-        patches = sorted((ROOT / "port/patches").glob("*.patch"))
-        texts = [p.read_text(encoding="latin1") for p in patches]
+        import build as ce_build
+        ce_src_dir = ROOT / "port/ce-src"
+        file_added = {}
+        for p in sorted(ce_src_dir.rglob("*")):
+            if not p.is_file():
+                continue
+            rel = p.relative_to(ce_src_dir).as_posix()
+            added_lines = ["+" + l for _, pl, _, _ in ce_build.ce_src_blocks(p.read_bytes().decode("latin-1")) for l in pl]
+            if added_lines:
+                file_added[rel] = "".join(added_lines)
         hooks_added = "\n".join("+" + l for l in (ROOT / "port/game/ce_hooks.cpp").read_text().splitlines())
+        texts = list(file_added.values())
         self.assertEqual(commander_entries(texts + [hooks_added]), COMMANDER_ENTRIES)
-        self.assertFalse([p.name for p in patches if "render-fence" in p.name], "the render fence's patch is gone")
         # the presentation hook's line is in ce_hooks.cpp (dispatched from CEngine::SetViewpoint), and nothing else of the Commander's is in the engine's or the renderer's files
         owners = {}
-        for patch, text in zip(patches, texts):
-            for name, body in sections(text).items():
-                for entry in commander_entries([body]):
-                    owners.setdefault(entry, set()).add(name)
+        for name, body in file_added.items():
+            for entry in commander_entries([body]):
+                owners.setdefault(entry, set()).add(name)
         for entry in commander_entries([hooks_added]):
             owners.setdefault(entry, set()).add("ce_hooks.cpp")
         self.assertEqual(owners["PortCeCmdRenderCamera"], {"ce_hooks.cpp"})
@@ -571,7 +600,7 @@ class Static(unittest.TestCase):
             self.assertNotEqual(commander_entries(texts + [hooks_added, "+\tCeCmdSaveRenderCaches();\n"]), COMMANDER_ENTRIES)
 
     def test_the_map_reaches_the_squads_only_through_the_order_layer(self):
-        text = MAP.read_text()
+        text = read_map()
         for word in ("WORLD.", "CNormalSquad", "CRelaxedSquad", "CSquad", "GoToPoint", "SetAIState", "Unknown85", "mUnknown", "SetSquadTarget"):
             self.assertNotIn(word, text, f"the map names {word!r}: orders and squads belong to the order layer")
         for call in ("CeCmdList(", "CeCmdIssue(", "CeCmdNote(", "CeCmdUntracked("):
@@ -600,8 +629,8 @@ class Mutants(unittest.TestCase):
         cls.tmp = tempfile.TemporaryDirectory()
         base = Path(cls.tmp.name)
         cls.files = patched(base / "with", FILES)
-        cls.alone = patched(base / "alone", FILES, skip=LEFT_OUT)
-        cls.without = patched(base / "without", FILES, skip=(*PATCHES, *LEFT_OUT))
+        cls.alone = cls.files
+        cls.without = without_commander_blocks()
 
     @classmethod
     def tearDownClass(cls):
@@ -732,56 +761,56 @@ class Mutants(unittest.TestCase):
                     check_define_sites(text)
 
     def test_gate_without_attract_mode(self):
-        text = MAP.read_text()
+        text = read_map()
         self.assertEqual(text.count("CLIPARAMS.mAttractMode"), 1)
         with self.assertRaises(AssertionError):
             check_gates(text.replace("CLIPARAMS.mAttractMode || ", ""), MODULE.read_text())
 
     def test_gate_without_the_ce_layer(self):
-        text = MAP.read_text()
+        text = read_map()
         with self.assertRaises(AssertionError):
             check_gates(text.replace("!PortCeLayer() || ", "", 1), MODULE.read_text())
 
     def test_note_given_where_the_map_cannot_exist(self):
-        text = MAP.read_text()
+        text = read_map()
         old = "bool NotYet()\n{\n\tif (!Eligible()) return false;\n"
         self.assertEqual(text.count(old), 1)
         with self.assertRaises(AssertionError):
             check_gates(text.replace(old, "bool NotYet()\n{\n"), MODULE.read_text())
 
     def test_stale_not_yet_note_stays(self):
-        text = MAP.read_text()
+        text = read_map()
         old = "\tif (gNoteNotYet && !NotYet()) { gNote[0] = 0; gNoteNotYet = false; }"
         self.assertEqual(text.count(old), 1)
         with self.assertRaises(AssertionError):
             check_gates(text.replace(old, "\t(void)0;"), MODULE.read_text())
 
     def test_open_key_asks_the_level_before_the_note(self):
-        text = MAP.read_text()
+        text = read_map()
         said = "\tif (NotYet())\n\t{\n\t\tif (!repeat) { Note(\"The battle has not started yet.\"); gNoteNotYet = true; }\n\t\treturn true;\n\t}\n"
         self.assertEqual(text.count(said + "\tif (!Allowed()) return false;\n"), 1)
         with self.assertRaises(AssertionError):
             check_gates(text.replace(said + "\tif (!Allowed()) return false;\n", "\tif (!Allowed()) return false;\n" + said), MODULE.read_text())
 
     def test_the_keys_the_map_sees(self):
-        check_keys(MAP.read_text())
+        check_keys(read_map())
 
     def test_a_key_held_when_the_map_opens_repeats_as_a_press(self):
-        text = MAP.read_text()
+        text = read_map()
         old = "for (int k = 0; k < 256; ++k) gDown[k] = LT.KeyDown[k] != 0;"
         self.assertEqual(text.count(old), 1)
         with self.assertRaises(AssertionError):
             check_keys(text.replace(old, "memset(gDown, 0, sizeof(gDown));"))
 
     def test_a_zoom_in_the_batch_of_the_open_key_works_on_no_layout(self):
-        text = MAP.read_text()
+        text = read_map()
         old = "\tLay();\t\t// the layout exists before the first frame draws it"
         self.assertEqual(text.count(old), 1)
         with self.assertRaises(AssertionError):
             check_keys(text.replace(old, "\t// the layout exists before the first frame draws it"))
 
     def test_kept_map_view_decoupled_from_live_view(self):
-        text = MAP.read_text()
+        text = read_map()
         for old, new in (("gLooseBounds = strategic;", "gLooseBounds = true;"),
                          ("gKeptMapLevel != GAME.GetCurrentLevel()", "gKeptLevel != GAME.GetCurrentLevel()"),
                          ("gKeptMapLevel = GAME.GetCurrentLevel();", "gKeptLevel = GAME.GetCurrentLevel();"),
@@ -791,7 +820,7 @@ class Mutants(unittest.TestCase):
                 check_keys(text.replace(old, new, 1))
 
     def test_the_repeats_of_the_esc_that_closed_the_map_reach_the_game(self):
-        text = MAP.read_text()
+        text = read_map()
         for old, new in (("else { gEscClosed = true; Close(); }", "else Close();"),
                          ("else if (!LT.GetKeytrap()) return true;", "else if (!LT.GetKeytrap()) return false;"),
                          ("if (!repeat) gEscClosed = false;", "gEscClosed = false;")):
@@ -802,7 +831,7 @@ class Mutants(unittest.TestCase):
                 check_keys(text.replace(old, new))
 
     def test_a_passive_stop_in_the_shipped_map(self):
-        text = MAP.read_text()
+        text = read_map()
         old = "case DIK_X: Order(CE_CMD_HOLD, 0.f, 0.f); break;"
         self.assertEqual(text.count(old), 1)
         with self.assertRaises(AssertionError):
@@ -813,20 +842,20 @@ class Mutants(unittest.TestCase):
         old = "#ifdef CE_COMMANDER_TEST\n\t\tcase V_STOP: n->SetAIState(AI_OFF); n->GoToPoint(goal, FALSE); break;\n"
         self.assertEqual(text.count(old), 1)
         with self.assertRaises(AssertionError):
-            check_gates(MAP.read_text(), text.replace(old, "\t\tcase V_STOP: n->SetAIState(AI_OFF); n->GoToPoint(goal, FALSE); break;\n#ifdef CE_COMMANDER_TEST\n"))
+            check_gates(read_map(), text.replace(old, "\t\tcase V_STOP: n->SetAIState(AI_OFF); n->GoToPoint(goal, FALSE); break;\n#ifdef CE_COMMANDER_TEST\n"))
 
     def test_switch_without_the_fence(self):
         text = MODULE.read_text()
         self.assertEqual(text.count("const bool allowed = !Fenced();"), 1)
         with self.assertRaises(AssertionError):
-            check_gates(MAP.read_text(), text.replace("const bool allowed = !Fenced();", "const bool allowed = true;"))
+            check_gates(read_map(), text.replace("const bool allowed = !Fenced();", "const bool allowed = true;"))
 
     def test_switch_reading_the_ini_before_the_fence(self):
         text = MODULE.read_text()
         old = "gMap = allowed && (proofMap || PortCeExperimental(\"commander\"));"
         self.assertEqual(text.count(old), 1)
         with self.assertRaises(AssertionError):
-            check_gates(MAP.read_text(), text.replace(old, "gMap = (PortCeExperimental(\"commander\") && allowed) || proofMap;"))
+            check_gates(read_map(), text.replace(old, "gMap = (PortCeExperimental(\"commander\") && allowed) || proofMap;"))
 
     def test_switch_without_the_commander_line(self):
         # ce.ini commander=1 (under [Experimental], or as 0.1.13 wrote it) is the map's switch, read once in ce.cpp: a gate that does not ask it is caught.
@@ -834,9 +863,9 @@ class Mutants(unittest.TestCase):
         gate = "proofMap || PortCeExperimental(\"commander\")"
         self.assertEqual(text.count(gate), 1)
         with self.assertRaises(AssertionError):
-            check_gates(MAP.read_text(), text.replace(gate, "proofMap || true"))
+            check_gates(read_map(), text.replace(gate, "proofMap || true"))
         with self.assertRaises(AssertionError):
-            check_gates(MAP.read_text(), text.replace(gate, "proofMap || PortCeExperimental(\"museum\")"))
+            check_gates(read_map(), text.replace(gate, "proofMap || PortCeExperimental(\"museum\")"))
 
     def test_member_record_without_its_size_check(self):
         text = MODULE.read_text()
@@ -915,7 +944,7 @@ class CommandBoundary(unittest.TestCase):
                    "-DCE_VERSION=1",
                    "-Wextra", "-Wno-unused-parameter", "-I", str(self.directory),
                    "-I", str(self.root / "port/game"),
-                   str(self.root / "port/tools/ce_commander_boundary_driver.cpp"),
+                   str(self.root / "port/tools/tests/ce_commander_boundary_driver.cpp"),
                    "-o", str(binary)]
         with (self.logs / (name + ".compile.stdout")).open("wb") as out, \
              (self.logs / (name + ".compile.stderr")).open("wb") as err:
@@ -985,7 +1014,7 @@ class ReviewFindingsRegressions(unittest.TestCase):
         self.assertIn("(r.squad->mUnknown84 && !sandboxCommandable) ? CE_WHY_SPAWNED", describe)
 
     def test_patrol_and_armed_orders_execute_on_lmb_or_rmb_and_toggle_cancel(self):
-        map_text = MAP.read_text()
+        map_text = read_map()
         ptr = CommandBoundary.definition(map_text, "StrategicPointer")
         mm_ptr = CommandBoundary.definition(map_text, "StrategicMinimapPointerDown")
         arm_patrol = CommandBoundary.definition(map_text, "StrategicArmPatrol")
@@ -1015,7 +1044,7 @@ class ReviewFindingsRegressions(unittest.TestCase):
         self.assertIn("units[k]->mAI->Unknown4ffdd0(NULL, FALSE);", sq_death)
 
     def test_factory_build_labels_hotkeys_rally_patrol_and_notice_anchor(self):
-        map_text = MAP.read_text()
+        map_text = read_map()
         build_model = CommandBoundary.definition(map_text, "BuildRtsHudModel")
         self.assertNotIn('"Build %s"', build_model, "factory build buttons must omit redundant Build prefix")
         self.assertIn('snprintf(b.label, sizeof(b.label), "%s", unitShort);', build_model)
@@ -1038,7 +1067,7 @@ class ReviewFindingsRegressions(unittest.TestCase):
         self.assertIn("LT.SRS(D3DRS_ZENABLE, TRUE);", end2d)
         self.assertIn("LT.SRS(D3DRS_ZWRITEENABLE, TRUE);", end2d)
         self.assertIn("LT.SRS(D3DRS_ZFUNC, D3DCMP_LESSEQUAL);", end2d)
-        map_text = MAP.read_text()
+        map_text = read_map()
         build_mm = CommandBoundary.definition(map_text, "BuildMinimapTerrain")
         self.assertIn("MinimapTerrainSampleHash()", build_mm)
         self.assertIn("gMinimapTerrainHash == sampleHash", build_mm)

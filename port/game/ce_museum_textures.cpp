@@ -575,9 +575,11 @@ static void CompositeEngravedMask(uint32_t *canvas, const StrokeMask &mask,
 
 static void BoxDownsample(const uint32_t *src, unsigned sw, unsigned sh,
                           uint32_t *dst, unsigned dw, unsigned dh) {
+    if (dw == 0u || dh == 0u || sw < dw || sh < dh) return;
     const unsigned rx = sw / dw;
     const unsigned ry = sh / dh;
     const unsigned area = rx * ry;
+    if (area == 0u) return;
     for (unsigned y = 0; y < dh; ++y) {
         for (unsigned x = 0; x < dw; ++x) {
             unsigned r = 0, g = 0, b = 0;
@@ -1403,9 +1405,11 @@ void DownsampleCoastalTerrainLevel(const unsigned int *baseArgb, unsigned level,
         std::memcpy(outArgb, baseArgb, static_cast<size_t>(dw) * static_cast<size_t>(dh) * sizeof(unsigned int));
         return;
     }
+    if (dw == 0u || dh == 0u || kCoastalTexWidth < dw || kCoastalTexHeight < dh) return;
     const unsigned rx = kCoastalTexWidth / dw;
     const unsigned ry = kCoastalTexHeight / dh;
     const unsigned area = rx * ry;
+    if (area == 0u) return;
     const uint32_t *src = reinterpret_cast<const uint32_t *>(baseArgb);
     uint32_t *dst = reinterpret_cast<uint32_t *>(outArgb);
     for (unsigned y = 0u; y < dh; ++y) {

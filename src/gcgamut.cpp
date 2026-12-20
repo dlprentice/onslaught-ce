@@ -410,7 +410,7 @@ static inline FVector ColumnX(const FMatrix &m)
 // are what leave the big-things helper a share of 169..224, where it calls the matrix product out of line
 // (00477198) and expands += and - (0047719d..004771ee).
 // The sector's lower corner is taken before its upper one: retail loads sy0 before sx1 (004775c0).
-// STAND-IN (a labelled explicit concession, 2026-10-03; listed in the README
+// STAND-IN (inline-budget): explicit compiler stand-in
 // under "Matches and steps that rely on a labelled stand-in"). What: the camera's right vector is read through the
 // file-local ColumnX above, whose three components each pass through a second named float (`float c = z, b = y,
 // a = x;`). Why: retail's first scheduling region holds three more forwarded-float nodes from this column read (one

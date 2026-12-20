@@ -34,8 +34,13 @@
 
 #define UPD_FEED_NAME "ce-update-v2.json"
 #define UPD_FEED_URL "https://github.com/dlprentice/onslaught-ce/releases/latest/download/" UPD_FEED_NAME
+#define UPD_CANARY_FEED_NAME "ce-update-v2-canary.json"
+#define UPD_CANARY_FEED_URL "https://github.com/dlprentice/onslaught-ce/releases/download/canary/" UPD_CANARY_FEED_NAME
 #define UPD_FORMAT "onslaught-ce-update-v2"
 #define UPD_SIG_DOMAIN "onslaught-ce update feed v2\n"
+#define UPD_CANARY_SIG_DOMAIN "onslaught-ce update feed v2 canary\n"
+#define UPD_CHANNEL_STABLE "stable"
+#define UPD_CHANNEL_CANARY "canary"
 #define UPD_FEED_MAX 16384u
 #define UPD_PACKAGE_MAX (512u << 20)
 #define UPD_UNPACK_MAX (1024u << 20)
@@ -171,6 +176,27 @@ static int upd_version_ok(const char *v)
 		if (*p != '.' || parts == 4) return 0;
 	}
 	return parts >= 1 && parts <= 4;
+}
+
+/* Canary version envelope: four numeric parts A.B.C.N with each <= 65535 and 1000 <= N <= 65535. */
+static int upd_canary_version_ok(const char *v)
+{
+	unsigned long parts[4] = {0, 0, 0, 0};
+	int n = 0, digits = 0;
+	for (const char *p = v;; ++p)
+	{
+		if (*p >= '0' && *p <= '9')
+		{
+			if (++digits > 5) return 0;
+			parts[n] = parts[n] * 10u + (unsigned long)(*p - '0');
+			continue;
+		}
+		if (!digits || parts[n] > 65535u) return 0;
+		++n; digits = 0;
+		if (!*p) break;
+		if (*p != '.' || n == 4) return 0;
+	}
+	return n == 4 && parts[3] >= 1000u && parts[3] <= 65535u;
 }
 
 static int upd_version_cmp(const char *a, const char *b)
@@ -896,6 +922,27 @@ static const char *upd_feed_url(void)
 	return UPD_FEED_URL;
 }
 
+static const char *upd_canary_feed_url(void)
+{
+#ifdef CE_UPDATER_TESTING
+	const char *f = getenv("BEA_UPDATE_V2_CANARY_FEED");
+	if (f && *f) return f;
+#endif
+	return UPD_CANARY_FEED_URL;
+}
+
+/* Opt-in channel subscription in ce.ini: defaults to stable; only exact "canary" opts in. */
+static int upd_channel_is_canary(void)
+{
+	char opt[64];
+	if (!ini_get("update_channel", opt, sizeof opt) || !*opt || !strcmp(opt, UPD_CHANNEL_STABLE))
+		return 0;
+	if (!strcmp(opt, UPD_CHANNEL_CANARY))
+		return 1;
+	say("update: unrecognized update_channel=%s in ce.ini; falling back to stable", opt);
+	return 0;
+}
+
 /* The package URL the signed feed names: release builds accept only this repository's release-asset URL for the
  * exact versioned file name; test builds also accept the same file name on http://127.0.0.1:PORT/. */
 static int upd_package_url_ok(const char *url, const char *version)
@@ -1058,7 +1105,7 @@ static int upd_fetch(const char *url, const char *to, uint64_t max, int seconds,
 typedef struct { char version[32], url[512], sha[65]; uint64_t size; } UpdOffer;
 
 /* The signature file: exactly 128 lowercase hex digits, optionally one newline. Checked over domain || feed. */
-static int upd_signature_ok(const char *feed, size_t n, const char *sig, size_t sn)
+static int upd_signature_ok(const char *feed, size_t n, const char *sig, size_t sn, const char *domain)
 {
 	uint8_t key[32], signature[64];
 #ifdef CE_UPDATER_TESTING
@@ -1068,10 +1115,10 @@ static int upd_signature_ok(const char *feed, size_t n, const char *sig, size_t 
 	for (size_t i = 0; i < 128; ++i)
 		if (!((sig[i] >= '0' && sig[i] <= '9') || (sig[i] >= 'a' && sig[i] <= 'f'))) return 0;
 	if (!hex_to(UPD_KEY_HEX, key, 32) || !hex_to(sig, signature, 64)) return 0;
-	size_t dl = sizeof UPD_SIG_DOMAIN - 1;
+	size_t dl = strlen(domain);
 	uint8_t *msg = malloc(dl + n);
 	if (!msg) return 0;
-	memcpy(msg, UPD_SIG_DOMAIN, dl);
+	memcpy(msg, domain, dl);
 	memcpy(msg + dl, feed, n);
 	int ok = crypto_ed25519_check(signature, key, msg, dl + n) == 0;
 	free(msg);
@@ -1161,12 +1208,14 @@ static int upd_parse_package(UpdJson *j, UpdOffer *o)
 	return o->size > 0 && o->size <= UPD_PACKAGE_MAX;
 }
 
-/* 1 a complete offer for this platform; 0 refused (why says which rule). */
-static int upd_parse_feed(const char *feed, size_t n, UpdOffer *o, const char **why)
+/* 1 a complete offer for this platform; 0 refused (why says which rule).
+ * expected_channel is NULL for stable (no "channel" key required; if present, only "stable" is accepted)
+ * or UPD_CHANNEL_CANARY for canary ("channel": "canary" and 4-part S3.N with 1000 <= N <= 65535 required). */
+static int upd_parse_feed(const char *feed, size_t n, const char *expected_channel, UpdOffer *o, const char **why)
 {
 	UpdJson j = {feed, feed + n};
-	char key[64], format[64] = "";
-	int have_format = 0, have_version = 0, have_packages = 0, have_ours = 0;
+	char key[64], format[64] = "", channel[32] = "";
+	int have_format = 0, have_channel = 0, have_version = 0, have_packages = 0, have_ours = 0;
 	memset(o, 0, sizeof *o);
 	*why = "malformed";
 	if (!uj_is(&j, '{')) return 0;
@@ -1174,6 +1223,7 @@ static int upd_parse_feed(const char *feed, size_t n, UpdOffer *o, const char **
 	{
 		if (!uj_str(&j, key, sizeof key) || !uj_is(&j, ':')) return 0;
 		if (!strcmp(key, "format")) { if (have_format++ || !uj_str(&j, format, sizeof format)) return 0; }
+		else if (!strcmp(key, "channel")) { if (have_channel++ || !uj_str(&j, channel, sizeof channel)) return 0; }
 		else if (!strcmp(key, "version")) { if (have_version++ || !uj_str(&j, o->version, sizeof o->version)) return 0; }
 		else if (!strcmp(key, "packages"))
 		{
@@ -1196,7 +1246,21 @@ static int upd_parse_feed(const char *feed, size_t n, UpdOffer *o, const char **
 	uj_ws(&j);
 	if (j.p != j.e) return 0;
 	if (!have_format || strcmp(format, UPD_FORMAT)) { *why = "not a v2 feed"; return 0; }
+	if (expected_channel)
+	{
+		if (!have_channel || strcmp(channel, expected_channel)) { *why = "wrong feed channel"; return 0; }
+	}
+	else if (have_channel && strcmp(channel, UPD_CHANNEL_STABLE))
+	{
+		*why = "wrong feed channel";
+		return 0;
+	}
 	if (!have_version || !upd_version_ok(o->version)) { *why = "bad version"; return 0; }
+	if (expected_channel && !strcmp(expected_channel, UPD_CHANNEL_CANARY) && !upd_canary_version_ok(o->version))
+	{
+		*why = "bad canary version";
+		return 0;
+	}
 	if (!have_ours) { *why = "no package for " PLATFORM; return 0; }
 	if (!upd_package_url_ok(o->url, o->version)) { *why = "package URL refused"; return 0; }
 	return 1;
@@ -2382,10 +2446,91 @@ out:
 	return rc;
 }
 
+/* Creates and journals a fresh stage folder whose files are strictly UPD_STAGE_FILES[0..2]. */
+static int upd_stage_begin(const char *area, UpdLock *lk, UpdJournal *jr, char *stage, size_t stage_n,
+	char *feed, size_t feed_n, char *sig, size_t sig_n, char *pkg, size_t pkg_n)
+{
+	char hex[17], name[64];
+	UpdId sid;
+	if (!upd_random_hex(hex)) return 0;
+	snprintf(name, sizeof name, "stage-%s", hex);
+	snprintf(jr->stage, sizeof jr->stage, "%s", name);
+	jr->stage_has_id = 0;
+	if (!upd_join(stage, stage_n, area, name) || !upd_journal_write(lk, jr) || upd_mkdir(stage, 1) != 1 ||
+		upd_kind(stage, &sid) != UPD_DIR)
+	{
+		say("update: could not make a stage folder");
+		return 0;
+	}
+	jr->stage_id = sid;
+	jr->stage_has_id = 1;
+	if (!upd_journal_write(lk, jr)) return 0;
+	if (!upd_join(feed, feed_n, stage, UPD_STAGE_FILES[0]) ||
+		!upd_join(sig, sig_n, stage, UPD_STAGE_FILES[1]) ||
+		!upd_join(pkg, pkg_n, stage, UPD_STAGE_FILES[2]))
+	{
+		say("update: stage path is too long");
+		return 0;
+	}
+	return 1;
+}
+
+/* Fetches url and url.sig into feed/sig, verifies with domain, and parses with expected_channel. */
+static int upd_fetch_signed_feed(const char *url, const char *domain, const char *expected_channel,
+	const char *feed, const char *sig, int is_canary, UpdOffer *o, int *rc_out)
+{
+	char sigurl[1100];
+	int surl = snprintf(sigurl, sizeof sigurl, "%s.sig", url);
+	if (surl <= 0 || (size_t)surl >= sizeof sigurl)
+	{
+		say("update: %sfeed signature URL is too long", is_canary ? "canary " : "");
+		*rc_out = UPD_INSTALL_FAILED;
+		return 0;
+	}
+	uint64_t fn = 0, sn = 0;
+	say("update: checking for a signed v2 %sfeed", is_canary ? "canary " : "");
+	if (!upd_fetch(url, feed, UPD_FEED_MAX, 20, &fn) || !upd_fetch(sigurl, sig, 256, 20, &sn))
+	{
+		if (is_canary)
+			say("update: no canary feed reached (offline, or no canary published); falling back to stable");
+		else
+			say("update: no feed reached (offline, or no update published)");
+		*rc_out = UPD_OFFLINE;
+		return 0;
+	}
+	if (!is_canary) upd_crash_point("feed-fetched");
+	size_t flen = 0, slen = 0;
+	char *ftext = upd_read_small(feed, UPD_FEED_MAX, &flen), *stext = upd_read_small(sig, 256, &slen);
+	const char *why = "";
+	if (!ftext || !stext || !upd_signature_ok(ftext, flen, stext, slen, domain))
+	{
+		if (is_canary)
+			say("update: the canary feed's signature could not be verified (%" PRIu64 " + %" PRIu64 " bytes read); falling back to stable", fn, sn);
+		else
+			say("update: the update feed's signature could not be verified (%" PRIu64 " + %" PRIu64 " bytes read), so no update is offered", fn, sn);
+		free(ftext); free(stext);
+		*rc_out = UPD_BAD_FEED;
+		return 0;
+	}
+	int parsed = upd_parse_feed(ftext, flen, expected_channel, o, &why);
+	free(ftext); free(stext);
+	if (!parsed)
+	{
+		if (is_canary)
+			say("update: the signed canary feed was refused: %s; falling back to stable", why);
+		else
+			say("update: the signed feed was refused: %s", why);
+		*rc_out = UPD_BAD_FEED;
+		return 0;
+	}
+	say("update: signed %sfeed verified: v%s, %" PRIu64 " bytes for " PLATFORM, is_canary ? "canary " : "", o->version, o->size);
+	return 1;
+}
+
 /* The whole check: feed, signature, offer, question, download, install. explicit_cmd: --update-only. */
 static int upd_check(int explicit_cmd)
 {
-	char opt[64], area[PATHN], stage[PATHN], feed[PATHN], sig[PATHN], pkg[PATHN], hex[17], sigurl[1100];
+	char opt[64], area[PATHN], stage[PATHN], feed[PATHN], sig[PATHN], pkg[PATHN];
 	const char *env = getenv("BEA_NO_UPDATE_CHECK");
 	if (!upd_version_ok(CE_VERSION)) { say("update: off in a development build (v%s)", CE_VERSION); return UPD_DISABLED; }
 	if ((env && *env && strcmp(env, "0")) || (ini_get("update_check", opt, sizeof opt) && !strcmp(opt, "0")))
@@ -2401,6 +2546,7 @@ static int upd_check(int explicit_cmd)
 		say("update: not checking while BEA_CE_NO_HANDOFF runs the base version");
 		return UPD_DISABLED;
 	}
+	int want_canary = upd_channel_is_canary();
 	/* Nothing at or below the newest installed version is offered: the running one, the active one, and every other
 	 * recorded entry (after --rollback the newer one stays installed; --rollback switches back to it). */
 	char floor[32], vdir[PATHN];
@@ -2430,55 +2576,33 @@ static int upd_check(int explicit_cmd)
 	upd_journal_read(&lk, &jr);
 	upd_stage_recover(area, &lk, &jr);
 	int rc = UPD_INSTALL_FAILED;
-	char name[64];
-	UpdId sid;
-	if (!upd_random_hex(hex)) goto unlock;
-	snprintf(name, sizeof name, "stage-%s", hex);
-	snprintf(jr.stage, sizeof jr.stage, "%s", name);
-	jr.stage_has_id = 0;
-	if (!upd_join(stage, sizeof stage, area, name) || !upd_journal_write(&lk, &jr) || upd_mkdir(stage, 1) != 1 ||
-		upd_kind(stage, &sid) != UPD_DIR)
-	{
-		say("update: could not make a stage folder");
+	if (!upd_stage_begin(area, &lk, &jr, stage, sizeof stage, feed, sizeof feed, sig, sizeof sig, pkg, sizeof pkg))
 		goto recover;
-	}
-	jr.stage_id = sid;
-	jr.stage_has_id = 1;
-	if (!upd_journal_write(&lk, &jr)) goto recover;
 	upd_crash_point("stage-created");
-	int surl = snprintf(sigurl, sizeof sigurl, "%s.sig", upd_feed_url());
-	if (!upd_join(feed, sizeof feed, stage, UPD_STAGE_FILES[0]) ||
-		!upd_join(sig, sizeof sig, stage, UPD_STAGE_FILES[1]) ||
-		!upd_join(pkg, sizeof pkg, stage, UPD_STAGE_FILES[2]) ||
-		surl <= 0 || (size_t)surl >= sizeof sigurl)
+	uint64_t pn = 0;
+	UpdOffer stable_offer, canary_offer, o;
+	int stable_rc = UPD_INSTALL_FAILED, canary_rc = UPD_OFFLINE;
+	int have_stable = upd_fetch_signed_feed(upd_feed_url(), UPD_SIG_DOMAIN, NULL, feed, sig, 0, &stable_offer, &stable_rc);
+	int have_canary = 0;
+	if (want_canary)
 	{
-		say("update: stage path or feed signature URL is too long");
+		upd_stage_recover(area, &lk, &jr);
+		if (!upd_stage_begin(area, &lk, &jr, stage, sizeof stage, feed, sizeof feed, sig, sizeof sig, pkg, sizeof pkg))
+			goto recover;
+		have_canary = upd_fetch_signed_feed(upd_canary_feed_url(), UPD_CANARY_SIG_DOMAIN, UPD_CHANNEL_CANARY,
+			feed, sig, 1, &canary_offer, &canary_rc);
+	}
+	if (have_stable && have_canary)
+		o = upd_version_cmp(canary_offer.version, stable_offer.version) > 0 ? canary_offer : stable_offer;
+	else if (have_canary)
+		o = canary_offer;
+	else if (have_stable)
+		o = stable_offer;
+	else
+	{
+		rc = stable_rc;
 		goto recover;
 	}
-	uint64_t fn = 0, sn = 0, pn = 0;
-	say("update: checking for a signed v2 feed");
-	if (!upd_fetch(upd_feed_url(), feed, UPD_FEED_MAX, 20, &fn) || !upd_fetch(sigurl, sig, 256, 20, &sn))
-	{
-		say("update: no feed reached (offline, or no update published)");
-		rc = UPD_OFFLINE;
-		goto recover;
-	}
-	upd_crash_point("feed-fetched");
-	size_t flen = 0, slen = 0;
-	char *ftext = upd_read_small(feed, UPD_FEED_MAX, &flen), *stext = upd_read_small(sig, 256, &slen);
-	UpdOffer o;
-	const char *why = "";
-	if (!ftext || !stext || !upd_signature_ok(ftext, flen, stext, slen))
-	{
-		say("update: the update feed's signature could not be verified (%" PRIu64 " + %" PRIu64 " bytes read), so no update is offered", fn, sn);
-		free(ftext); free(stext);
-		rc = UPD_BAD_FEED;
-		goto recover;
-	}
-	int parsed = upd_parse_feed(ftext, flen, &o, &why);
-	free(ftext); free(stext);
-	if (!parsed) { say("update: the signed feed was refused: %s", why); rc = UPD_BAD_FEED; goto recover; }
-	say("update: signed feed verified: v%s, %" PRIu64 " bytes for " PLATFORM, o.version, o.size);
 	if (upd_version_cmp(o.version, floor) <= 0)
 	{
 		if (upd_version_cmp(o.version, CE_VERSION) > 0)
@@ -2531,7 +2655,6 @@ static int upd_check(int explicit_cmd)
 		upd_tell(explicit_cmd, CE_BOX_UPDATE_INSTALL_FAILED);
 recover:
 	upd_stage_recover(area, &lk, &jr);
-unlock:
 	upd_unlock(&lk);
 	return rc;
 }

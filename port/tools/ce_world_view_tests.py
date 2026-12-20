@@ -35,7 +35,7 @@ def main():
         case=out/name;case.mkdir();(case/"ce_world_view_fixture.inc").write_text(content);exe=case/"checks"
         command=[compiler,"-std=c++17","-Wall","-Wextra","-Werror","-Wno-address","-O2","-I",str(case),"-I",str(root/"port/game")]
         if name=="without_editor":command.append("-DCE_WORLD_VIEW_NO_EDITOR")
-        command += [str(root/"port/tools/ce_world_view_tests.cpp"),"-o",str(exe)]
+        command += [str(root/"port/tools/tests/ce_world_view_tests.cpp"),"-o",str(exe)]
         build=subprocess.run(command,capture_output=True,timeout=40);(case/"compile.private.log").write_bytes(build.stdout+build.stderr)
         run=subprocess.run([str(exe)],capture_output=True,timeout=15) if build.returncode==0 else None
         if run:(case/"run.private.log").write_bytes(run.stdout+run.stderr)

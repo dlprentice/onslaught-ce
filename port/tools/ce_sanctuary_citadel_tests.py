@@ -14,7 +14,9 @@ PORT = ROOT / "port"
 GAME = PORT / "game"
 CITADEL_H = GAME / "ce_sanctuary_citadel.h"
 CITADEL_CPP = GAME / "ce_sanctuary_citadel.cpp"
-PATCH = PORT / "patches/0379-ce-sanctuary-shield.patch"
+sys.path.insert(0, str(PORT))
+import build as ce_build  # noqa: E402
+BLOCK_ID = "0379"
 
 DRIVER = r"""
 #include "ce_sanctuary_citadel.h"
@@ -707,7 +709,7 @@ def main():
     # 2. Exported seam, D3D9 state safety, heap isolation, SPDX & hygiene checks.
     cit_h = CITADEL_H.read_text()
     cit_cpp = CITADEL_CPP.read_text()
-    patch_txt = PATCH.read_text(encoding="latin-1")
+    patch_txt = ce_build.overlay_diff_text(BLOCK_ID)
 
     check("exported seam defines CE_SANDBOX_HAS_CITADEL 1",
           "#define CE_SANDBOX_HAS_CITADEL 1" in cit_h)
@@ -757,7 +759,7 @@ def main():
                         cit_h + "\n" + cit_cpp, re.I))
 
     # 3. Patch 0379 + 0394 scope, CE_VERSION guard, independence, and faithful neutrality.
-    patch_0394_txt = (PORT / "patches/0394-ce-hook-projectile-intercept.patch").read_text(encoding="latin-1")
+    patch_0394_txt = ce_build.overlay_diff_text("0394")
     files = re.findall(r"^--- a/(.+)$", patch_txt, re.M)
     check("patch 0379 touches only DXEngine.cpp (Round.cpp retired into 0394-ce-hook-projectile-intercept)",
           files == ["DXEngine.cpp"], f"got {files}")
@@ -766,7 +768,7 @@ def main():
     check("patch 0394 disarms 4001/4000/DeclareOnGround (StartDieProcess BEFORE mUnknown120), clamps beam [mBeamStart, mPos+mVelocity], and 0379 clears Cinema backbuffer",
           patch_0394_txt.count("+\t\t\tStartDieProcess();\n+\t\t\tmUnknown120 = TRUE;\n+\t\t\tmVelocity = FVector(0, 0, 0);\n+\t\t\treturn;") == 3
           and "!ceFlakEv.intercepted" in patch_0394_txt
-          and "void CRound::DeclareOnGround()" in patch_0394_txt
+          and "void CRound::DeclareOnGround()" in ce_build.patched_text(["Round.cpp"])["Round.cpp"]
           and "FVector ceBeamSeg = (mPos + mVelocity) - mBeamStart;" in patch_0394_txt
           and "CE_PROJ_BEAM_CLAMP" in patch_0394_txt
           and "PortCeSanctuaryProjectileIntercept(" in cit_cpp
@@ -897,32 +899,25 @@ def main():
     import build  # noqa: E402
     import ce_photo_tests  # noqa: E402
 
-    # Check independence when skipping prior patches on DXEngine.cpp (testing queue up through 0379)
-    # AND applying 0379 alone onto bare retail mirror.
-    later_patches = tuple(p.name for p in sorted((PORT / "patches").glob("*.patch")) if p.name > PATCH.name)
-    for skipped in (
-        ("0256-ce-museum-hall-world.patch",),
-        ("0265-ce-authored-exhibition-world.patch",),
-        ("0355-ce-anisotropic-filtering.patch",),
-        ("0366-ce-museum-visitor-hud.patch",),
-    ):
+    # Check independence when skipping prior blocks on DXEngine.cpp and projecting 0379 cleanly.
+    for skipped in (("0256",), ("0265",), ("0355",), ("0366",)):
         try:
-            build.patched_text(["Round.cpp", "DXEngine.cpp"], skip=skipped + later_patches)
-            check("patch 0379 applies cleanly without " + "+".join(skipped), True)
+            build.patched_text(["Round.cpp", "DXEngine.cpp"], skip=build.overlay_id_closure(skipped, ("Round.cpp", "DXEngine.cpp")))
+            check("block 0379 projects cleanly without " + "+".join(skipped), True)
         except RuntimeError as err:
-            check("patch 0379 applies cleanly without " + "+".join(skipped), False, str(err))
+            check("block 0379 projects cleanly without " + "+".join(skipped), False, str(err))
 
-    # Prove 0379 anchors purely on untouched retail lines: applies at fuzz 0 with ALL other patches skipped!
-    all_others = tuple(p.name for p in sorted((PORT / "patches").glob("*.patch")) if p.name != PATCH.name)
+    # Prove 0379 closure projects cleanly directly onto bare retail Round.cpp and DXEngine.cpp!
     try:
-        build.patched_text(["Round.cpp", "DXEngine.cpp"], skip=all_others)
-        check("patch 0379 applies at fuzz 0 directly to bare retail Round.cpp and DXEngine.cpp", True)
+        closure_0379 = build.overlay_id_closure("0379", ("Round.cpp", "DXEngine.cpp"))
+        build.patched_text(["Round.cpp", "DXEngine.cpp"], only=closure_0379)
+        check("block 0379 projects cleanly onto bare retail Round.cpp and DXEngine.cpp", True)
     except RuntimeError as err:
-        check("patch 0379 applies at fuzz 0 directly to bare retail Round.cpp and DXEngine.cpp", False, str(err))
+        check("block 0379 projects cleanly onto bare retail Round.cpp and DXEngine.cpp", False, str(err))
 
-    # Faithful build neutrality: with CE_VERSION undefined, patch 0379 leaves Round.cpp and DXEngine.cpp identical!
-    with_0379 = build.patched_text(["Round.cpp", "DXEngine.cpp"], skip=later_patches)
-    without_0379 = build.patched_text(["Round.cpp", "DXEngine.cpp"], skip=("0379-ce-sanctuary-shield.patch",) + later_patches)
+    # Faithful build neutrality: with CE_VERSION undefined, block 0379 leaves Round.cpp and DXEngine.cpp identical!
+    with_0379 = build.patched_text(["Round.cpp", "DXEngine.cpp"])
+    without_0379 = build.patched_text(["Round.cpp", "DXEngine.cpp"], skip=build.overlay_id_closure("0379", ("Round.cpp", "DXEngine.cpp")))
     for fname in ("Round.cpp", "DXEngine.cpp"):
         f_with = ce_photo_tests.faithful(build.network_view(with_0379[fname], off=True))
         f_without = ce_photo_tests.faithful(build.network_view(without_0379[fname], off=True))

@@ -5,7 +5,7 @@
 // The allocations' __LINE__s are the retail ones; the #lines place them.
 
 #include	"Common.h"
-class CShadows;class DeviceObject;	// STAND-IN (end-stage RTTI order): retail's ??_R4 order implies these type records were created in this order (an unidentified header mention); found by an RTTI-order search
+class CShadows;class DeviceObject;	// STAND-IN (rtti-order): retail's ??_R4 order implies these type records were created in this order (an unidentified header mention); found by an RTTI-order search
 #include	"shadows.h"
 #include	"UMTexture.h"
 #include	"Texture.h"
@@ -400,7 +400,7 @@ static inline void PrepareShadowCamera(CShadows *shadows, const FVector &centre,
 	}
 }
 
-// STAND-IN: 160 unused locals, for RenderTextures' symbol ids only; see the comment there. Ours.
+// STAND-IN (compiler-ids): 160 unused locals, for RenderTextures' symbol ids only; see the comment there. Ours.
 static __forceinline void IdPadding()
 {
 	SINT	p0 = 0, p1 = 0, p2 = 0, p3 = 0, p4 = 0, p5 = 0, p6 = 0, p7 = 0, p8 = 0, p9 = 0;
@@ -421,7 +421,7 @@ static __forceinline void IdPadding()
 	SINT	p150 = 0, p151 = 0, p152 = 0, p153 = 0, p154 = 0, p155 = 0, p156 = 0, p157 = 0, p158 = 0, p159 = 0;
 }
 
-// STAND-IN: RenderTextures ends with a call to IdPadding, a __forceinline helper of 160 unused locals
+// STAND-IN (compiler-ids): RenderTextures ends with a call to IdPadding, a __forceinline helper of 160 unused locals
 // (name and body ours). It emits no code: the dead stores are removed and a forced inline spends none of the inline budget.
 // What it does is take symbol ids. C2 numbers its optimizer temporaries after every symbol block, so the 160 symbols
 // (five 32-id blocks) move the two 10-vertex loops' induction temporaries from t79d/t7b7 to about t83d/t857 (measured

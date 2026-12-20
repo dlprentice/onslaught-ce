@@ -333,7 +333,7 @@ void CDXWater::RenderShadow()	// FUNCTION: 0x0055b660
 	}
 
 static inline DWORD	FtoDW(FLOAT f) { return *((DWORD *)&f); }
-// STAND-IN (1), see CDXWater::Render: h passed through 133 chained float copies. Each copy is consumed by the next
+// STAND-IN (operand-order), see CDXWater::Render: h passed through 133 chained float copies. Each copy is consumed by the next
 // and the last is returned, so it emits no code; each takes one inline-time symbol id.
 static __forceinline float GlintHeight(float f)
 {
@@ -405,20 +405,20 @@ struct SSunVertex
 //   the stored copy: 3/3). The temporary squares before dir.x only while it is numbered 0xb0f..0xbff
 //   (3 * (t << 6) mod 65536 above dir.x's 0x4b20); stand-in (1) puts it there.
 // Numbers are masked/unmasked differing instructions with everything else as here; main had 45/73.
-// STAND-IN (1), GlintHeight: h passes through a forced-inline helper of 133 chained float copies (each consumed by the
+// STAND-IN (inline-budget), GlintHeight: h passes through a forced-inline helper of 133 chained float copies (each consumed by the
 //   next, the last returned; no code). Retail's corner operand orders (h first at 0055c533 and 0055c699, centre.x
 //   first at 0055c575 and 0055c5e7) rank the corner temporaries' X fields (numbered as the D3DXVECTOR2 operators are
 //   inlined) against h and centre.x: they need those fields numbered from 0x800 up (wrapped keys below h's), where
 //   the plain text starts them at 0x79a. Each copy takes one inline-time symbol id and the copies also lift the
 //   common-subexpression temporaries; 108..159 copies match (the shared difference above is then numbered
 //   0xb0f..0xbff), 133 is the middle. Without the helper: 31/35.
-// STAND-IN (2), zero: `float zero = 0;` at the top and `up.Y += zero;`. C2 folds the sum only after its global
+// STAND-IN (operand-order), zero: `float zero = 0;` at the top and `up.Y += zero;`. C2 folds the sum only after its global
 //   optimizer, so it stays in the scheduler's graph as a no-code copy between up.Y's load and its store, and the
 //   store issues after the next call's `mov edx, [ecx]; push eax` as retail's does (0055b87a). Without it: 2/2.
-// STAND-IN (3), region brackets: `(up.X * 0.02f)` in the first shader constants and every product
+// STAND-IN (operand-order), region brackets: `(up.X * 0.02f)` in the first shader constants and every product
 //   bracketed in the fixed-function texture lines after SURF.Render add no-code scheduler nodes that put two region
 //   cuts where retail's fall (0055be85, 0055c110). Without the first: 2/22; without the second: 8/12.
-// STAND-IN (4), the glint's TEXTURE0 sine and cosine as named sinf/cosf locals: six more no-code nodes in that
+// STAND-IN (scheduling), the glint's TEXTURE0 sine and cosine as named sinf/cosf locals: six more no-code nodes in that
 //   scheduling region, which then ends after `push gTextureMatrix` as retail's does, so SetTransform's other two
 //   pushes follow the stores (0055c889) and TEXTURE1 is scheduled in one region. With (float)sin/cos in the stores:
 //   10/10.
@@ -430,7 +430,7 @@ void CDXWater::Render(float wlevel)	// FUNCTION: 0x0055b6c0
 	static float	scroll0 = 0, angle0 = 0;			// 009cc238, 009cc23c
 	static float	scrolls = 0, angles = 0;			// 009cc240, 009cc244
 
-	float zero = 0;								// STAND-IN (2)
+	float zero = 0;								// STAND-IN (operand-order)
 	RENDERINFO.SetLightingEnabled(false);
 	FVector campos = ENGINE.GetCamera()->GetPos();
 	float cx = campos.X, cy = campos.Y;
@@ -452,7 +452,7 @@ void CDXWater::Render(float wlevel)	// FUNCTION: 0x0055b6c0
 		LT.GetDevice()->SetTransform(D3DTS_TEXTURE3, &gTextureMatrix);
 
 		FVector up = ENGINE.GetCamera()->GetOrientation().GetColumnY();
-		up.Y += zero;								// STAND-IN (2)
+		up.Y += zero;								// STAND-IN (operand-order)
 		FVector pos = ENGINE.GetCamera()->GetPos();
 		if (WATER_USE_SHADER)
 		{
@@ -544,7 +544,7 @@ void CDXWater::Render(float wlevel)	// FUNCTION: 0x0055b6c0
 				{ 0, scroll2, 0, 0 },
 				{ -0.008f, 1.0f, 0, 0 },
 				{ 1.0f / 256, 1.0f / 256, 1.0f, 1.0f },
-				{ (up.X * 0.02f) - pos.X * 0.0015f, up.Y * 0.02f - pos.Y * 0.0015f, 1.0f, 1.0f },	// STAND-IN (3)
+				{ (up.X * 0.02f) - pos.X * 0.0015f, up.Y * 0.02f - pos.Y * 0.0015f, 1.0f, 1.0f },	// STAND-IN (operand-order)
 			};
 			LT.GetDevice()->SetVertexShaderConstantF(70, &vc[0][0], 6);
 			DWORD col = MAP.GetWaterColour();
@@ -581,7 +581,7 @@ void CDXWater::Render(float wlevel)	// FUNCTION: 0x0055b6c0
 		gTextureMatrix._12 = 0.03f;
 		gTextureMatrix._21 = 0.03f;
 		gTextureMatrix._22 = -0.1f;
-		gTextureMatrix._31 = (((float)sin(angle2) + cx) * 0.1f) + (cy * 0.03f);	// STAND-IN (3), five lines
+		gTextureMatrix._31 = (((float)sin(angle2) + cx) * 0.1f) + (cy * 0.03f);	// STAND-IN (operand-order), five lines
 		gTextureMatrix._32 = ((float)cos(angle2) * 0.1f) - (cy * 0.1f) + (cx * 0.03f);
 		LT.GetDevice()->SetTransform(D3DTS_TEXTURE0, &gTextureMatrix);
 		a = angle2 + PI;
@@ -658,7 +658,7 @@ void CDXWater::Render(float wlevel)	// FUNCTION: 0x0055b6c0
 					sdir.x *= a;
 					sdir.y *= a;
 				}
-				float h = GlintHeight(cam.Z - wlevel);			// STAND-IN (1)
+				float h = GlintHeight(cam.Z - wlevel);			// STAND-IN (operand-order)
 				D3DXVECTOR2 centre(cam.X - sdir.x * h * 6.0f, cam.Y - sdir.y * h * 6.0f);
 				D3DXVECTOR2 dir(centre.x - cam.X, centre.y - cam.Y);
 				float l = sqrtf(dir.x * dir.x + (centre.y - cam.Y) * (centre.y - cam.Y));
@@ -695,7 +695,7 @@ void CDXWater::Render(float wlevel)	// FUNCTION: 0x0055b6c0
 				gTextureMatrix._12 = 0.03f;
 				gTextureMatrix._21 = 0.03f;
 				gTextureMatrix._22 = -0.1f;
-				float s = sinf(angle2), c = cosf(angle2);		// STAND-IN (4)
+				float s = sinf(angle2), c = cosf(angle2);		// STAND-IN (operand-order)
 				gTextureMatrix._31 = s * 0.1f;
 				gTextureMatrix._32 = c * 0.1f;
 				LT.GetDevice()->SetTransform(D3DTS_TEXTURE0, &gTextureMatrix);
@@ -923,6 +923,6 @@ void CDXWater::Render(float wlevel)	// FUNCTION: 0x0055b6c0
 		RENDERINFO.SetLightingEnabled(true);
 	}
 }
-// STAND-IN (link layout): retail's 16408 unreferenced .bss bytes at the end of this object; no code in the specimen addresses them (an
+// STAND-IN (link-layout): retail's 16408 unreferenced .bss bytes at the end of this object; no code in the specimen addresses them (an
 // end-stage concession, applied 2026-10-16; sized from the data-event alignment measurement).
 char gLinkBss_DXWater[16408] = { 0 };

@@ -9,7 +9,7 @@ mod supplies, schedule an event for the next frame and return. For StartedDying 
 For Died it never does: every caller of IScript::Died deletes the script in its next statement, a deleted monitor clears
 every reader that watches it, the scheduled event holds its target as such a reader, and the event manager skips an event
 whose target is gone. So under the guard a nested Died handler is dropped, in every case, not delayed. This suite shows it
-with the game's own text of each link of that chain, built on the host with port/tools/script_guard_died_driver.cpp:
+with the game's own text of each link of that chain, built on the host with port/tools/tests/script_guard_died_driver.cpp:
 
 - compiled whole from src/: SPtrSet, Monitor, activereader, event and scheduledevent;
 - extracted whole from the patched MissionScript/IScript.cpp and IScript.h: both enumerations, the destructor, StartedDying,
@@ -40,14 +40,14 @@ from pathlib import Path
 PORT = Path(__file__).resolve().parents[1]
 ROOT = PORT.parent
 sys.path.insert(0, str(PORT))
-sys.path.insert(0, str(PORT / "tools"))
-import patch_shape_tests as queue  # noqa: E402
+sys.path.insert(0, str(PORT))
+import build as ce_build  # noqa: E402
 import quiet_crash  # noqa: E402
 
 CXX = "g++"
 PATCH = "0176-ce-script-vm-guard.patch"
-DRIVER = PORT / "tools/script_guard_died_driver.cpp"
-PRELUDE = PORT / "tools/script_guard_died_prelude.h"
+DRIVER = PORT / "tools/tests/script_guard_died_driver.cpp"
+PRELUDE = PORT / "tools/tests/script_guard_died_prelude.h"
 COMMON = PORT / "platform/common"
 WHOLE = ("SPtrSet.h", "SPtrSet.cpp", "Listener.h", "Monitor.h", "Monitor.cpp", "activereader.h", "activereader.cpp", "Event.h", "event.cpp",
          "scheduledevent.h", "scheduledevent.cpp")
@@ -150,15 +150,8 @@ def definition(source, signature):
 
 def sources():
     """{name: text}: the mirror's form of the files this suite reads, IScript.* with the whole patch queue applied."""
-    texts = {}
-    form = queue.Sources()
-    patches = [(p.name, p.read_text(encoding="latin-1")) for p in sorted(queue.PATCHES.glob("*.patch"))]
-    for name in WHOLE + CALLERS + ("eventmanager.cpp", "eventmanager.h"):
-        texts[name] = queue.by_program(form.text(ROOT / "src" / name, name), name, patches)
-    for name in ("MissionScript/IScript.cpp", "MissionScript/IScript.h"):
-        texts[name] = queue.by_program(form.text(ROOT / "src" / name, name), name, patches)
-    # The default build's text: the network's guarded lines resolved away, as port/build.py gives them to the compiler.
-    return {name: queue.build.network_view(text, off=True) for name, text in texts.items()}
+    names = WHOLE + CALLERS + ("eventmanager.cpp", "eventmanager.h", "MissionScript/IScript.cpp", "MissionScript/IScript.h")
+    return ce_build.patched_text(names, network=False)
 
 
 def extracted(texts):
@@ -256,7 +249,7 @@ def flush_problems(texts):
 def wording_problems(patch):
     """What is wrong with what the patch says about a deferred Died."""
     problems = []
-    died = re.search(r"\n \{\n\+#ifdef CE_VERSION\n\+\t// patch 0176: as StartedDying([^\n]*)\n(?:\+[^\n]*\n)*?\+\tif \(MISSION_SCRIPT_VM\.mRunning && PortCeScriptDeferNested\(GAME\.GetCurrentLevel\(\), \"died\"\)\)", patch)
+    died = re.search(r"\n\+#ifdef CE_VERSION\n\+\t// patch 0176: as StartedDying([^\n]*)\n(?:\+[^\n]*\n)*?\+\tif \(MISSION_SCRIPT_VM\.mRunning && PortCeScriptDeferNested\(GAME\.GetCurrentLevel\(\), \"died\"\)\)", patch)
     if not died:
         problems.append("the patch: the comment of the Died hook was not found")
     elif "dropped, not delayed" not in died[1] or "every caller deletes the script" not in died[1].lower() or "if the script is deleted" in died[1]:
@@ -310,7 +303,7 @@ class ScriptGuardDiedTests(unittest.TestCase):
         self.assertEqual(1, len(flush_problems(mutant)))
 
     def test_the_patch_says_that_a_deferred_died_is_dropped(self):
-        patch = (queue.PATCHES / PATCH).read_text(encoding="latin-1")
+        patch = ce_build.overlay_diff_text("0176")
         self.assertEqual([], wording_problems(patch))
         old = "+\t// patch 0176: as StartedDying; if the script is deleted before the next frame the event is dropped (by code reading)\n"
         new = next(line + "\n" for line in patch.split("\n") if line.startswith("+\t// patch 0176: as StartedDying"))

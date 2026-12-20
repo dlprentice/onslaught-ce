@@ -6,7 +6,9 @@
 #define _WIN32_WINNT 0x0602
 #endif
 #define WIN32_LEAN_AND_MEAN
+#ifndef NOMINMAX
 #define NOMINMAX
+#endif
 #include <windows.h>
 #include <winternl.h>
 #include "../common/ce_backup_name.h"

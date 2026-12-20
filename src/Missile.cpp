@@ -19,7 +19,7 @@ void CMissile::Init(CInitThing *init)	// FUNCTION: 0x004baae0
 #line 11
 		CRenderData	*data = new(MEMTYPE_SCRATCHPAD) CRenderData;
 		CInitRenderThing	*rinit = &data->mInit[0];
-		data->mInit[0].mThing = this;	// STAND-IN (order; review F 2026-10-15): this store through data, the rest through rinit; `rinit->mThing` loses 004baae0
+		data->mInit[0].mThing = this;	// STAND-IN (operand-order): this store through data, the rest through rinit; `rinit->mThing` loses 004baae0
 		data->mRTID[0] = 1;
 		strcpy(rinit->mName, mData->mUnknown0c);
 

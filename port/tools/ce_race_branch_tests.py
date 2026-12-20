@@ -23,8 +23,8 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "port"))
 import build  # noqa: E402
 
-PATCH = ROOT / "port/patches/0116-ce-bonus-race.patch"
-PATCH_MOD = ROOT / "port/patches/0250-ce-mod-levels-return.patch"
+BLOCK_ID = "0116"
+BLOCK_MOD = "0250"
 
 DRIVER = r"""// SPDX-License-Identifier: GPL-3.0-only
 // Authored boundaries for CFrontEnd::Init's page choice (the block is the build's patched FrontEnd.cpp text).
@@ -118,17 +118,10 @@ def mirror_text(name):
 
 
 def patched_frontend(out, patch_text=None, mod_text=None):
-    """The mirror's FrontEnd.cpp with every port patch's FrontEnd.cpp section applied in the build's order, at fuzz 0."""
-    (out / "FrontEnd.cpp").write_bytes(mirror_text("FrontEnd.cpp"))
-    for patch in sorted((ROOT / "port/patches").glob("*.patch")):
-        text = patch_text if patch == PATCH and patch_text is not None else mod_text if patch == PATCH_MOD and mod_text is not None else patch.read_text(encoding="latin1")
-        for m in re.finditer(r"(?ms)^--- a/FrontEnd\.cpp\n\+\+\+ b/FrontEnd\.cpp\n.*?(?=^--- a/|\Z)", text):
-            (out / "section.patch").write_text(m.group(0), encoding="latin1")
-            r = subprocess.run(["patch", "--batch", "--fuzz=0", "-p1", "-i", "section.patch"], cwd=out,
-                               capture_output=True, text=True, timeout=10, preexec_fn=no_core)
-            if r.returncode or "fuzz" in r.stdout.lower():
-                raise AssertionError(f"{patch.name}: {r.stdout}{r.stderr}")
-    return (out / "FrontEnd.cpp").read_text(encoding="latin1")
+    """The mirror's FrontEnd.cpp from port/ce-src/ overlay (or overridden source for causal mutants)."""
+    text = patch_text if patch_text is not None else mod_text if mod_text is not None else build.patched_text(["FrontEnd.cpp"])["FrontEnd.cpp"]
+    (out / "FrontEnd.cpp").write_text(text, encoding="latin1")
+    return text
 
 
 def branch_block(source):
@@ -235,9 +228,9 @@ class RaceBranchTests(unittest.TestCase):
         self.assertIn("SetSuccessFEP(FEP_GOODIES, 50)", faithful)
 
     def test_causal_mutants_are_caught(self):
-        patch = PATCH.read_text()
-        race_set = "\t\t\t\tmActivePage = FEP_LANGUAGE_TEST;\n+\t\t\telse"
-        coop_set = "\t\t\t\tmActivePage = FEP_LANGUAGE_TEST;\n+#endif\n+\t\t}"
+        patch = build.patched_text(["FrontEnd.cpp"])["FrontEnd.cpp"]
+        race_set = "\t\t\t\tmActivePage = FEP_LANGUAGE_TEST;\n\t\t\telse"
+        coop_set = "\t\t\t\tmActivePage = FEP_LANGUAGE_TEST;\n#endif\n\t\t}"
         mutants = (
             ("wrong-page", race_set, race_set.replace("FEP_LANGUAGE_TEST", "FEP_GOODIES")),
             ("hook-off", "\t\t\tif (PortCeBonusRaceReturning())", "\t\t\tif (false)"),
@@ -252,7 +245,7 @@ class RaceBranchTests(unittest.TestCase):
             ("coop-hook-asked-twice", "\t\t\tif (PortCeBonusCoopReturning())",
              "\t\t\tif (PortCeBonusCoopReturning() | PortCeBonusCoopReturning())"),
         )
-        mod = PATCH_MOD.read_text()
+        mod = build.patched_text(["FrontEnd.cpp"])["FrontEnd.cpp"]
         mod_mutants = (
             ("mod-range-never", "&& PortCeBonusModLevelPending())", "&& false)"),
             ("mod-range-always", "&& PortCeBonusModLevelPending())", "&& true)"),

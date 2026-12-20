@@ -293,7 +293,7 @@ unsigned int _controlfp(unsigned int newval, unsigned int mask);
 // ("Pause() called" at every pause) off the player's console; retail, a program without a console, showed none of them.
 // Private builds print them as before. (port/platform/common/ce.cpp)
 #if defined(CE_VERSION) && defined(__cplusplus)
-int PortGamePrintf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+int PortGamePrintf(const char *fmt, ...) __attribute__((format(__printf__, 1, 2)));
 #define printf PortGamePrintf
 #endif
 

@@ -3,7 +3,7 @@
 """Controlled production-mixer lifecycle and actual music poll checks, without devices or retail inputs.
 
 The full DirectSound source is compiled against the pinned SDK headers and controlled SDL function boundaries.
-The frozen pre-fix reverse patch is a negative control. Timer cancellation deliberately permits an in-flight
+Timer cancellation deliberately permits an in-flight
 callback, as SDL3 does. A monitor boundary bounds the known stale-clock underflow after 16 blocks, rather than
 letting a broken control loop indefinitely. No production function is replaced. --tsan instruments the actual
 music worker handler plus the actual CPCMusic completion poll; both CE and faithful admissions are exercised.
@@ -17,9 +17,12 @@ import re
 import resource
 import shutil
 import subprocess
+import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "port"))
+import build as ce_build  # noqa: E402
 
 
 def sha(path):
@@ -35,26 +38,24 @@ def checked(command, **kwargs):
 
 def music_sources(out, fixed):
     out.mkdir()
-    names = ("PCMusicStream.cpp", "PCMusic.cpp")
-    for name in names:
-        shutil.copyfile(ROOT / "src" / name, out / name)
-    for patch in sorted((ROOT / "port/patches").glob("*.patch")):
-        # The negative control leaves out 0062 and later patches which depend on that worker/poll shape.
-        if not fixed and patch.name in ("0062-music-finished-poll.patch", "0103-ce-music-playlist.patch",
-                                        "0131-ce-music-refill-publication.patch", "0132-ce-music-refill-order-diagnostics.patch",
-                                        "0187-audio-observation-counters.patch", "0314-ce-hook-audio-clock.patch",
-                                        "0397-ce-audio-pause-museum-shader-fixes.patch"):
-            continue
-        sections = [part for part in re.split(r"(?=^--- a/)", patch.read_text(), flags=re.M)
-                    if any(part.startswith("--- a/" + name + "\n") for name in names)]
-        if sections:
-            checked(["patch", "--batch", "--fuzz=0", "-p1"], input="".join(sections), cwd=out)
-    code = re.sub(r"^#include[^\n]*\n", "", (out / names[0]).read_text(), flags=re.M)
+    if fixed:
+        texts = ce_build.patched_text(["PCMusicStream.cpp", "PCMusic.cpp"])
+        music_text = texts["PCMusicStream.cpp"]
+        poll_text = texts["PCMusic.cpp"]
+    else:
+        # Negative control without block 0062's atomic publication/poll (keeps the data race observable under TSan).
+        music_text = ce_build.patched_text(["PCMusicStream.cpp"])["PCMusicStream.cpp"]
+        old_store = "__atomic_store_n(&MUSIC_STREAM_FINISHED, finished, __ATOMIC_RELEASE);"
+        old_load = "return __atomic_load_n(&MUSIC_STREAM_FINISHED, __ATOMIC_ACQUIRE);"
+        assert music_text.count(old_store) == 1 and music_text.count(old_load) == 1
+        music_text = music_text.replace(old_store, "MUSIC_STREAM_FINISHED = finished;", 1)
+        music_text = music_text.replace(old_load, "return MUSIC_STREAM_FINISHED;", 1)
+        poll_text = ce_build.patched_text(["PCMusic.cpp"], skip=("0062",))["PCMusic.cpp"]
+    code = re.sub(r"^#include[^\n]*\n", "", music_text, flags=re.M)
     (out / "music.inc").write_text(code)
-    text = (out / names[1]).read_text()
-    begin = text.index("BOOL CPCMusic::DeviceGetTrackFinished()")
-    end = text.index("\n}", begin) + 2
-    (out / "poll.inc").write_text(text[begin:end] + "\n")
+    begin = poll_text.index("BOOL CPCMusic::DeviceGetTrackFinished()")
+    end = poll_text.index("\n}", begin) + 2
+    (out / "poll.inc").write_text(poll_text[begin:end] + "\n")
 
 
 def main():
@@ -78,8 +79,7 @@ def main():
                "music_driver_sha256": sha(ROOT / "port/tools/tests/music_finished_driver.cpp"),
                "worker_driver_sha256": sha(ROOT / "port/tools/tests/music_stream_stop_driver.cpp"),
                "runner_sha256": sha(Path(__file__)),
-               "baseline_patch_sha256": sha(ROOT / "port/tools/tests/audio_lifecycle_baseline.patch"),
-               "music_patch_sha256": sha(ROOT / "port/patches/0062-music-finished-poll.patch"),
+               "music_overlay_sha256": ce_build.overlay_sha256("0062"),
                "compiler": checked([args.compiler, "--version"]).stdout,
                "scope": "host production functions with controlled SDL/reader boundaries; not device/Windows ABI/audio-quality acceptance"}
     flags = ["-std=c++17", "-O1", "-g", "-pthread", "-DNOMINMAX", "-DINITGUID", "-fms-extensions", "-fno-autolink", "-w",

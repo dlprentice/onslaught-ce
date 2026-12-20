@@ -37,7 +37,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 GAME = ROOT / "port" / "game"
-PATCHES = ROOT / "port" / "patches"
+sys.path.insert(0, str(ROOT / "port"))
+import build as ce_build  # noqa: E402
 
 DRIVER_SRC = r'''
 #include <cmath>
@@ -809,9 +810,8 @@ class CeFlagshipDuelTests(unittest.TestCase):
                     self.assertNotEqual(rc, 0, f"mutant {name} survived!")
 
     def test_patch_spdx_and_career_hygiene(self):
-        patch_files = sorted(PATCHES.glob("*flagship-duel*.patch"))
-        self.assertEqual(len(patch_files), 1, "expected flagship-duel patch in port/patches/")
-        patch_text = patch_files[0].read_text(encoding="utf-8")
+        patch_text = ce_build.overlay_diff_text("0385")
+        self.assertTrue(patch_text, "expected flagship-duel block 0385 in port/ce-src/")
         provider_text = (GAME / "ce_world_provider.cpp").read_text(encoding="utf-8")
         self.assertIn("--- a/game.cpp", patch_text)
         self.assertIn("--- a/FrontEnd.cpp", patch_text)

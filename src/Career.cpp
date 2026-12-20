@@ -1128,7 +1128,7 @@ static inline bool	Is32BitFormat(D3DFORMAT format)
 {
 	return ((format == D3DFMT_X8R8G8B8) || (format == D3DFMT_A8R8G8B8) || (format == D3DFMT_R8G8B8));
 }
-#pragma auto_inline(off)
+#pragma auto_inline(off) // STAND-IN (inline-budget): keeps GetAdapterInfo out of line
 //******************************************************************************************
 D3DAdapterInfo	*CD3DApplication::GetAdapterInfo(int adapter)	// FUNCTION: 0x00420cd0
 {
@@ -1146,7 +1146,7 @@ void	CDisplayModeKey::Set(D3DModeInfo *mode)	// FUNCTION: 0x00420d10
 }
 
 #pragma auto_inline(on)
-// STAND-IN (accessor view): retail's device reads compile as an inlined GetAdapterInfo(-1) would
+// STAND-IN (inline-budget): retail's device reads compile as an inlined GetAdapterInfo(-1) would
 // (00420cd0's two-return body; inferred from C2's behaviour). Its two-definition return gives each dwCurrentDevice load
 // a pointer's alias class, which may point at any address-taken global, so the CLIPARAMS stores after the third read
 // (00420fe2..00421062) kill it: the display block reloads dwCurrentDevice (004210b2) and still reuses that read's
@@ -1867,7 +1867,7 @@ void   CCareer::Test()
 // FUNCTION: 0x00421980 ??A?$CSArray@VCGoodie@@$0BCM@@@QAEAAVCGoodie@@H@Z
 
 // Inline functions from headers that this object emits; its vtables and matched code place them.
-// STAND-IN (link layout): retail's 12 unreferenced .bss bytes at the start of this object's .bss (defined last, so created last and laid out first); no code in the specimen addresses them (an
+// STAND-IN (link-layout): retail's 12 unreferenced .bss bytes at the start of this object's .bss (defined last, so created last and laid out first); no code in the specimen addresses them (an
 // end-stage concession, applied 2026-10-16; sized from the data-event alignment measurement).
 char gLinkBss_Career[12];
 // FUNCTION: 0x00406d20 ?First@GenericSPtrSet@@QAEPAXXZ

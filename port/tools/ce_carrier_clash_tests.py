@@ -46,7 +46,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 PORT = ROOT / "port"
 GAME = PORT / "game"
-PATCH_0377 = PORT / "patches/0377-ce-carrier-clash.patch"
+sys.path.insert(0, str(PORT))
+import build as ce_build  # noqa: E402
+BLOCK_0377 = "0377"
 
 CXX = shutil.which("g++") or shutil.which("clang++") or "c++"
 
@@ -1288,8 +1290,8 @@ class CarrierClashHostTests(unittest.TestCase):
                 self.assertFalse(ok, f"mutant {name} unexpectedly passed the driver")
 
     def test_patch_and_source_hygiene(self):
-        self.assertTrue(PATCH_0377.exists(), "patch 0377-ce-carrier-clash.patch must exist")
-        patch_text = PATCH_0377.read_text(encoding="latin-1")
+        patch_text = ce_build.overlay_diff_text(BLOCK_0377)
+        self.assertTrue(patch_text, "block 0377 must exist in port/ce-src/")
         # Every added code line in 0377 must be inside #ifdef CE_VERSION (either
         # added by this hunk or within an existing CE_VERSION block in context).
         in_ce = 0

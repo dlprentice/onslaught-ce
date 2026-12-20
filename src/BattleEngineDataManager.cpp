@@ -1003,7 +1003,7 @@ void CBattleEngineData::Save(
 #endif
 
 // The file's dynamic initializers (after Configurations.obj's): the maths constants, then sData and its atexit destructor.
-// STAND-IN (link layout): retail's 16 unreferenced .bss bytes at the end of this object; no code in the specimen addresses them (an
+// STAND-IN (link-layout): retail's 16 unreferenced .bss bytes at the end of this object; no code in the specimen addresses them (an
 // end-stage concession, applied 2026-10-16; sized from the data-event alignment measurement).
 char gLinkBss_BattleEngineDataManager[16] = { 0 };
 // FUNCTION: 0x0040f3f0 init:ZERO_FVECTOR

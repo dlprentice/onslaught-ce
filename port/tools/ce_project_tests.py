@@ -13,6 +13,8 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "port"))
+import build as ce_build  # noqa: E402
 sys.path[:0] = [str(ROOT / "port"), str(ROOT / "port/tools")]
 import build  # noqa: E402
 TARGETS = ("System.cpp", "world.cpp", "Career.cpp", "Career.h", "PCMemoryCard.cpp")
@@ -246,7 +248,7 @@ def main():
         shutil.copyfile(args.project, project)
     else:
         project.write_text(json.dumps(expected, ensure_ascii=False, indent=2) + "\n")
-    pins = {str(path.relative_to(ROOT)): digest(path) for path in (ROOT / "port/game/ce_project.cpp", ROOT / "port/game/ce_project.h", ROOT / "port/patches/0139-ce-project-launch-and-storage-hooks.patch", ROOT / "port/patches/0202-ce-project-linked-placement.patch", ROOT / "port/patches/0245-ce-project-unit-side.patch", ROOT / "port/tools/ce_project_tests.py", ROOT / "port/tools/tests/ce_project_driver.cpp", ROOT / "port/tools/tests/ce_project_profile_driver.cpp", ROOT / "port/platform/linux/paths.cpp", ROOT / "port/platform/linux/main.cpp", ROOT / "port/platform/linux/handles.h") }
+    pins = {str(path.relative_to(ROOT)): digest(path) for path in (ROOT / "port/game/ce_project.cpp", ROOT / "port/game/ce_project.h", *ce_build.overlay_files_for_id(("0139", "0202", "0245")), ROOT / "port/tools/ce_project_tests.py", ROOT / "port/tools/tests/ce_project_driver.cpp", ROOT / "port/tools/tests/ce_project_profile_driver.cpp", ROOT / "port/platform/linux/paths.cpp", ROOT / "port/platform/linux/main.cpp", ROOT / "port/platform/linux/handles.h") }
     before = {str(path): digest(path) for path in (project, game / "asset.authored", user / "career.authored")}
     compiler = os.environ.get("CXX", "c++")
     common = [compiler, "-std=c++14", "-O0", "-Wall", "-Wextra", "-Werror", "-I" + str(ROOT / "port/game"), "-I" + str(output), str(ROOT / "port/tools/tests/ce_project_driver.cpp")]

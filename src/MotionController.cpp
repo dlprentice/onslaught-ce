@@ -182,7 +182,7 @@ BOOL CMotionController::Unknown9()
 // Every part may merge on the PC. Returning TRUE compiles to a body others already have, so the linker folds it into
 // that one (/OPT:ICF).
 
-#pragma auto_inline(off)	// retail keeps the calls above
+#pragma auto_inline(off)	// STAND-IN (inline-budget): retail keeps the calls above
 // FUNCTION: 0x004fdc10
 BOOL	MergeAnyPart(CMeshPart *part)
 {

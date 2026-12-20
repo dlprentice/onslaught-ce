@@ -67,7 +67,7 @@ public:
 	// byte (`and ah,0x7f`); testing the stale bit itself (`(old & 0x8000) && ...`) keeps a `test ah,0x80`. The particle
 	// descriptors' `p->mFoR && (p->mFoR->mFlags | 1)` is narrowed the same way (`or ax,0x1`, 004c1c04). The original
 	// spelling is unknown (synthetic probes and CalcLODs).
-	// STAND-IN (two self-copy arms, CalcLODs 00547153..00547188): the row and the index are named and each has an arm
+	// STAND-IN (control-flow): the row and the index are named and each has an arm
 	// that assigns it its own value again. Neither arm can change anything: for defined shift counts the masked UWORD
 	// row and index are never negative (a negative or out-of-range level stays the undefined input it already was).
 	// Both arms emit no logic: they vanish after register allocation with their tests. The row's arm makes the row a
@@ -86,7 +86,7 @@ public:
 			index = y + (tile & mMaskX);
 		return &mTileCache[index];
 	}
-	// STAND-IN (self-copy arm on old, CalcLODs 0054718f): the stale entry re-read when its stale bit is set gives the same
+	// STAND-IN (control-flow): the stale entry re-read when its stale bit is set gives the same
 	// value; the arm vanishes after register allocation. It raises old's priority above the request's tile, so old
 	// takes eax and the second read of t ecx, as retail's (0054718b..00547192). Plain form (no arm): old ecx, tile eax.
 	// The original spelling is unknown; replace the arm when a natural form orders old first.

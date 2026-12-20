@@ -66,7 +66,8 @@ public:
     void RelinquishControl(){target=nullptr;}
 };
 using CCONTROLLER = CController;
-using pKeyTrapper = bool(*)(WORD,int);
+enum KeyEventType { KEY_EVENT_DOWN, KEY_EVENT_UP, KEY_EVENT_CHAR, KEY_EVENT_MOUSE, KEY_EVENT_UNKNOWN4 };
+using pKeyTrapper = bool(*)(WORD,KeyEventType);
 struct { pKeyTrapper trap=nullptr; pKeyTrapper GetKeytrap(){return trap;} void SetKeytrap(pKeyTrapper p){trap=p;} } LT;
 class CCareer {
 public:
@@ -237,7 +238,7 @@ static bool EditorReachPointAt(float x,float y,CeEditorPoint* target){if(x<0||y<
 // Actual surface picking is covered by the separately recorded native journey.
 static bool EditorPlayerStartAt(float x,float y,CeEditorPoint& target){if(x<0||y<0)return false;target={x,y,-1};return true;}
 
-bool EditorTrap(WORD,int){return true;}
+bool EditorTrap(WORD,KeyEventType){return true;}
 #include "editor-lifecycle.private.inc"
 static bool Near(FVector a,FVector b){return std::fabs(a.X-b.X)<1e-4f&&std::fabs(a.Y-b.Y)<1e-4f&&std::fabs(a.Z-b.Z)<1e-4f;}
 static FVector Expected(IRenderableThing* thing,FVector local,FVector translation){return thing->GetRenderOrientation()*local+translation;}
@@ -247,7 +248,7 @@ static void Warmup() {
 #include "editor-prerun.private.inc"
     ++warmups;
 }
-static bool OtherTrap(WORD,int){return true;}
+static bool OtherTrap(WORD,KeyEventType){return true;}
 static CThing objectA{"AuthoredAnchor",11,FVector(4,5,6)};
 static CThing objectB{"OtherAnchor",12,FVector(7,8,9)};
 static void Reset() {

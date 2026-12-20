@@ -30,8 +30,11 @@ with that object in the build folder, must be refused (a definition exists and t
 lists cover the rest of the judge. No Windows program is run here or anywhere on this machine by this suite.
 """
 import argparse
+import hashlib
+import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -39,8 +42,11 @@ import unittest
 from pathlib import Path
 
 PORT = Path(__file__).resolve().parents[1]
+ROOT = PORT.parent
 sys.path.insert(0, str(PORT))
+sys.path.insert(0, str(PORT / "tools"))
 import build  # noqa: E402
+import test_cc  # noqa: E402
 
 TOOLS = build.deps.DATA / "llvm-mingw/bin"
 NM = TOOLS / "llvm-nm"
@@ -49,26 +55,66 @@ EXE = None          # --exe
 OBJECTS = None      # --objects
 REQUIRE_BINARY = False  # --require-binary
 
-# The weak names a default CE program must hold with an address, and what each is asked for.
+OPTIONAL_REGISTRY = PORT / "game/ce_optional.inc"
+OPTIONAL_DUMP_SRC = PORT / "tools/tests/ce_optional_dump.cpp"
+
+
+def load_optional_registry():
+    """Compile and run ce_optional_dump.cpp to read port/game/ce_optional.inc through the real C++ compiler."""
+    cxx = test_cc.compiler()
+    h = hashlib.sha256()
+    h.update(f"{cxx}\0".encode())
+    h.update(OPTIONAL_REGISTRY.read_bytes())
+    h.update(b"\0")
+    h.update(OPTIONAL_DUMP_SRC.read_bytes())
+    cache = test_cc.DEFAULT_CACHE
+    cache.mkdir(parents=True, exist_ok=True)
+    exe = cache / f"ce_optional_dump-{h.hexdigest()[:16]}"
+    if not exe.is_file():
+        tmp_exe = cache / f".ce_optional_dump-{h.hexdigest()[:16]}-{os.getpid()}"
+        try:
+            test_cc.compile_driver(
+                [OPTIONAL_DUMP_SRC],
+                tmp_exe,
+                cxx=cxx,
+                with_stubs=False,
+            )
+            os.replace(tmp_exe, exe)
+        finally:
+            tmp_exe.unlink(missing_ok=True)
+    done = subprocess.run([str(exe)], capture_output=True, text=True, timeout=30)
+    if done.returncode != 0:
+        raise RuntimeError(f"ce_optional_dump failed:\n{done.stdout}{done.stderr}")
+    return json.loads(done.stdout)
+
+
+def archive_weak_symbols(archive: Path) -> set[str]:
+    """Return defined weak symbol names (stripped of any leading underscore) from a host static archive."""
+    host_nm = shutil.which("nm") or (str(NM) if NM.is_file() else None)
+    if not host_nm:
+        raise RuntimeError("no host nm or llvm-nm found")
+    done = subprocess.run([host_nm, "--defined-only", str(archive)], capture_output=True, text=True, timeout=30)
+    if done.returncode != 0:
+        raise RuntimeError(f"nm failed on {archive}:\n{done.stderr[-1000:]}")
+    found = set()
+    for name, kind, _ in symbols(done.stdout):
+        if kind in ("W", "w"):
+            found.add(name)
+    return found
+
+
+def missing_registry_stubs(entries, weak_syms: set[str]) -> list[str]:
+    """Return registry symbol names absent from the compiled weak-stub archive."""
+    return sorted(e["symbol"] for e in entries if e["symbol"] not in weak_syms)
+
+
+REGISTRY_ENTRIES = load_optional_registry()
+
+# The weak names a default CE program must hold with an address, derived strictly from port/game/ce_optional.inc.
 REQUIRED = {
-    "_PortCeEditorActive": "the save fence asks it: no career write during a map editor session",
-    "_PortCeMuseumVisitActive": "the save fence asks it: no career write during a museum visit",
-    "_PortCeMuseumActive": "museum runtime presence gate",
-    "_PortCeMuseumMusicDuck": "patch 0258 asks it: the museum cinema ducks hall music while a film plays",
-    "_PortBinkHasSound": "the museum cinema asks it: duck music to silence under a film with audio, bed without",
-    "_PortBinkPause": "the museum cinema calls it: hold film sound and clock while the game is paused",
-    "_PortCeCmdWorldViewToken": "the world view asks it for the commander's picture",
-    "_PortCeEditorWorldViewToken": "the world view asks it for the editor's picture; the editor calls it directly",
-    "_PortFeelOn": "the platform layer asks it before every frame-feel call",
-    "_PortCeSoundBeforeReinit": "audio reinit hook quiesces CE audio/video streams before DeviceShutdown",
-    "_PortCePlayUnitDrawWorld": "play-unit world render hook",
-    "_PortCePlayUnitAimPoint": "play-unit turret pitch hook for WarspiteDome and attached child turrets",
-    "_PortCePlayUnitOwnsInfantry": "play-unit infantry strafe ownership hook in Infantry.cpp",
-    "_PortCeEditorSkipHeavyPasses": "map editor paused heavy-pass suppression hook in DXShadows/DXWater",
-    "_PortCeLivingSandboxDrawHud": "Living Sandbox HUD overlay hook",
-    "_PortCeCarrierClashDrawHud": "Carrier Clash HUD overlay hook",
-    "_PortCeFlagshipDuelDrawHud": "Flagship Duel HUD overlay hook",
-    "_PortCeMultiBeDrawHud": "Multi-BE HUD overlay hook",
+    f"_{entry['symbol']}": entry["reason"]
+    for entry in REGISTRY_ENTRIES
+    if entry["windows_required"]
 }
 
 LINE = re.compile(r"^(?:.*?: )?([0-9a-fA-F]{8,16})?\s*([A-Za-z?-]) (\S+)\s*$")
@@ -279,8 +325,58 @@ class ProgramTests(unittest.TestCase):
             print(f"  nothing: {name}")
         if not count:
             print("  NO OBJECTS READ: only definitions that are in the program itself were looked for")
+        # Every CE_OPTIONAL_HOOK entry is expanded weak ONLY in ce_hooks.cpp; no defining object may emit a weak def.
+        hook_coff_names = {f"_{e['symbol']}" for e in REGISTRY_ENTRIES if e["kind"] == "hook"}
+        weak_hook_defs = sorted({
+            m[1]
+            for name, kind, _ in objects
+            if (m := WEAK.match(name)) and m[1] in hook_coff_names and kind not in ("A", "a", "U")
+        })
+        self.assertEqual([], weak_hook_defs,
+                         f"CE_OPTIONAL_HOOK symbols must be strong definitions in their owning .cpp: {weak_hook_defs}")
         self.assertEqual([], problems)
         self.assertGreaterEqual(len(held), len(REQUIRED))
+
+
+class RegistryTests(unittest.TestCase):
+    """port/game/ce_optional.inc registry invariants and compiled ce_weak_stubs.cpp coverage."""
+
+    def test_registry_entries_are_unique_and_owners_exist(self):
+        self.assertGreaterEqual(len(REGISTRY_ENTRIES), 50)
+        seen = set()
+        for entry in REGISTRY_ENTRIES:
+            sym = entry["symbol"]
+            self.assertNotIn(sym, seen, f"duplicate registry symbol: {sym}")
+            seen.add(sym)
+            self.assertIn(entry["kind"], ("hook", "symbol"))
+            self.assertTrue(entry["reason"].strip(), f"{sym}: empty reason")
+            owner_path = ROOT / entry["owner"]
+            self.assertTrue(owner_path.is_file(), f"{sym}: owner file does not exist: {entry['owner']}")
+        win_req = [e for e in REGISTRY_ENTRIES if e["windows_required"]]
+        self.assertEqual(len(win_req), 18, "expected 18 Windows-required optional entries")
+        self.assertEqual(set(REQUIRED.keys()), {f"_{e['symbol']}" for e in win_req})
+
+    def test_weak_stubs_archive_covers_every_registry_entry(self):
+        archive = test_cc.stubs_archive()
+        weak_syms = archive_weak_symbols(archive)
+        missing = missing_registry_stubs(REGISTRY_ENTRIES, weak_syms)
+        self.assertEqual([], missing, f"port/tools/tests/ce_weak_stubs.cpp is missing stubs for: {missing}")
+
+    def test_missing_stub_negative_control(self):
+        archive = test_cc.stubs_archive()
+        weak_syms = archive_weak_symbols(archive)
+        target = REGISTRY_ENTRIES[0]["symbol"]
+        self.assertEqual([target], missing_registry_stubs(REGISTRY_ENTRIES, weak_syms - {target}))
+        with tempfile.TemporaryDirectory(prefix="weak-stub-mutant-") as tmp:
+            mutated = Path(tmp) / "empty_stubs.cpp"
+            mutated.write_text('extern "C" __attribute__((weak)) void OnlyOneStub(void) {}\n', encoding="utf-8")
+            obj = Path(tmp) / "empty_stubs.o"
+            cxx = test_cc.compiler()
+            done = subprocess.run([cxx, "-std=gnu++14", "-c", str(mutated), "-o", str(obj)],
+                                  capture_output=True, text=True, timeout=30)
+            self.assertEqual(0, done.returncode, done.stderr)
+            missing = missing_registry_stubs(REGISTRY_ENTRIES, archive_weak_symbols(obj))
+            self.assertEqual(len(missing), len(REGISTRY_ENTRIES))
 
 
 if __name__ == "__main__":

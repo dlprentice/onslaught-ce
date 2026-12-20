@@ -1286,7 +1286,7 @@ inline void SetLoadingVertex(SLoadingVertex *v, float x, float y, DWORD col)
 static inline int ShiftedHeight(CDXTexture *t) { return t->mHeight << t->mLossShift; }
 static inline int ShiftedWidth(CDXTexture *t) { return t->mWidth << t->mLossShift; }
 
-// STAND-IN (frame slots): one position variable px, set to `f * width + 80.f` before
+// STAND-IN (frame-layout): one position variable px, set to `f * width + 80.f` before
 // each SetLoadingVertex. Retail keeps one variable with two definitions in a slot of its own, apart from each call's
 // copy; with it px (weight 4) opens its own class and y joins retail's class with the conversion temporaries and tw2.
 // The expression written in each call, or two separate locals, gives 0/32; one px computed once 22/96. Which source
@@ -1360,13 +1360,13 @@ void CConsole::RenderLoadingScreen(BOOL a, char mode)
 			{
 				int alpha = (int)((((float)sin(t - f * (PI * 2)) + 1.f) * 0.2f) * -255.f);
 				DWORD col = 0xff000000 - alpha * 0x10101;
-				// STAND-IN (see the comment above the function): one px, set to the same value before each call.
+				// STAND-IN (frame-layout) [see the comment above the function]: one px, set to the same value before each call.
 				float px = f * width + 80.f;
 				SetLoadingVertex(v, px, bottom, col);
 				v++;
 				if (bottom != top)
 				{
-					px = f * width + 80.f;	// STAND-IN: the same value again
+					px = f * width + 80.f;	// STAND-IN (scheduling): the same value again
 					SetLoadingVertex(v, px, top, col);
 					v++;
 				}

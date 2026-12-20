@@ -75,7 +75,7 @@ struct SCompassThreat
 // (0x10735042) merges a block ending in a jump only with the block that falls through into the same label, and the
 // allocator's reload of the width on the switch's default edge (retail has it too, 00427867) takes case 3's
 // fall-through away before that pass runs, so VC6 cannot have merged two separate divisions here.
-// STAND-IN: the shared division is written twice, as the two arms of `if (bar == 2)`. The arms are
+// STAND-IN (control-flow): the shared division is written twice, as the two arms of `if (bar == 2)`. The arms are
 // identical, so the test and the second copy emit no code: they survive to the register allocator, and the pass at C2
 // 0x10758522 merges the arms and drops the compare after it. In between, the frame packer counts both stores of pos.
 // Retail's frame needs that count: retail creates pos's class (esp+0x18, shared with the bars' conversion temporaries)
@@ -209,7 +209,7 @@ void CCompass::Render(CBattleEngine *be)
 		case 1:
 			pos = SINT(be->GetEnergy() * (gCompassInnerWidth * 360 / 360 - (gCompassInnerWidth * 225) / 360) / be->GetMaxEnergy()) + (gCompassInnerWidth * 225) / 360;
 			break;
-		// STAND-IN (layout): cases 2 and 3 share one division through `goto divide` into case 3, and the shared tail tests
+		// STAND-IN (control-flow): cases 2 and 3 share one division through `goto divide` into case 3, and the shared tail tests
 		// bar although both arms are alike; retail has exactly one division sequence. Written out in each case (no goto) the
 		// function is 468 bytes off.
 		case 2:

@@ -459,7 +459,7 @@ static inline void	RestoreProjection(D3DMATRIX *m)
 // 00483050), so both arms pick the same scratch registers and VC6's head merge hoists their 13 shared pushes
 // (004830b9..004830ee). The bars' heights are bracketed, `(HUD_OFFSET_Y + 42.f) + 28.f`, which keeps the +28 a
 // separate add (the merged tail at 004831bf).
-// STAND-IN (budget): the second player's calls and the viewport read mWhiteTexture, the
+// STAND-IN (inline-budget): the second player's calls and the viewport read mWhiteTexture, the
 // first player's calls and the backing read GetWhiteTexture(). An inline accessor in a statement that also calls
 // GetWindowHeight is evaluated at the head of that arm, which stops the head merge (retail hoists 6, 11 and 8 shared
 // pushes at the health and component bars, 00483283, 0048335d, 0048345d; checked on a synthetic copy), so the second
@@ -696,7 +696,7 @@ void	CHud::RenderTargetIndicator()	// FUNCTION: 0x00482590
 		CSPRITERENDERER::DrawSprite(HUD_OFFSET_X + 42.f, (PLATFORM.GetWindowHeight() * 0.5f + HUD_OFFSET_Y + 40.f) + 21.f, 0.011f, mWhiteTexture, SA_CENTRE, SPT_FILL_RIGHT, health, 0.f, col, 0.9f, 0.07f, 0.f, 1.f, 0.f, 1.f);
 }
 
-// STAND-IN (accessor view): retail reads the world's text slots through inline CWorld member
+// STAND-IN (inline-budget): retail reads the world's text slots through inline CWorld member
 // accessors. Its slot loops step the slot's byte offset with &WORLD as the displacement (0048355a `cmp
 // [eax+0x855090],ebx`; the final loop's offset runs to 0x25c, 004842ee), which only an inlined member accessor gives:
 // direct members, pointer or reference locals and free helpers walk an absolute pointer instead. Stuart's world.h
@@ -732,7 +732,7 @@ struct FHudWorld : public CWorld
 //   the final loop steps a slot pointer beside i (00483954); case 5 reads the time into a local before the test, which
 //   compares the gap with a tenth of the target as fabsf(time - target) <= ... (fcompp and jne, 00483f0b). Signed font
 //   heights and active-slot measurement follow retail.
-// STAND-IN (late zero): `float zero = 0;` at the top, added to two kinds of operand. It emits no code:
+// STAND-IN (operand-order): `float zero = 0;` at the top, added to two kinds of operand. It emits no code:
 // C2 folds `x + zero` only after its global optimizer (RenderTargetMarkers below).
 // - The text width at the four DrawTextDynamic calls, `(float)(W - k) - (size.cx + zero)`: retail converts the width
 //   on its own (`fild [size.cx]; fsubp`, 00483b35, 00484174, 004842ab) where `- size.cx` fuses into fisub; casts,
@@ -748,7 +748,7 @@ struct FHudWorld : public CWorld
 // fractional clock.
 void	CHud::Render00483530()	// FUNCTION: 0x00483530
 {
-	float	zero = 0;	// STAND-IN (see above)
+	float	zero = 0;	// STAND-IN (operand-order) [see above]
 	SINT	i;
 	BOOL	narrowing = FALSE;
 	BOOL	done = FALSE;
@@ -917,7 +917,7 @@ void	CHud::Render00483530()	// FUNCTION: 0x00483530
 							sprintf(count, "%d ", (SINT)WORLD.GetTextTime(i));
 							sprintf(goal, "(%d)", (SINT)((FHudWorld &)WORLD).GetTextDuration(i));
 							float	time = WORLD.GetTextTime(i);
-							if (fabsf(time - (((FHudWorld &)WORLD).GetTextDuration(i) + zero)) <= (((FHudWorld &)WORLD).GetTextDuration(i) + zero) / 10.0f)	// STAND-IN (see above)
+							if (fabsf(time - (((FHudWorld &)WORLD).GetTextDuration(i) + zero)) <= (((FHudWorld &)WORLD).GetTextDuration(i) + zero) / 10.0f)	// STAND-IN (operand-order) [see above]
 								flash = TRUE;
 							break;
 						}
@@ -943,7 +943,7 @@ void	CHud::Render00483530()	// FUNCTION: 0x00483530
 							col = (((a + r) << 8) + gg) << 8;
 							col += (SINT)(t * 48.f + f);
 						}
-						PLATFORM.Font(FONT_SMALL)->DrawTextDynamic((float)(PLATFORM.GetWindowWidth() - 165) - (size.cx + zero), y, 0.008f, 1.f, 1.f, col, ((FHudWorld &)WORLD).GetText(i), 1.f, 1, 0);	// STAND-IN (see above)
+						PLATFORM.Font(FONT_SMALL)->DrawTextDynamic((float)(PLATFORM.GetWindowWidth() - 165) - (size.cx + zero), y, 0.008f, 1.f, 1.f, col, ((FHudWorld &)WORLD).GetText(i), 1.f, 1, 0);	// STAND-IN (operand-order) [see above]
 
 						if ((((FHudWorld &)WORLD).GetTextState(i) == 2) || (((FHudWorld &)WORLD).GetTextState(i) == 5))
 						{
@@ -959,7 +959,7 @@ void	CHud::Render00483530()	// FUNCTION: 0x00483530
 							else
 								col2 = ((((a + gg) << 8) + r) << 8) + (SINT)(t * 32.f + f);
 							PLATFORM.Font(FONT_SMALL)->GetTextExtent(ToWCHAR(value), &size);
-							PLATFORM.Font(FONT_SMALL)->DrawTextDynamic((float)(PLATFORM.GetWindowWidth() - 85) - (size.cx + zero), y, 0.008f, 1.f, 1.f, col2, ToWCHAR(count), 1.f, 1, 0);	// STAND-IN (see above)
+							PLATFORM.Font(FONT_SMALL)->DrawTextDynamic((float)(PLATFORM.GetWindowWidth() - 85) - (size.cx + zero), y, 0.008f, 1.f, 1.f, col2, ToWCHAR(count), 1.f, 1, 0);	// STAND-IN (operand-order) [see above]
 							DWORD	col3;
 							if (flash)
 							{
@@ -970,7 +970,7 @@ void	CHud::Render00483530()	// FUNCTION: 0x00483530
 							else
 								col3 = (((((SINT)(t * 111.f + f) + a) << 8) + gg) << 8) + (SINT)(t * 32.f + f);
 							PLATFORM.Font(FONT_SMALL)->GetTextExtent(ToWCHAR(goal), &size);
-							PLATFORM.Font(FONT_SMALL)->DrawTextDynamic((float)(PLATFORM.GetWindowWidth() - 85) - (size.cx + zero), y, 0.008f, 1.f, 1.f, col3, ToWCHAR(goal), 1.f, 1, 0);	// STAND-IN (see above)
+							PLATFORM.Font(FONT_SMALL)->DrawTextDynamic((float)(PLATFORM.GetWindowWidth() - 85) - (size.cx + zero), y, 0.008f, 1.f, 1.f, col3, ToWCHAR(goal), 1.f, 1, 0);	// STAND-IN (operand-order) [see above]
 						}
 						else
 						{
@@ -986,7 +986,7 @@ void	CHud::Render00483530()	// FUNCTION: 0x00483530
 							else
 								col2 = ((((a + gg) << 8) + r) << 8) + (SINT)(t * 32.f + f);
 							PLATFORM.Font(FONT_SMALL)->GetTextExtent(ToWCHAR(value), &size);
-							PLATFORM.Font(FONT_SMALL)->DrawTextDynamic((float)(PLATFORM.GetWindowWidth() - 85) - (size.cx + zero), y, 0.008f, 1.f, 1.f, col2, ToWCHAR(value), 1.f, 1, 0);	// STAND-IN (see above)
+							PLATFORM.Font(FONT_SMALL)->DrawTextDynamic((float)(PLATFORM.GetWindowWidth() - 85) - (size.cx + zero), y, 0.008f, 1.f, 1.f, col2, ToWCHAR(value), 1.f, 1, 0);	// STAND-IN (operand-order) [see above]
 						}
 					}
 				}
@@ -1038,7 +1038,7 @@ static inline DWORD	LerpColour(DWORD from, DWORD to, float t)
 // retail. Ease takes its rate by const reference, as Stuart passes floats to CEventManager::AddEvent and
 // CScheduledEvent::Set: the locked branches then multiply by the rate first (00484623, 0048465d) as retail does,
 // where a rate taken by value, or copied, ranks below target - value and costs an fxch.
-// STAND-IN: a propagated zero, `float zero = 0;` at the top, added to two kinds of operand that
+// STAND-IN (operand-order): a propagated zero, `float zero = 0;` at the top, added to two kinds of operand that
 // retail schedules late. It emits no code: C2 folds `x + zero` only after its global optimizer (as RenderMeshCore's
 // `t * zero`, DXMeshRenderer.cpp), and the folded sum stays in the scheduler's graph as a copy node (op 0x162) between
 // the load and its use, which carries no memory-operand bonus.
@@ -1055,7 +1055,7 @@ static inline DWORD	LerpColour(DWORD from, DWORD to, float t)
 // Plain source (no zero): 12/12 shape/instructions in mvar.
 void	CHud::RenderTargetMarkers()	// FUNCTION: 0x00484340
 {
-	float	zero = 0;	// STAND-IN (see above)
+	float	zero = 0;	// STAND-IN (operand-order) [see above]
 	SetOverlayRenderStates();
 	mCompass->Render(mBattleEngine);
 
@@ -1112,8 +1112,8 @@ void	CHud::RenderTargetMarkers()	// FUNCTION: 0x00484340
 
 	switch (over)
 	{
-	case 0:	Ease(mUnknown0d4[mViewpoint], 1.f, (GAME.GetRenderFrameLength() + zero) * 0.5f, 0.05f);	break;	// STAND-IN (see above)
-	case 1:	Ease(mUnknown0d4[mViewpoint], 4.f, (GAME.GetRenderFrameLength() + zero) * 0.5f, 0.05f);	break;	// STAND-IN (see above)
+	case 0:	Ease(mUnknown0d4[mViewpoint], 1.f, (GAME.GetRenderFrameLength() + zero) * 0.5f, 0.05f);	break;	// STAND-IN (operand-order) [see above]
+	case 1:	Ease(mUnknown0d4[mViewpoint], 4.f, (GAME.GetRenderFrameLength() + zero) * 0.5f, 0.05f);	break;	// STAND-IN (operand-order) [see above]
 	case 2:	Ease(mUnknown0d4[mViewpoint], 0.f, GAME.GetRenderFrameLength() * 0.5f, 0.05f);	break;
 	}
 	float	rate = (GAME.GetRenderFrameLength() * 0.5f) * 0.6f;
@@ -1157,7 +1157,7 @@ void	CHud::RenderTargetMarkers()	// FUNCTION: 0x00484340
 	float	turn = 0;
 	if (mUnknown0d4[mViewpoint] < 1.f)
 		turn = (1.f - mUnknown0d4[mViewpoint]) * 0.5f;
-	CSPRITERENDERER::DrawSprite(screen.X, screen.Y, 0.011f, mCrosshairPrimary, SA_CENTRE, SPT_NONE, 1.f, turn + mUnknown0f4[mViewpoint], col2, scale, scale * (LT.mScreenShapeScale + zero), 0.f, 1.f, 0.f, 1.f);	// STAND-IN (see above)
+	CSPRITERENDERER::DrawSprite(screen.X, screen.Y, 0.011f, mCrosshairPrimary, SA_CENTRE, SPT_NONE, 1.f, turn + mUnknown0f4[mViewpoint], col2, scale, scale * (LT.mScreenShapeScale + zero), 0.f, 1.f, 0.f, 1.f);	// STAND-IN (operand-order) [see above]
 
 	scale = mUnknown0e4[mViewpoint];
 	SINT	a = SINT(((1.f - mUnknown0e4[mViewpoint]) + 1.f) * 127.5f);
@@ -1166,8 +1166,8 @@ void	CHud::RenderTargetMarkers()	// FUNCTION: 0x00484340
 	else if (a > 0xff)
 		a = 0xff;
 	DWORD	col3 = BlendAlpha2(col, a);
-	CSPRITERENDERER::DrawSprite(screen.X, screen.Y, 0.011f, mCrosshairSecondary, SA_CENTRE, SPT_NONE, 1.f, 0.f, col3, scale, scale * (LT.mScreenShapeScale + zero), 0.f, 1.f, 0.f, 1.f);	// STAND-IN (see above)
-	CSPRITERENDERER::DrawSprite(screen.X, screen.Y, 0.011f, mCrosshairDot, SA_CENTRE, SPT_NONE, 1.f, 0.f, col3, scale, scale * (LT.mScreenShapeScale + zero), 0.f, 1.f, 0.f, 1.f);	// STAND-IN (see above)
+	CSPRITERENDERER::DrawSprite(screen.X, screen.Y, 0.011f, mCrosshairSecondary, SA_CENTRE, SPT_NONE, 1.f, 0.f, col3, scale, scale * (LT.mScreenShapeScale + zero), 0.f, 1.f, 0.f, 1.f);	// STAND-IN (operand-order) [see above]
+	CSPRITERENDERER::DrawSprite(screen.X, screen.Y, 0.011f, mCrosshairDot, SA_CENTRE, SPT_NONE, 1.f, 0.f, col3, scale, scale * (LT.mScreenShapeScale + zero), 0.f, 1.f, 0.f, 1.f);	// STAND-IN (operand-order) [see above]
 
 	mUnknown190[mViewpoint] += GAME.GetRenderFrameLength() * 0.4f;
 	if (mUnknown190[mViewpoint] >= 6.f)
@@ -1194,7 +1194,7 @@ void	CHud::RenderTargetMarkers()	// FUNCTION: 0x00484340
 //******************************************************************************************
 // a centred marker sprite on the radar
 // RenderRadar calls it out of line (00484f28).
-#pragma auto_inline(off)
+#pragma auto_inline(off) // STAND-IN (inline-budget): keeps DrawRadarBlob out of line
 static void	DrawRadarBlob(float x, float y, CDXTexture *tex, DWORD col)	// FUNCTION: 0x004857e0
 {
 	CSPRITERENDERER::DrawSprite(x, y, 0.011f, tex, SA_CENTRE, SPT_NONE, 1.f, 0.f, col, 1.f, 1.f, 0.f, 1.f, 0.f, 1.f);

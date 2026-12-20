@@ -92,7 +92,7 @@ CWaypoint *CWaypointManager::FindNearest(char *name, FVector *pos)	// FUNCTION: 
 {
 	for (CWaypointPath *path = mPaths.First(); path; path = mPaths.Next())
 	{
-		char *pathName = path->mName;	// STAND-IN (order; review F 2026-10-15): the name through a local; comparing path->mName loses 00505c30
+		char *pathName = path->mName;	// STAND-IN (operand-order): the name through a local; comparing path->mName loses 00505c30
 		if (_stricmp(pathName, name) == 0)
 		{
 			float best = 9999999.0f;

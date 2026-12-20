@@ -169,7 +169,7 @@ void CDXParticleTexture::RecreateAllSurfaces()	// FUNCTION: 0x0054fde0
 }
 
 //******************************************************************************************
-// STAND-IN: the delete reads its operand through a reference. Retail tests sFirst, then copies it (mov esi,eax) and tests
+// STAND-IN (scheduling): the delete reads its operand through a reference. Retail tests sFirst, then copies it (mov esi,eax) and tests
 // the copy for the delete (0054fef1, 0054fef7), where a direct read folds the second test away: `delete sFirst`, the
 // same under `if (sFirst)` and a plain local copy are each 7/21/43 off.
 void CDXParticleTexture::DestroyAll()	// FUNCTION: 0x0054fee0

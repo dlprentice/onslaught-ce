@@ -1,5 +1,5 @@
 // MemoryManagerMesh.h: a file-local copy of MemoryManager.h for mesh.cpp only.
-// CONCESSION (authorized file-local copy of shared header code, 2026-10-15). Reason: the K=0 pad of CMesh::Load must be in the
+// STAND-IN (inline-budget): CONCESSION (authorized file-local copy of shared header code, 2026-10-15). Reason: the K=0 pad of CMesh::Load must be in the
 // typed new, but a conditional for it in the shared MemoryManager.h reorders the data sections of ten other objects (measured:
 // the #ifdef wrapper alone does it; a line shift does not). This copy is MemoryManager.h with that pad and the same include guard,
 // so mesh.cpp, which includes it before common.h, never reads the shared header. Remove it when the pad can be spelled in shared

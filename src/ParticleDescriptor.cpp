@@ -1164,7 +1164,7 @@ static inline SINT NumPoints(CParticle *p) { return p->mUnknown80; }
 // uses: VC6 keeps the three sums from the first (004c3e74, 004c3e93, 004c3eb0) and builds the spawn's vector from
 // them (004c3fc3), retail's 0xf0 frame. The points pointer is read after `step` (004c3895) and the result is
 // returned as Stuart writes it (thing.h's IsDying: `if (...) return TRUE; else return FALSE;`).
-// STAND-IN (concession): the impact test reads the point count through NumPoints, a file-local accessor we made
+// STAND-IN (inline-budget): the impact test reads the point count through NumPoints, a file-local accessor we made
 // up. Why: retail calls FVector(x,y,z) out of line inside `side * ...`, the across sum and
 // `wiggle * mDisperseRate` (004c3ce0, 004c3d22, 004c3efa) and expands the one in the spawn's `wiggle + at`.
 // By the decoded inline rule (the inline-budget simulator) the last two need one more inline call of size 40 or less between
@@ -1679,7 +1679,7 @@ static inline float UnknownAC(CFoR *f)
 // effect where it was.
 // The empty death list returns the prepared result; a visited list returns TRUE directly after its walk. This
 // reconstruction reproduces the retail TRUE load at 004c5647, both selector-loop exits and the final epilogue.
-// STAND-IN: the flags argument is `p->mData ? flags : flags`, two identical arms. Retail's flag
+// STAND-IN (control-flow): the flags argument is `p->mData ? flags : flags`, two identical arms. Retail's flag
 // copy (004c544f..004c545d: the effect pointer in ecx, the flags in ax) needs the frame (p->mFoR, live from the first
 // test to the flags read) to leave the allocator's queue before the effect pointer (link->mEffect): plain, the effect
 // is 24 against the frame's 23, takes eax first, and the flags get dx. The conditional reaches the allocator as a branch

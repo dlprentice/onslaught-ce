@@ -1057,7 +1057,7 @@ void CResourceAccumulator::ReadResources(SINT level, CMEMBUFFER *membuffer, BOOL
 
 	delete reader;
 }
-// STAND-IN (link layout): retail's 16 unreferenced .bss bytes at the end of this object; no code in the specimen addresses them (an
+// STAND-IN (link-layout): retail's 16 unreferenced .bss bytes at the end of this object; no code in the specimen addresses them (an
 // end-stage concession, applied 2026-10-16; sized from the data-event alignment measurement).
 char gLinkBss_ResourceAccumulator[16] = { 0 };
 

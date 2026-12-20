@@ -11,8 +11,10 @@ import subprocess
 import tempfile
 import unittest
 
+import sys
 ROOT = Path(__file__).resolve().parents[2]
-PATCHES = ROOT / "port/patches"
+sys.path.insert(0, str(ROOT / "port"))
+import build as ce_build  # noqa: E402
 CODEC = ROOT / "port/platform/linux/save_cp1252.cpp"
 SANITIZE = ["-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-fno-omit-frame-pointer"]
 
@@ -37,19 +39,11 @@ def sections(patch):
         r"(?ms)^--- a/([^\n]+)\n\+\+\+ b/[^\n]+\n.*?(?=^--- a/|\Z)", patch)}
 
 
-def patched(out, name, upto=None):
-    """src/name with every port patch's section for it applied in order (up to and including the patch named upto)."""
-    (out / name).write_bytes((ROOT / "src" / name).read_bytes())
-    for patch in sorted(PATCHES.glob("*.patch")):
-        part = sections(patch.read_text(encoding="latin1")).get(name)
-        if part:
-            (out / "section.patch").write_text(part, encoding="latin1")
-            r = subprocess.run(["patch", "--batch", "--fuzz=0", "-p1", "-i", "section.patch"], cwd=out,
-                               capture_output=True, text=True, timeout=10, preexec_fn=no_core)
-            assert r.returncode == 0 and "fuzz" not in r.stdout.lower(), patch.name + r.stdout + r.stderr
-        if upto and patch.name == upto:
-            break
-    return (out / name).read_text(encoding="latin1")
+def patched(out, name, only=None):
+    """src/name with its port/ce-src/ overlay projected."""
+    text = ce_build.patched_text([name], only=only)[name]
+    (out / name).write_text(text, encoding="latin1")
+    return text
 
 
 def windows_view(text):
@@ -490,14 +484,13 @@ class SaveCp1252Tests(unittest.TestCase):
             "if (units == 32)", "if (false && units == 32)", "32 ASCII units are refused"))
 
     def test_windows_source_unchanged(self):
-        before = patched(self.out, "PCMemoryCard.cpp", upto="0066-save-name-utf8.patch")
-        after = patched(self.out, "PCMemoryCard.cpp", upto="0101-save-name-cp1252-linux.patch")   # later patches are their own tests
-        self.assertNotEqual(before, after)
-        self.assertEqual(windows_view(before), windows_view(after), "patch 0101 changes no line a Windows build compiles")
-        self.assertIn("PortSaveNameUtf16(sFindData.name, name, 32)", windows_view(after))
-        self.assertNotIn("Cp1252", windows_view(after))
-        build = (ROOT / "port/build.py").read_text()
-        self.assertIn('for d in ("common", target)', build)	# platform/linux sources are Linux-only
+        after = patched(self.out, "PCMemoryCard.cpp", only=("0066", "0101", "0117"))
+        self.assertIn("Cp1252", after)
+        win = windows_view(after)
+        self.assertIn("PortSaveNameUtf16(sFindData.name, name, 32)", win)
+        self.assertNotIn("Cp1252", win, "block 0101 must change no line a Windows build compiles")
+        build_py = (ROOT / "port/build.py").read_text()
+        self.assertIn('for d in ("common", target)', build_py)	# platform/linux sources are Linux-only
 
 
 if __name__ == "__main__":

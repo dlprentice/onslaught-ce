@@ -19,7 +19,7 @@ bool PortDevLog();
 enum PortSessionCategory { PORT_SESSION_GAME, PORT_SESSION_WINDOW, PORT_SESSION_VIDEO, PORT_SESSION_AUDIO,
 	PORT_SESSION_MUSIC, PORT_SESSION_FILM, PORT_SESSION_CATEGORIES };
 bool PortSessionEnabled();
-void PortSessionLog(PortSessionCategory category, bool error, const char *format, ...);
+void PortSessionLog(PortSessionCategory category, bool error, const char *format, ...) __attribute__((format(__printf__, 3, 4)));
 void PortSessionAsset(PortSessionCategory category, const char *action, const char *path, long result = 0);
 void PortSessionMediaActive(PortSessionCategory category, const void *token, bool playing);
 // Internal replacement-buffer identity only. Tags never imply nonzero samples or physical playback.
@@ -39,7 +39,7 @@ void PortSessionSummary();
 #ifndef CE_NETWORK_OFF
 // Normal window summaries use the ordinary event budget. The first eight final owned-window summaries have a
 // separate process-wide budget, so normal-event saturation cannot hide the last aggregate input-route counters.
-void PortSessionWindowSummary(bool final, const char *format, ...);
+void PortSessionWindowSummary(bool final, const char *format, ...) __attribute__((format(__printf__, 2, 3)));
 #endif
 // Cheap counters only: safe on the audio callback; the main thread/teardown formats their bounded summaries.
 enum PortSessionCounter { PORT_COUNT_AUDIO_CALLBACKS, PORT_COUNT_AUDIO_PUT_FAILED, PORT_COUNT_AUDIO_ALLOC_FAILED,

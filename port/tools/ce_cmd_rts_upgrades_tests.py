@@ -476,7 +476,7 @@ def check_wiring_and_fences() -> list[str]:
     problems: list[str] = []
     cmd_cpp = (GAME / "ce_commander.cpp").read_text()
     ord_cpp = (GAME / "ce_cmdorders.cpp").read_text()
-    map_cpp = (GAME / "ce_cmdmap.cpp").read_text()
+    map_cpp = "\n".join((GAME / n).read_text() for n in ("ce_cmdmap.cpp", "ce_cmdmap_terrain.cpp", "ce_cmdmap_orders.cpp", "ce_cmdmap_ui.cpp", "ce_cmdmap_internal.h"))
 
     required_map = (
         'extern "C" bool PortCeLivingSandboxNodeInfo(int idx, float *x, float *y, float *control, int *owner, const char **name) __attribute__((weak));',

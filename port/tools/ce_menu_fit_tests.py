@@ -417,8 +417,8 @@ def main():
             else:
                 raise AssertionError("the row check missed the mutant " + label)
     receipt = {"helper_sha256": hashlib.sha256(helper.read_bytes()).hexdigest(), "header_sha256": hashlib.sha256(header.read_bytes()).hexdigest(),
-               "patch_sha256": hashlib.sha256((PORT / "patches" / PATCH).read_bytes()).hexdigest(),
-               "pitch_patch_sha256": hashlib.sha256((PORT / "patches" / PITCH_PATCH).read_bytes()).hexdigest(),
+               "overlay_sha256": build.overlay_sha256(PATCH),
+               "pitch_overlay_sha256": build.overlay_sha256(PITCH_PATCH),
                "observations": observations, "controls": controls, "video_options_rows": positions,
                "limits": "The production helpers with a nine-units-a-character font and a set clock; the patched RenderList and "
                          "CMenuOptionsList::Render as text; row positions computed, not drawn. Not a rendered frame."}

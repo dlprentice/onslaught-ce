@@ -132,7 +132,7 @@ void CWorld::LoadScripts(CDXMemBuffer *file)	// FUNCTION: 0x0050ac70
 }
 
 //******************************************************************************************
-// STAND-IN: Clear's teardown helpers. Retail calls the grids' scalar deleting destructor (0050d680) and the scripts'
+// STAND-IN (inline-budget): Clear's teardown helpers. Retail calls the grids' scalar deleting destructor (0050d680) and the scripts'
 // DeleteAll (0050d7f0) out of line from Clear; VC6 only denies inline expansions below the function's own top level, so
 // both sat one call deeper in retail's source. Written out in Clear: without DeleteOccupancyGrids it is 39/63/352 (shape /
 // instructions / bytes) and 0050d680 is no longer emitted, without ClearScripts 21/23/283 (0050d7f0 lost), without both
@@ -224,13 +224,13 @@ void CWorld::RemoveFromOccupancy(CUnit *unit)	// FUNCTION: 0x0050b020
 	COccupancy::RemoveUnit(unit);
 }
 
-// STAND-IN accessors for FindFirstThingToHitLine (below): they spend its inline budget; see its comment.
+// STAND-IN (inline-budget) accessors for FindFirstThingToHitLine (below): they spend its inline budget; see its comment.
 static inline FVector &LineStart(CLine &l) { return l.mStart; }
 static inline FVector &LineEnd(CLine &l) { return l.mEnd; }
 static inline ULONG SeekerFlags(CCSPersistentThing *s) { return s->mCollisionFlags; }
 static inline void SetNumContacts(CCollisionReport &r, SINT n) { r.mNumContacts = n; }
 
-// STAND-IN, two concessions; neither emits code of its own.
+// STAND-IN (compiler-ids), two concessions; neither emits code of its own.
 // 1. The four file-local accessors above (line start x4, line end, the seeker's flags x2, the contact count) and Stuart's
 //    GetCollisionMeshVolume() at both reads are ten inline sites after the report's constructor. They bring its nested
 //    budget from 67 to 48, under the 49 that its normals' `vector constructor iterator' needs, so the iterator is called
@@ -285,8 +285,8 @@ ECollisionType CWorld::FindFirstThingToHitLine(CLine line, CThing *ignore,
 					continue;
 				}
 				const FVector &pos0 = thing->GetPos();
-				FVector position = seeker->Unknown7()->mPos + pos0;
-				if (seeker->Unknown7()->TestAtOffset(&line, -position, &report))
+				FVector position = seeker->GetCollisionVolume()->mPos + pos0;
+				if (seeker->GetCollisionVolume()->TestAtOffset(&line, -position, &report))
 				{
 					float distance = (position - LineStart(line)).Magnitude() - (thing->GetBoundingRadius());
 					if ((!hitGround || distance < groundDistance) && (!hit || distance < nearest))
@@ -445,7 +445,7 @@ void CWorld::Deserialize(CChunkReader *c)	// FUNCTION: 0x0050b780
 // 0050d34e and 0050d380), and the scripts loop has a block of its own: in this exception-handling function every call
 // that may throw counts as a use of the last block scope holding an address-taken local, so with the iterator outside a
 // block start_time stayed live to every later call and could not join retail's slot class.
-// STAND-IN, two parts (the accessor and the grid local):
+// STAND-IN (inline-budget), two parts (the accessor and the grid local):
 // (a) The target test reads init->mTarget through the file-local accessor TargetOf at its three reads. Retail calls
 //     GenericSPtrSet::Next out of line in the unit lookup (0050ca8b): the three free inline sites after the unit spawn
 //     lower SpawnThing(name)'s nested budget from 149 to 139 (the inline logger), so GetUnitIndex's Next gets 48 of
@@ -769,7 +769,7 @@ BOOL CWorld::LoadWorld(CDXMemBuffer *file, BOOL base, BOOL real)	// FUNCTION: 0x
 	for (SINT i = 0; i < num; i++)
 	{
 		CInitThing	*init = inits[i];
-		if ((TargetOf(init) >= 0) && (TargetOf(init) < num))	// STAND-IN (a): the accessor (see above)
+		if ((TargetOf(init) >= 0) && (TargetOf(init) < num))	// STAND-IN (inline-budget): the accessor (see above)
 			init->mTarget = (SINT)things[TargetOf(init)];
 		else
 			init->mTarget = 0;
@@ -852,7 +852,7 @@ BOOL CWorld::LoadWorld(CDXMemBuffer *file, BOOL base, BOOL real)	// FUNCTION: 0x
 		if ((!base) && (base_level != -1))
 		{
 			SINT	ver = version;
-			COccupancyGrid	*grid = (base) ? WORLD.mOccupancy[0] : WORLD.mOccupancy[0];	// STAND-IN (b): the same grid (see above)
+			COccupancyGrid	*grid = (base) ? WORLD.mOccupancy[0] : WORLD.mOccupancy[0];	// STAND-IN (compiler-ids): the same grid (see above)
 			grid->SkipLegacy(*file);
 			WORLD.mOccupancy[1]->SkipLegacy(*file);
 			WORLD.mOccupancy[2]->SkipLegacy(*file);

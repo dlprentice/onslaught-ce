@@ -17,7 +17,10 @@ import deps
 import window_tests
 from window_tests import private_ui_compile_args
 
+import sys
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "port"))
+import build as ce_build  # noqa: E402
 
 
 def window_status(out):
@@ -130,18 +133,10 @@ def main():
     folder.mkdir(parents=True, exist_ok=True)
     out = Path(tempfile.mkdtemp(prefix="run-", dir=folder))
     receipt = {"scope": __doc__, "patches": {}, "cases": []}
-    for name in shell.FILES:
-        (out / name).write_bytes((ROOT / "src" / name).read_bytes())
-    for patch in sorted((ROOT / "port/patches").glob("*.patch")):
-        sections = [s for s in re.split(r"(?=^--- a/)", patch.read_text(), flags=re.M)
-                    if any(s.startswith("--- a/" + name + "\n") for name in shell.FILES)]
-        if sections:
-            proc = subprocess.run(["patch", "--batch", "--fuzz=0", "-p1"], cwd=out,
-                                  input="".join(sections), text=True, capture_output=True, timeout=10)
-            receipt["patches"][patch.name] = shell.digest(patch.read_bytes())
-            if proc.returncode:
-                raise RuntimeError(proc.stdout + proc.stderr)
-    sources = {name: (out / name).read_text() for name in shell.FILES}
+    sources = ce_build.patched_text(shell.FILES)
+    receipt["overlays"] = ce_build.overlay_file_sha256(shell.FILES)
+    for name, text in sources.items():
+        (out / name).write_text(text, encoding="latin-1")
     ce_source = (ROOT / "port/platform/common/ce.cpp").read_text()
     bodies = shell.functions(sources, ce_source, [], False)     # the harness declares sPortQuitRequested itself
     source = shell.HARNESS[:shell.HARNESS.index("int main(")]

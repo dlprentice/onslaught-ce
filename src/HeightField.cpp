@@ -146,7 +146,7 @@ FVector __fastcall CHeightField::Normal(const FVector &pos)
 //******************************************************************************************
 // The cells above water: their bounds and height range, measured once per water level (the level reads -5318008
 // until then). The record is the first 0x20 bytes of the object.
-// STAND-IN: the whole 0x20-byte record as GetExtents writes it, overlaid on `this` (heightfield.h's SExtents names the part
+// STAND-IN (compiler-ids): the whole 0x20-byte record as GetExtents writes it, overlaid on `this` (heightfield.h's SExtents names the part
 // its readers use). Naming the rest in heightfield.h (SExtents completed, CHeightField::mExtents in place of the byte array,
 // GetExtents returning &mExtents) is the natural form and compiles to the same code here, but it changes CGame::DrawDebugStuff
 // in game.cpp (same size, other bytes: its declaration-count threshold) and shifts the labels of 55 other objects.
@@ -217,7 +217,7 @@ SExtents	*CHeightField::GetExtents()
 // (`done += cols` in the y loop, removed with the y loop's useless induction variables); it is replaced (
 // 2026-10-13) by a conditional expression with identical arms in skip's definition below: the test and both arms are
 // uses of cols at the copy propagation, so cols stays a value, and VC6 folds the conditional away afterwards (any such
-// conditional works: a test on cols, e or x0, or `(cols < 0 ? pitch : pitch) - cols`). STAND-IN: redundant source, but
+// conditional works: a test on cols, e or x0, or `(cols < 0 ? pitch : pitch) - cols`). STAND-IN (scheduling): redundant source, but
 // every value in it is consumed by skip and no dead variable or statement remains. Without it Mixing is 16/382/1924
 // (skip becomes `pitch - x1 + x0` and the cell's final value recomputes x1 - x0), with it 6/6/42.
 // What is left (measured with a logging and forcing C2, the rank tool and synthetic code):
@@ -370,7 +370,7 @@ void	CHeightField::Unknown47eff0(SINT shift, CMapTex *maptex, void *dst, SINT pi
 	SINT	ty = (tile / 64) << 3;
 	UWORD	*out = (UWORD *)dst + (pitch * y0 + x0) * step;
 	SINT	cols = x1 - x0;
-	// STAND-IN (see the notes before this function): the conditional's arms are identical, so it is cols; its test and arms keep
+	// STAND-IN (control-flow) [see the notes before this function]: the conditional's arms are identical, so it is cols; its test and arms keep
 	// cols a value until VC6's copy propagation, and the conditional is folded away after it.
 	SINT	skip = (pitch - (cols < 0 ? cols : cols)) * step * 2;
 	SINT	cell = y0 * 9 + x0;		// dead, as retail's
@@ -457,7 +457,7 @@ void	CHeightField::Unknown47eff0(SINT shift, CMapTex *maptex, void *dst, SINT pi
 						// until a negative difference or the row end (0047f33e..0047f404).
 						// Blend and copy each step on by themselves and leave for the row's end
 						// directly: retail has three copies of the step (0047f356, 0047f3bd, 0047f3f1).
-						// STAND-IN (layout): `goto skip` and `goto next_row` leave the run as retail does; breaking out with an
+						// STAND-IN (control-flow): `goto skip` and `goto next_row` leave the run as retail does; breaking out with an
 						// `ended` flag and a final test is 817 bytes off.
 						if (d > 0)
 						{
@@ -522,7 +522,7 @@ next_row:
 				// The shadow row: retail recomputes sy >> 1 from sy's slot at every texel and folds the * 2 into an lea
 				// (`mov ebx,[esp+0x40]; sar ebx,1; ... lea esi,[esi+ebx*2]`, 0047f544..0047f54d). Indexed with sy >> 1
 				// in the j loop, VC6's global optimizer hoists (sy >> 1) * 2 as one temporary (a two-op chain, never
-				// rematerialised) and spills it; it keeps both in the loop only when it sees the j loop write sy. STAND-IN
+				// rematerialised) and spills it; it keeps both in the loop only when it sees the j loop write sy. STAND-IN (control-flow)
 				// (on a reading of the optimizer): the guarded redefinition of sy at the head of
 				// the j loop below. Its guard is false (shadow is not NULL inside this branch), which VC6 only learns after the
 				// global optimizer, so the optimizer sees a write of sy in the loop, leaves `sy >> 1` where it is, and the
@@ -543,7 +543,7 @@ next_row:
 						// 2026-10-13, scheduler log): shadowed rows 8/8 -> 6/6, and the helper is gone.
 						const SINT	&level = lv >> 8;
 						SINT	word = sx >> 6;
-						if (!shadow)		// STAND-IN (see above): never true here; keeps sy a possible write in this loop
+						if (!shadow)		// STAND-IN (control-flow) [see above]: never true here; keeps sy a possible write in this loop
 							sy = ypos;
 						SINT	bit = (sx >> 1) - (word << 5);
 						ColorEntry	*col = &mColors[level >> ((shadow->mBits[sy >> 1][word] & (1 << bit)) >> bit)];

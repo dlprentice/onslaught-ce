@@ -317,7 +317,7 @@ void ExhibitCapsule(const Label &label, const WCHAR *classLine, const WCHAR *fac
 	CDXBitmapFont *font = PLATFORM.Font(FONT_SMALL);
 	if (!font || open < 0.45f)
 		return;
-	WCHAR name[kChars], row[4][kChars], spare[kChars];
+	WCHAR name[kChars] = {}, row[4][kChars] = {}, spare[kChars] = {};
 	Drawable(name, label.name, font);
 	if (number >= 1 && number <= 9)
 	{

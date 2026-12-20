@@ -132,6 +132,6 @@ void	CAtmospherics::AlterLightDir(FVector *dir)	// FUNCTION: 0x00404c90
 }
 
 #include "mathsconst.h"	// the maths constant's include, where retail's initializer falls (placement evidence)	// FUNCTION: 0x00404cc0 init:ZERO_FVECTOR
-// STAND-IN (link layout): retail's 136 unreferenced .bss bytes at the end of this object; no code in the specimen addresses them (an
+// STAND-IN (link-layout): retail's 136 unreferenced .bss bytes at the end of this object; no code in the specimen addresses them (an
 // end-stage concession, applied 2026-10-16; sized from the data-event alignment measurement).
 char gLinkBss_Atmospherics[136] = { 0 };

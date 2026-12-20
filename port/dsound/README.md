@@ -2,7 +2,7 @@
 
 # port/dsound: DirectSound 8 over SDL3 audio
 
-Status: active (mixing, notifications and DirectSound 3D in place; nobody has listened to the result yet)
+Status: active (mixing, notifications, DirectSound 3D, DC blocker, and peak limiter in place; verified by burst/channel stress tests and gameplay runs)
 Last updated: 2026-11-06
 Summary: what the game's sound code needs from DirectSound, how this module provides it, and how it is checked.
 

@@ -12,7 +12,7 @@ whole of ce.ini (on Windows, of every folder on its path as well). The flag is n
 
 The fixture is ce_dodge_assist_tests.py's (the actual ce_dodge_assist.cpp and CController::DoMappings as patch 0220 leaves
 it, beside the game's own strafe code, against a synthetic game whose ce.ini counts its reads), built with
-port/tools/ce_dodge_assist_split_screen_driver.cpp, which adds scripts for two controllers. Not in the fixture: the game's own
+port/tools/tests/ce_dodge_assist_split_screen_driver.cpp, which adds scripts for two controllers. Not in the fixture: the game's own
 player, whose engine is gone during the wait (the fixture plays the wait as a controller that drives no player; the text
 check below holds the two to the same answer), a real ce.ini and its cost, and a running game.
 
@@ -37,7 +37,7 @@ import build  # noqa: E402
 import ce_dodge_assist_tests as fixture  # noqa: E402
 import quiet_crash  # noqa: E402
 
-DRIVER = ROOT / "port/tools/ce_dodge_assist_split_screen_driver.cpp"
+DRIVER = ROOT / "port/tools/tests/ce_dodge_assist_split_screen_driver.cpp"
 GLUE = ROOT / "port/game/ce_dodge_assist.cpp"
 
 # mode: the driver's exact output

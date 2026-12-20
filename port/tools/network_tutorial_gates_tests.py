@@ -16,18 +16,15 @@ import tempfile
 from network_source_extract import actual_body
 
 ROOT=Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT/'port'))
+import build as ce_build  # noqa: E402
 parent=ROOT/'local-data/port/network-tutorial-gates-tests'
 parent.mkdir(parents=True,exist_ok=True)
 out=Path(tempfile.mkdtemp(prefix='run-',dir=parent))
 mirror=out/'mirror/MissionScript'
 mirror.mkdir(parents=True)
-script_path=mirror/'IScript.cpp'
-script_path.write_text((ROOT/'src/MissionScript/IScript.cpp').read_text(encoding='latin-1'),encoding='latin-1')
-patch=ROOT/'port/patches/0143-lockstep-tutorial-gates.patch'
-p=subprocess.run(['patch','--batch','--forward','--fuzz=0','-p1','-i',str(patch)],cwd=out/'mirror',capture_output=True,text=True,timeout=15)
-(out/'patch.log').write_text(p.stdout+p.stderr)
-if p.returncode or 'fuzz' in p.stdout.lower():raise SystemExit('script patch did not apply without fuzz: '+p.stdout+p.stderr)
-script=script_path.read_text(encoding='latin-1')
+script=ce_build.patched_text(['MissionScript/IScript.cpp'], only=('0143',))['MissionScript/IScript.cpp']
+(mirror/'IScript.cpp').write_text(script, encoding='latin-1')
 world=(ROOT/'port/game/ce_network_world.cpp').read_text()
 lockstep=(ROOT/'port/game/ce_network_lockstep.cpp').read_text()
 helper=actual_body(world,'void *CE_LockstepTutorialPartner(')
@@ -85,7 +82,7 @@ for name,old,new,expected in variants:
     results.append({'name':name,'passed':ok,'returncode':trial.returncode,'expected_failure':expected})
 sha=lambda path:hashlib.sha256(path.read_bytes()).hexdigest()
 receipt={'scope':'actual selector, predicate and patched script methods; authored world stubs only',
-         'inputs':{str(p.relative_to(ROOT)):sha(p) for p in (ROOT/'src/MissionScript/IScript.cpp',patch,ROOT/'port/game/ce_network_world.cpp',ROOT/'port/game/ce_network_lockstep.cpp',driver)},
+         'inputs':{str(p.relative_to(ROOT)):sha(p) for p in (ROOT/'src/MissionScript/IScript.cpp',ROOT/'port/ce-src/MissionScript/IScript.cpp',ROOT/'port/game/ce_network_world.cpp',ROOT/'port/game/ce_network_lockstep.cpp',driver)},
          'results':results,'compiler':compiler}
 (out/'result.json').write_text(json.dumps(receipt,indent=2)+'\n')
 print('evidence:',out)

@@ -373,7 +373,7 @@ class Wine:
                     continue
                 comm = Path(e.path, "comm").read_text().strip()
                 argv0 = Path(e.path, "cmdline").read_bytes().split(b"\0")[0].decode(errors="replace")
-            except OSError:
+            except OSError:  # silent-ok: /proc entry exited during scan
                 continue
             if comm.startswith("wine") or re.match(r"[A-Za-z]:\\", argv0):
                 found.append(int(e.name))
@@ -1081,7 +1081,7 @@ class SourceHygiene(WineCase):
                 if p.suffix in (".cpp", ".h", ".c", ".py", ".sh", ".patch", ".txt") and p.resolve() not in allowed:
                     try:
                         self.assertNotIn("save_replace_windows_hooks", p.read_text(errors="replace"), f"{p} includes the test hooks")
-                    except OSError:
+                    except OSError:  # silent-ok: skip unreadable or dangling entries in tree walk
                         pass
 
     def test_the_test_executable_was_built_from_the_production_files_as_they_are(self):

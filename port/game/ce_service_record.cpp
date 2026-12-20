@@ -61,14 +61,6 @@ void	Copy(WCHAR *out, int n, const WCHAR *in)
 	out[i] = 0;
 }
 
-void	Append(WCHAR *out, int n, const WCHAR *in)
-{
-	int at = 0;
-	while (out[at] && (at < n - 1))
-		at++;
-	Copy(out + at, n - at, in);
-}
-
 void	Text(WCHAR *out, int n, const char *in)
 {
 	PortCeExtrasWiden(out, n, in);

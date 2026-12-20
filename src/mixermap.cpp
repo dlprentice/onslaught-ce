@@ -12,7 +12,7 @@ CMixerMap	MIXERMAP;
 //*********************************************************************************
 // Retail calls this out of line from CMixerMap::Init (00523381) although /Ob2 would inline it as written here: its
 // source must have been too large to inline, so the pragma stands in for whatever made it so.
-#pragma auto_inline(off)
+#pragma auto_inline(off) // STAND-IN (inline-budget): keeps Init out of line
 void	SMixerSlot::Init(CChunkReader *reader)	// FUNCTION: 0x00523190
 {
 	reader->GetNext();
@@ -35,7 +35,7 @@ SMixerSlot::SMixerSlot()	// FUNCTION: 0x00523200
 	mData = NULL;
 }
 
-// WITNESS-PLACED (link concession, no code in the image): retail emits the inline destructor (00523210) before Destroy,
+// STAND-IN (link-layout): witness-placed dead helper (no code in image) emitting destructor (00523210) before Destroy,
 // so a function between them needed it out of line; /OPT:REF dropped it. Its original is unknown.
 void	MixerSlotsDelete(SMixerSlot *slots)
 {

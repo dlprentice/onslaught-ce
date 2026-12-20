@@ -605,7 +605,7 @@ class LongSessionTests(unittest.TestCase):
         self.assertIn("job.productHandle", is_veh, "CeFactoryIsVehicle must prefer 32-bit job.productHandle")
         self.assertIn("CeEntityHandleMatches(", is_veh)
 
-        play = (GAME / "ce_playunit.cpp").read_text(encoding="utf-8")
+        play = "\n".join((GAME / n).read_text(encoding="utf-8") for n in ("ce_playunit.cpp", "ce_playunit_camera.cpp", "ce_playunit_drive.cpp", "ce_playunit_weapons.cpp", "ce_playunit_render.cpp"))
         overlay_start = play.index("bool CePlayUnitHudOverlay(")
         overlay_end = play.index("extern \"C\" void PortCePlayUnitMouse(", overlay_start)
         overlay_body = play[overlay_start:overlay_end]
@@ -619,7 +619,7 @@ class LongSessionTests(unittest.TestCase):
         self.assertIn("CeEntityHandleUnregisterHandle(gProbeRounds[i].handle)", play,
                       "ProbeAim rounds must unregister their handles when expired")
 
-        cmd = (GAME / "ce_cmdmap.cpp").read_text(encoding="utf-8")
+        cmd = "\n".join((GAME / n).read_text(encoding="utf-8") for n in ("ce_cmdmap.cpp", "ce_cmdmap_terrain.cpp", "ce_cmdmap_orders.cpp", "ce_cmdmap_ui.cpp"))
         self.assertIn("FormatSquadCardShortName(", cmd)
         self.assertIn("StrategicRectClearsHud(", cmd)
         self.assertIn("UnitControl::PrioritizeUnits(", cmd)

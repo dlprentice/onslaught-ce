@@ -37,7 +37,7 @@ void CDiveBomberGuide::Unknown3()	// FUNCTION: 0x00446840
 		FVector	velocity = FlyVelocity(this);
 		FVector	d = GetDestination() - GetUnit()->GetPos();
 		float	yaw = d.Azimuth();
-		// STAND-IN (ids; review F 2026-10-15): d.Z through a const reference; written `atan2(d.Z, ...)` CDiveBomberGuide 00446840 loses its match.
+		// STAND-IN (compiler-ids): d.Z through a const reference; written `atan2(d.Z, ...)` CDiveBomberGuide 00446840 loses its match.
 		const float &height = d.Z;
 		float	pitch = (float)atan2(height, d.MagnitudeXY());
 		float	course = GetUnit()->GetVelocity().Azimuth();

@@ -79,7 +79,7 @@ const char *rawLine = "";				// the line being run: music adddir takes the rest 
 bool Trap(WORD key, KeyEventType event);
 pKeyTrapper PaletteTrap()
 {
-	return (pKeyTrapper)(void (*)(void))&Trap;
+	return &Trap;
 }
 
 // Replays, recordings, probes, the virtual clocks, test pilots and network games.
@@ -635,6 +635,8 @@ int Words(const char *line, Arg *argv)
 void Run(const char *line)
 {
 	Arg argv[kArgs];
+	struct RawLineGuard { ~RawLineGuard() { rawLine = ""; } } guard;
+	(void)guard;
 	rawLine = line;
 	int argc = Words(line, argv);
 	if (argc == 0) return;

@@ -354,7 +354,7 @@ static inline void MakeRotF(FMatrix &m, float yaw, float pitch, float roll)
 // The page's projection for the fighter, restored after (0089bd00; CFEPBEConfig keeps its own).
 static D3DMATRIX	sOldProjection;
 
-// STAND-IN (concession): the camera's rotation goes through MakeRotF above, a file-local copy of maths.h's
+// STAND-IN (operand-order): the camera's rotation goes through MakeRotF above, a file-local copy of maths.h's
 // MakeRotationF whose Row[0].Z and Row[1].X bracket their unshared products, `(sr * cy)` and `(cr * sy)`.
 // Why: retail spills sp * cr and takes sr * cy and cr * sy first in those two sums (0052237b..005223a1), then
 // interleaves the position temporary's stores two float stores earlier. VC6 orders each sum's products by rank key,

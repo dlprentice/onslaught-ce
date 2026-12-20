@@ -31,7 +31,7 @@ CScheduledEvent::~CScheduledEvent()	// FUNCTION: 0x004de230
 {
 	mNumCreated--;
 }
-// STAND-IN (link layout): retail's 16 unreferenced .bss bytes at the end of this object; no code in the specimen addresses them (an
+// STAND-IN (link-layout): retail's 16 unreferenced .bss bytes at the end of this object; no code in the specimen addresses them (an
 // end-stage concession, applied 2026-10-16; sized from the data-event alignment measurement).
 char gLinkBss_scheduledevent[16] = { 0 };
 

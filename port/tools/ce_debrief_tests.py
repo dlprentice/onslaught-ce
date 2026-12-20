@@ -20,7 +20,7 @@ sys.path.insert(0, str(ROOT / "port"))
 import build  # noqa: E402
 TESTS = ROOT / "port/tools/tests"
 DEBRIEF = ROOT / "port/game/ce_debrief.cpp"
-PATCH = ROOT / "port/patches/0104-ce-debrief-stats.patch"
+BLOCK_ID = "0104"
 FENCES = ("BEA_PORT_CLOCK", "BEA_PORT_TAPE", "BEA_PORT_PROBES", "BEA_PORT_RECORD", "BEA_PORT_PILOT", "BEA_PORT_AUTOPILOT",
           "BEA_NET_HOST", "BEA_NET_JOIN")
 SANITIZE = ["-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-fno-omit-frame-pointer"]
@@ -43,17 +43,10 @@ def mirror_text(name):
 
 
 def patched_game(out, patch_text=None):
-    """The mirror's game.cpp with every port patch's game.cpp section applied in the build's order, at fuzz 0."""
-    (out / "game.cpp").write_bytes(mirror_text("game.cpp"))
-    for patch in sorted((ROOT / "port/patches").glob("*.patch")):
-        text = patch_text if patch == PATCH and patch_text is not None else patch.read_text(encoding="latin1")
-        for m in re.finditer(r"(?ms)^--- a/game\.cpp\n\+\+\+ b/game\.cpp\n.*?(?=^--- a/|\Z)", text):
-            (out / "section.patch").write_text(m.group(0), encoding="latin1")
-            r = subprocess.run(["patch", "--batch", "--fuzz=0", "-p1", "-i", "section.patch"], cwd=out,
-                               capture_output=True, text=True, timeout=10, preexec_fn=no_core)
-            if r.returncode or "fuzz" in r.stdout.lower():
-                raise AssertionError(f"{patch.name}: {r.stdout}{r.stderr}")
-    return (out / "game.cpp").read_text(encoding="latin1")
+    """The mirror's game.cpp from port/ce-src/ overlay (or overridden text for causal mutants)."""
+    text = patch_text if patch_text is not None else build.patched_text(["game.cpp"])["game.cpp"]
+    (out / "game.cpp").write_text(text, encoding="latin1")
+    return text
 
 
 def panel_block(game):
@@ -157,7 +150,7 @@ class DebriefTests(unittest.TestCase):
 
     def test_mutants_are_caught(self):
         source = DEBRIEF.read_text()
-        patch = PATCH.read_text()
+        patch = build.patched_text(["game.cpp"])["game.cpp"]
         mutants = [
             ("no-tape-fence", "debrief", '"BEA_PORT_TAPE", "BEA_PORT_PROBES"', '"BEA_UNUSED", "BEA_PORT_PROBES"',
              ("off", "", {"BEA_PORT_TAPE": "1", "BEA_PORT_CE_LAYER": "1"})),
@@ -175,14 +168,14 @@ class DebriefTests(unittest.TestCase):
             ("cheater-under-the-rows", "debrief", "const bool beside = panel.cheat && panel.cheatX > 0.f", "const bool beside = false && panel.cheat && panel.cheatX > 0.f",
              ("rows", "", None)),
             ("cheater-in-the-values", "debrief", "panel.x + width + 8.f <= panel.cheatX &&", "", ("rows", "", None)),
-            ("cheater-column", "patch", "+\t\t\t\t\tcePanel.cheatX = (float) x + 330.f;", "+\t\t\t\t\tcePanel.cheatX = (float) x + 300.f;", ("rows", "", None)),
+            ("cheater-column", "patch", "\t\t\t\t\tcePanel.cheatX = (float) x + 330.f;", "\t\t\t\t\tcePanel.cheatX = (float) x + 300.f;", ("rows", "", None)),
             ("cheater-level-with-first-row", "debrief", "outY[placed] = panel.y;\n\t\t++placed;\n\t}\n\telse if", "outY[placed] = panel.y + panel.rowStep;\n\t\t++placed;\n\t}\n\telse if", ("rows", "", None)),
-            ("accuracy-always", "patch", "+\t\t\t\t\tif (p->GetStat(PS_ROUNDSFIRED)>0)\n", "+\t\t\t\t\tif (true)\n", ("rows", "", None)),
-            ("value-column", "patch", "+\t\t\t\t\t\tPLATFORM.Font( FONT_SMALL )->DrawTextShadowed(ceX[ceRow]+nc,",
-             "+\t\t\t\t\t\tPLATFORM.Font( FONT_SMALL )->DrawTextShadowed(ceX[ceRow]+cc,", ("rows", "", None)),
+            ("accuracy-always", "patch", "\t\t\t\t\tif (p->GetStat(PS_ROUNDSFIRED)>0)\n", "\t\t\t\t\tif (true)\n", ("rows", "", None)),
+            ("value-column", "patch", "\t\t\t\t\t\tPLATFORM.Font( FONT_SMALL )->DrawTextShadowed(ceX[ceRow]+nc,",
+             "\t\t\t\t\t\tPLATFORM.Font( FONT_SMALL )->DrawTextShadowed(ceX[ceRow]+cc,", ("rows", "", None)),
             ("cheater-invisible", "patch", "0xffff0000,ToWCHAR(\"CHEATER!\")", "0x00FF0000,ToWCHAR(\"CHEATER!\")", ("rows", "", None)),
             ("god-not-counted", "patch", "PS_CHEATED)>0 || p->IsGod();", "PS_CHEATED)>0;", ("rows", "", None)),
-            ("no-player-check", "patch", "+\t\t\t\tif (p && PortCeDebriefStatsOn(", "+\t\t\t\tif (PortCeDebriefStatsOn(", ("rows", "", None)),
+            ("no-player-check", "patch", "\t\t\t\tif (p && PortCeDebriefStatsOn(", "\t\t\t\tif (PortCeDebriefStatsOn(", ("rows", "", None)),
         ]
         caught = []
         for name, where, old, new, case in mutants:

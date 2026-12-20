@@ -10,8 +10,8 @@ class CCollisionSeekingRound : public CCSPersistentThing
 {
 public:
 	virtual void Init(CInitCSThing *init);					// 00425b50
-	virtual CGeneralVolume *Unknown7();					// 00425e30, returns mShape
-	virtual BOOL Unknown8(CCollisionSeekingThing *other);	// 00425c60, ret 4
+	virtual CGeneralVolume *GetCollisionVolume();					// 00425e30, returns mShape
+	virtual BOOL CanCollideWith(CCollisionSeekingThing *other);	// 00425c60, ret 4
 
 	float mRoundLength;									// +0x38
 };

@@ -2,7 +2,7 @@
 // is its twin.
 
 #include "common.h"
-class CStart;class CBattleEngineInitThing;	// STAND-IN (end-stage RTTI order): retail's ??_R4 order implies these type records were created in this order (an unidentified header mention); found by an RTTI-order search
+class CStart;class CBattleEngineInitThing;	// STAND-IN (rtti-order): retail's ??_R4 order implies these type records were created in this order (an unidentified header mention); found by an RTTI-order search
 #include "Start.h"
 #include "BattleEngine.h"
 #include "game.h"

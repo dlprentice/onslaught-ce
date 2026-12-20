@@ -222,14 +222,13 @@ def main() -> int:
             raise SystemExit('expected the editor lifecycle dependency')
         port_view = out / 'port-view'; port_view.mkdir()
         for child in build.PORT.iterdir():
-            if child.name not in ('patches', 'game'):
+            if child.name not in ('ce-src', 'game'):
                 (port_view / child.name).symlink_to(child, target_is_directory=child.is_dir())
-        for directory in ('patches', 'game'):
+        for directory in ('ce-src', 'game'):
             shutil.copytree(build.PORT / directory, port_view / directory)
-        shutil.copy2(dependency, port_view / 'patches' / dependency.name)
         dependency_header = dependency.parents[1] / 'game/ce_editor.h'
         shutil.copy2(dependency_header, port_view / 'game/ce_editor.h')
-        dependencies = {str(dependency): sha(port_view / 'patches' / dependency.name),
+        dependencies = {str(dependency): sha(dependency),
                         str(dependency_header): sha(port_view / 'game/ce_editor.h')}
         build.PORT = port_view
     build.MIRROR_ROOT = out / 'mirror'; build.MIRROR = build.MIRROR_ROOT / 'src'
@@ -436,7 +435,7 @@ def main() -> int:
             run(platform + '-' + source.name, command)
     result = dict(passed=all(r['passed'] for r in records), checks=records,
                   dependencies=dependencies,
-                  sources={str(p.relative_to(ROOT)): sha(p) for p in [provider, engine, generator, driver, ROOT / 'port/game/ce_museum_visit.h', Path(__file__).resolve(), ROOT / 'port/patches/0207-ce-museum-visit-lifecycle.patch']},
+                  sources={str(p.relative_to(ROOT)): sha(p) for p in [provider, engine, generator, driver, ROOT / 'port/game/ce_museum_visit.h', Path(__file__).resolve(), *build.overlay_files_for_id('0207')]},
                   limits=['Authored cache/lifecycle fixtures; not installed room acceptance.',
                           'Real reader methods with authored allocation/file stand-ins; no retail content in fixture.',
                           'Target syntax compilation is not a Windows execution claim.',

@@ -64,9 +64,15 @@ void PortCeApplyPendingDisplayMode()
 
 class CCeDisplayModeItem : public CMenuMenuItem
 {
+#if !(defined(CE_VERSION) && defined(BEA_PUBLIC_GRAPHICS_HOST))
     bool failed;
+#endif
 public:
+#if defined(CE_VERSION) && defined(BEA_PUBLIC_GRAPHICS_HOST)
+    CCeDisplayModeItem() : CMenuMenuItem((EPCText)0,3,true) { Refresh(); }
+#else
     CCeDisplayModeItem() : CMenuMenuItem((EPCText)0,3,true), failed(false) { Refresh(); }
+#endif
     // The label never changes, as the original's never do ("Label:value", no space): a state follows the value in effect.
     WCHAR *GetText() override { return const_cast<WCHAR *>(L"Window mode:"); }
     int GetNumChoices() override { return 2; }

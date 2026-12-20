@@ -16,7 +16,7 @@ struct SMouseButton
 
 extern int			MOUSE_Y;					// 0089bda4
 extern int			MOUSE_X;					// 0089bda8
-// STAND-IN for retail's unknown declaration of 0089bdf4..0089bdf7: the cursor-moved flag and the three held flags sit back to
+// STAND-IN (link-layout) for retail's unknown declaration of 0089bdf4..0089bdf7: the cursor-moved flag and the three held flags sit back to
 // back (HELD at moved+1, extent of mouse.obj's .bss 180), which two separate definitions do not give (VC6 aligns a lone
 // 3-byte array to 4, 188). One array keeps the declaration count of the header it replaces.
 extern bool			gMouseFlags[4];				// 0089bdf4: [0] the cursor moved (mouse.cpp's sMouseMoved), [1..3] held

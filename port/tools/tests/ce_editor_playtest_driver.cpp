@@ -6,7 +6,7 @@
 enum {
     DIK_ESCAPE=1, DIK_RETURN, DIK_X, DIK_S, DIK_UP, DIK_DOWN, DIK_LCONTROL, DIK_RCONTROL,
     DIK_O, DIK_Z, DIK_Y, DIK_TAB, DIK_LSHIFT, DIK_RSHIFT, DIK_C, DIK_HOME, DIK_PRIOR,
-    DIK_NEXT, DIK_F5, DIK_F6, DIK_W, DIK_F1, DIK_LEFT, DIK_RIGHT, DIK_T, DIK_R, DIK_H, DIK_P, DIK_DELETE, KEY_EVENT_UP=100, KEY_EVENT_DOWN
+    DIK_NEXT, DIK_F5, DIK_F6, DIK_W, DIK_F1, DIK_LEFT, DIK_RIGHT, DIK_T, DIK_R, DIK_H, DIK_P, DIK_DELETE
 };
 static std::string savedRevision;
 static unsigned saves, reads;
@@ -296,11 +296,11 @@ int main() {
               gEditorFileIndex==0,"the level's own projects come first, the newest first");
         Check(!std::strcmp(gEditorFiles[12].name,"a-friends-map.ceproject")&&!std::strcmp(gEditorFiles[13].name,"level-0100-000009.ceproject"),
               "every other project follows in the folder's order");
-        EditorTrap(4,3);
+        EditorTrap(4,KEY_EVENT_MOUSE);
         Check(gEditorFileTop==1&&gEditorFileIndex==1,"the wheel scrolls the list a row, and the focus stays on a row shown");
-        for(int i=0;i<10;++i)EditorTrap(4,3);
+        for(int i=0;i<10;++i)EditorTrap(4,KEY_EVENT_MOUSE);
         Check(gEditorFileTop==4&&gEditorFileIndex>=4&&gEditorFileIndex<14,"the list scrolls no further than its last row");
-        for(int i=0;i<10;++i)EditorTrap(3,3);
+        for(int i=0;i<10;++i)EditorTrap(3,KEY_EVENT_MOUSE);
         Check(gEditorFileTop==0,"and back to the top");
         press(DIK_ESCAPE);
         Check(gEditorDialog==DialogNone,"Esc closes the list");
@@ -431,9 +431,9 @@ int main() {
         const auto press=[](unsigned k){PortCeEditorKey(k,false);EditorTrap(WORD(k),KEY_EVENT_UP);};
         press(DIK_R);press(DIK_ESCAPE);
         Check(!gEditorChoosingReach&&!gEditorState.HasReach()&&!gEditorState.Dirty(),"canceling point placement leaves the project alone");
-        press(DIK_R);MOUSE_X=-1;MOUSE_Y=0;EditorTrap(0,4);
+        press(DIK_R);MOUSE_X=-1;MOUSE_Y=0;EditorTrap(0,KEY_EVENT_UNKNOWN4);
         Check(gEditorChoosingReach&&!gEditorState.HasReach(),"a click without valid ground does not create a rule");
-        MOUSE_X=45;MOUSE_Y=70;EditorTrap(0,4);
+        MOUSE_X=45;MOUSE_Y=70;EditorTrap(0,KEY_EVENT_UNKNOWN4);
         Check(!gEditorChoosingReach&&gEditorState.Dirty()&&gEditorState.HasReach()&&gEditorState.Reach().x==45,
               "one world click enables the saved rule at the clicked point");
         EditorUndo(false);Check(gEditorReady&&gEditorPhase==Authoring&&!gEditorState.HasReach()&&!gEditorState.Dirty(),"undo an objective without selecting an object");
@@ -474,7 +474,7 @@ int main() {
     {
         ResetFixture(); StartEditor(); const CCareer entering = CAREER;
         const auto key = [](unsigned k) { PortCeEditorKey(k, false); EditorTrap(WORD(k), KEY_EVENT_UP); };
-        const auto ground = [](int x, int y) { MOUSE_X=x; MOUSE_Y=y; EditorTrap(0,4); };
+        const auto ground = [](int x, int y) { MOUSE_X=x; MOUSE_Y=y; EditorTrap(0,KEY_EVENT_UNKNOWN4); };
         const auto choose = [&](int n) { key(DIK_R); for (int j=0;j<n;++j) key(DIK_DOWN); key(DIK_RETURN); };
         key(DIK_R); ground(45,40);
         key(DIK_R); Check(gEditorDialog==DialogRoute && !gEditorChoosingReach, "after stop one the editor offers a separate Add or Move choice");
@@ -571,7 +571,7 @@ int main() {
         Check(PortCeEditorKey(DIK_F5,false)&&gEditorPhase==ReturnToAuthoring,"Back leaves the pilot and requests the authoring view");
         PortCeEditorLevelEnd();Check(Reload()&&gEditorReady&&!PortCeEditorPlaying()&&GAME.IsPaused(),"Back restores the editing world"); PortCeEditorFrame();
         Check(gEditorState.ReachCount()==2&&gEditorState.Dirty()&&gEditorState.Selected()==1&&gEditorState.CanUndo()&&
-              gEditorInputOwned&&LT.trap==(pKeyTrapper)EditorTrap&&gEditorFileCurrent&&gEditorFilename==name&&gEditorDocument==authoring,
+              gEditorInputOwned&&LT.trap==EditorTrap&&gEditorFileCurrent&&gEditorFilename==name&&gEditorDocument==authoring,
               "Back restores the dirty draft, selection, pointer and the original named document");
         Check(gEditorFocus.x==23&&gEditorFocus.y==27&&gEditorFocus.z==7&&gEditorYaw==.43f&&gEditorPitch==.81f&&gEditorDistance==63,
               "Back preserves deliberate camera focus, orientation and zoom");
@@ -583,7 +583,7 @@ int main() {
     {
         ResetFixture(); StartEditor(); const CCareer entering=CAREER;
         const auto key=[](unsigned k){PortCeEditorKey(k,false);EditorTrap(WORD(k),KEY_EVENT_UP);};
-        const auto ground=[](int x,int y){MOUSE_X=x;MOUSE_Y=y;EditorTrap(0,4);};
+        const auto ground=[](int x,int y){MOUSE_X=x;MOUSE_Y=y;EditorTrap(0,KEY_EVENT_UNKNOWN4);};
         key(DIK_R); ground(45,40); key(DIK_H); ground(45,120);
         Check(gEditorDialog==DialogHoldInspector && gEditorState.Hold(1).seconds==3,
               "ground click appends the Hold Area and opens its inspector");
@@ -766,11 +766,11 @@ int main() {
         Check(!gEditorChoosingReach && !gEditorChoosingPlayerStart, "Change Side clears placement flags");
         Check(EditorBeginMove() && gEditorState.Moving(), "EditorBeginMove starts object move");
         gEditorPadActive = true;
-        EditorTrap(0, 3);
+        EditorTrap(0, KEY_EVENT_MOUSE);
         Check(gEditorState.Moving() && gEditorPadActive, "spurious mouse-up during gamepad move keeps moving state");
         gEditorPadActive = false;
         gEditorHelp = true;
-        EditorTrap(0, 3);
+        EditorTrap(0, KEY_EVENT_MOUSE);
         Check(gEditorState.Moving(), "mouse-up while help is open does not commit move");
         gEditorHelp = false;
         PortCeEditorKey(DIK_F1, false); EditorTrap(WORD(DIK_F1), KEY_EVENT_UP);

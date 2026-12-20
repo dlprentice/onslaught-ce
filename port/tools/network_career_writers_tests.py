@@ -136,7 +136,7 @@ def main():
     port_callers = []
     for p in sorted((ROOT / "port").rglob("*")):
         rel = p.relative_to(ROOT).as_posix()
-        if p.suffix in (".cpp", ".h", ".inc") and not rel.startswith(("port/tools/", "port/patches/")) and p.name not in ("save_replace.cpp", "save_replace.h"):
+        if p.suffix in (".cpp", ".h", ".inc") and not rel.startswith(("port/tools/", "port/ce-src/")) and p.name not in ("save_replace.cpp", "save_replace.h"):
             if len(re.findall(r"PortReplaceUserFile\s*\(", p.read_text(errors="replace"))):
                 port_callers.append(rel)
     ok = True

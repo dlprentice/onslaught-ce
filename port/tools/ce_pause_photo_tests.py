@@ -23,7 +23,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "port"))
 import build  # noqa: E402
 
-PATCH = ROOT / "port/patches/0138-ce-pause-photo-mode.patch"
+BLOCK_ID = "0138"
 
 DRIVER = r"""// SPDX-License-Identifier: GPL-3.0-only
 // Authored boundaries for CPauseMenu's list and ButtonPressed (the fragments are the build's patched PauseMenu.cpp text).
@@ -214,19 +214,15 @@ def mirror_text(name):
 
 
 def patched(out, name, patch_text=None, stop_before=None):
-    """The mirror's NAME with every port patch's NAME section applied in the build's order, at fuzz 0."""
-    (out / name).write_bytes(mirror_text(name))
-    for patch in sorted((ROOT / "port/patches").glob("*.patch")):
-        if stop_before and patch.name >= stop_before:
-            break
-        text = patch_text if patch == PATCH and patch_text is not None else patch.read_text(encoding="latin1")
-        for m in re.finditer(r"(?ms)^--- a/" + re.escape(name) + r"\n\+\+\+ b/" + re.escape(name) + r"\n.*?(?=^--- a/|\Z)", text):
-            (out / "section.patch").write_text(m.group(0), encoding="latin1")
-            r = subprocess.run(["patch", "--batch", "--fuzz=0", "-p1", "-i", "section.patch"], cwd=out,
-                               capture_output=True, text=True, timeout=10, preexec_fn=no_core)
-            if r.returncode or "fuzz" in r.stdout.lower():
-                raise AssertionError(f"{patch.name}: {r.stdout}{r.stderr}")
-    return (out / name).read_text(encoding="latin1")
+    """The mirror's NAME from port/ce-src/ overlay."""
+    if stop_before:
+        cut = int(str(stop_before)[:4])
+        skip = tuple(bid for bid in build.overlay_ids() if int(bid) >= cut)
+        text = build.patched_text([name], skip=build.overlay_id_closure(skip, (name,)))[name]
+    else:
+        text = build.patched_text([name])[name]
+    (out / name).write_text(text, encoding="latin1")
+    return text
 
 
 def fragments(source):
@@ -277,7 +273,7 @@ class PausePhotoTests(unittest.TestCase):
         return subprocess.run([str(exe)], capture_output=True, text=True, timeout=10, preexec_fn=no_core)
 
     def test_the_patch_applies_and_only_adds_lines(self):
-        text = PATCH.read_text()
+        text = build.overlay_diff_text(BLOCK_ID)
         removed = [line for line in text.splitlines() if line.startswith("-") and not line.startswith("---")]
         self.assertEqual(removed, [], "patch 0138 only adds lines, so the original text stays whole")
         self.assertEqual(re.findall(r"^\+\+\+ b/(\S+)", text, re.M), ["PauseMenu.cpp"])

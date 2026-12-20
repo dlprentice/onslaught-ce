@@ -26,7 +26,7 @@ CGroundVehicleGuide::CGroundVehicleGuide(CUnit *unit) : CGuide(unit)	// FUNCTION
 //******************************************************************************************
 // Existing guide/unit accessors and direct initialization reproduce retail's initial FVector constructor
 // (0047d79c) and Magnitude (0047d850) calls. The path predicate and caller-owned position preserve its path call.
-// STAND-IN: original yaw ownership/spelling is unknown (Stuart's release has no copy). Retail independently reads
+// STAND-IN (operand-order): original yaw ownership/spelling is unknown (Stuart's release has no copy). Retail independently reads
 // the same unchanged yaw float at 0047dbf8 and 0047dc57 before two FCOS instructions. The neighbour cosine alone
 // uses a volatile view of that existing scalar below, preserving the fresh input load and stopping VC6's reuse of
 // the first cosine. It emits no additional read, store or call; the complete 2640-byte section and all 35 references
@@ -101,7 +101,7 @@ void CGroundVehicleGuide::Unknown3()	// FUNCTION: 0x0047d750
 				// the cell ahead is blocked: try the four neighbours, nearest the heading first
 				SINT	order[4];
 				float	s = (float)sin(yaw);
-				// STAND-IN (volatile view): the cosine reads yaw from memory through a volatile view; the plain `cos(yaw)` is 1352 bytes off.
+				// STAND-IN (frame-layout): the cosine reads yaw from memory through a volatile view; the plain `cos(yaw)` is 1352 bytes off.
 				float	c = (float)cos(*(const volatile float *)&yaw);
 				if (fabsf(c) > fabsf(s))
 				{

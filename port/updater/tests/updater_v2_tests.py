@@ -31,6 +31,10 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 PORT_DIR = HERE.parents[1]
 VERSIONS = ("0.1.8", "0.1.8.1", "0.1.8.2", "0.1.8.3")
+CANARY_VERSIONS = ("0.1.8.1000", "0.1.8.1001")
+HIGHER_STABLE = "0.1.9"
+ALL_VERSIONS = VERSIONS + CANARY_VERSIONS + (HIGHER_STABLE,)
+SHIPPED_COMPAT_VERSIONS = ("0.1.8", "0.1.17.9")
 BASE = VERSIONS[0]
 PLATS = {"linux": ("linux-i686", "tar.gz"), "windows": ("windows-i686", "zip")}
 CRASH_STEPS = ("stage-created", "feed-fetched", "package-downloaded", "state-temp-written:1", "state-temp-written:2",
@@ -68,6 +72,170 @@ def old_tag_feeds(repos) -> dict:
     return out
 
 
+SHIPPED_PARSER_DRIVER = r"""#define _GNU_SOURCE
+#include <stdint.h>
+#include <inttypes.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdarg.h>
+#include <errno.h>
+#include <dirent.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
+#include <sys/file.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#include "monocypher-ed25519.h"
+
+#define PLATFORM "linux-i686"
+#define PATHN 4096
+#define SEP "/"
+#define GAME_EXE "bea"
+#define CE_VERSION "0.1.8"
+static const char PUBLIC_KEY_HEX[] = SHIPPED_TEST_PUB_HEX;
+
+typedef struct { uint32_t flags; int buttonID; const char *text; } SDL_MessageBoxButtonData;
+typedef struct { uint32_t flags; void *window; const char *title; const char *message;
+                 int numbuttons; const SDL_MessageBoxButtonData *buttons; const void *colorScheme; } SDL_MessageBoxData;
+enum { SDL_MESSAGEBOX_ERROR = 0x10, SDL_MESSAGEBOX_WARNING = 0x20, SDL_MESSAGEBOX_INFORMATION = 0x40,
+       SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT = 1, SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT = 2 };
+
+static char sHere[PATHN] = "/tmp", sUser[PATHN] = "/tmp";
+static void say(const char *fmt, ...) { (void)fmt; }
+static int ini_get(const char *k, char *out, size_t n) { (void)k; if (out && n) out[0] = 0; return 0; }
+static int ini_set(const char *k, const char *v) { (void)k; (void)v; return 1; }
+static int hex_to(const char *hex, uint8_t *out, size_t n)
+{
+    for (size_t i = 0; i < n; ++i)
+    {
+        unsigned v = 0;
+        for (int j = 0; j < 2; ++j)
+        {
+            char c = hex[i * 2 + j];
+            v <<= 4;
+            if (c >= '0' && c <= '9') v |= (unsigned)(c - '0');
+            else if (c >= 'a' && c <= 'f') v |= (unsigned)(c - 'a' + 10);
+            else if (c >= 'A' && c <= 'F') v |= (unsigned)(c - 'A' + 10);
+            else return 0;
+        }
+        out[i] = (uint8_t)v;
+    }
+    return 1;
+}
+static int sha256_file(const char *p, uint8_t out[32]) { (void)p; memset(out, 0, 32); return 0; }
+static void set_env(const char *k, const char *v) { (void)k; (void)v; }
+static void log_close(void) {}
+static int ask_box(const SDL_MessageBoxData *b, int *w, int d) { (void)b; *w = d; return 1; }
+static void tell_box(uint32_t f, const char *t) { (void)f; (void)t; }
+static int SDL_ShowMessageBox(const SDL_MessageBoxData *b, int *w) { (void)b; *w = 0; return 1; }
+static int SDL_ShowSimpleMessageBox(uint32_t f, const char *t, const char *m, void *w) { (void)f; (void)t; (void)m; (void)w; return 1; }
+static void ce_short_path(const char *in, char *out, size_t n) { snprintf(out, n, "%s", in); }
+
+#include "shipped_ce_launch_rules.h"
+#include "shipped_ce_update_v2.h"
+
+static char *slurp(const char *path, size_t *out_n)
+{
+    FILE *f = fopen(path, "rb");
+    if (!f) return NULL;
+    fseek(f, 0, SEEK_END);
+    long sz = ftell(f);
+    if (sz < 0) { fclose(f); return NULL; }
+    fseek(f, 0, SEEK_SET);
+    char *b = malloc((size_t)sz + 1);
+    if (!b) { fclose(f); return NULL; }
+    size_t got = fread(b, 1, (size_t)sz, f);
+    fclose(f);
+    if (got != (size_t)sz) { free(b); return NULL; }
+    b[sz] = 0;
+    *out_n = (size_t)sz;
+    return b;
+}
+
+int main(int argc, char **argv)
+{
+    if (argc == 4 && !strcmp(argv[1], "feed"))
+    {
+        size_t fl = 0, sl = 0;
+        char *fb = slurp(argv[2], &fl), *sb = slurp(argv[3], &sl);
+        if (!fb || !sb) { fprintf(stderr, "read_fail\n"); return 1; }
+        if (!upd_signature_ok(fb, fl, sb, sl)) { printf("sig_fail\n"); free(fb); free(sb); return 2; }
+        UpdOffer o;
+        const char *why = "";
+        if (!upd_parse_feed(fb, fl, &o, &why)) { printf("parse_fail: %s\n", why); free(fb); free(sb); return 3; }
+        if (!ce_update_url_allowed(o.url, o.version, PLATFORM, UPD_EXT)) { printf("url_fail\n"); free(fb); free(sb); return 4; }
+        printf("ok version=%s size=%" PRIu64 "\n", o.version, o.size);
+        free(fb); free(sb);
+        return 0;
+    }
+    if (argc == 3 && !strcmp(argv[1], "state"))
+    {
+        size_t nl = 0;
+        char *sb = slurp(argv[2], &nl);
+        if (!sb) { fprintf(stderr, "read_fail\n"); return 1; }
+        UpdState st;
+        memset(&st, 0, sizeof st);
+        if (!upd_state_parse(sb, &st)) { printf("state_fail\n"); free(sb); return 5; }
+        printf("ok active=%s previous=%s entries=%d\n", st.active, st.previous, st.n);
+        free(sb);
+        return 0;
+    }
+    return 1;
+}
+"""
+
+
+def resolve_shipped_tag(root: Path, version: str):
+    """Find a shipped release tag across private (ce-v*) and public (v*) repositories."""
+    candidates = (
+        (PORT_DIR.parent, f"ce-v{version}"),
+        (PORT_DIR.parent, f"v{version}"),
+        (root / "onslaught-ce.git", f"v{version}"),
+    )
+    for repo, tag in candidates:
+        if not repo.exists():
+            continue
+        r = subprocess.run(
+            ["git", "-C", str(repo), "rev-parse", "--verify", "--quiet", f"{tag}^{{commit}}"],
+            capture_output=True, text=True, check=False,
+        )
+        if r.returncode == 0:
+            return repo, tag
+    raise RuntimeError(
+        f"shipped compatibility tag for {version} not found in {PORT_DIR.parent} or {root / 'onslaught-ce.git'}; "
+        f"clone the public tags into {root / 'onslaught-ce.git'}"
+    )
+
+
+def build_shipped_parsers(root: Path, pub: str, deps_mod) -> dict:
+    """Compile verbatim ce_launch_rules.h + ce_update_v2.h from real shipped git tags (0.1.8, 0.1.17.9)."""
+    mc = deps_mod.SRC / "monocypher-4.0.2/src"
+    if not (mc / "monocypher.c").is_file():
+        deps_mod.unpack(deps_mod.lock()["monocypher"], deps_mod.SRC)
+    out = {}
+    for version in SHIPPED_COMPAT_VERSIONS:
+        repo, tag = resolve_shipped_tag(root, version)
+        sub = root / "shipped-parsers" / f"v{version}"
+        sub.mkdir(parents=True, exist_ok=True)
+        for fn in ("ce_launch_rules.h", "ce_update_v2.h"):
+            blob = subprocess.check_output(["git", "-C", str(repo), "show", f"{tag}:port/updater/{fn}"])
+            (sub / f"shipped_{fn}").write_bytes(blob)
+        drv = sub / "driver.c"
+        drv.write_text(SHIPPED_PARSER_DRIVER, encoding="utf-8")
+        exe = sub / "parser_probe"
+        subprocess.run([
+            "cc", "-O1", "-Wno-unused-function", f'-DSHIPPED_TEST_PUB_HEX="{pub}"',
+            "-I", str(sub), "-I", str(mc), "-I", str(mc / "optional"),
+            str(drv), str(mc / "monocypher.c"), str(mc / "optional/monocypher-ed25519.c"),
+            "-lz", "-o", str(exe),
+        ], check=True)
+        out[tag] = str(exe)
+    return out
+
+
 def prepare(root: Path, platforms):
     sys.path.insert(0, str(PORT_DIR)); sys.path.insert(0, str(PORT_DIR / "tools"))
     import build  # noqa: E402
@@ -91,7 +259,7 @@ def prepare(root: Path, platforms):
     info = {"pub": pub, "packages": old.get("packages", {}) if old.get("pub") == pub else {}}
     for plat in platforms:
         pname, ext = PLATS[plat]
-        for v in VERSIONS:
+        for v in ALL_VERSIONS:
             bdir = root / "build" / plat / v
             exe = bdir / ("onslaught-ce.exe" if plat == "windows" else "onslaught-ce-launch")
             if build.build_launcher(plat, v, exe, defines):
@@ -135,6 +303,7 @@ def prepare(root: Path, platforms):
                                                "unpacked": sum(len(d) for d, _ in files.values())}
     # the public repository's tags: git clone --bare --filter=blob:none https://github.com/dlprentice/onslaught-ce
     info["old_tags"] = old_tag_feeds([PORT_DIR.parent, root / "onslaught-ce.git"])
+    info["shipped_parsers"] = build_shipped_parsers(root, pub, deps)
     (root / "prepared.json").write_text(json.dumps(info, indent=1))
     return info
 
@@ -170,7 +339,8 @@ def sandbox(root: Path, platform: str, pattern, info) -> int:
            "--setenv", "HOME", str(root / "home"), "--unsetenv", "DISPLAY", "--unsetenv", "WAYLAND_DISPLAY",
            "--unsetenv", "XDG_RUNTIME_DIR", "--unsetenv", "XDG_DATA_HOME", "--unsetenv", "BEA_USER_DIR"]
     if Path(game, "data").is_dir():
-        cmd += ["--ro-bind", game, game, "--setenv", "UPDV2_GAME", game]
+        game_real = str(Path(game).resolve())
+        cmd += ["--ro-bind", game_real, game_real, "--setenv", "UPDV2_GAME", game_real]
     cmd += [sys.executable, "-I", str(Path(__file__).resolve()), "--inside", "--root", str(root), "--platform", platform]
     for k in pattern:
         cmd += ["-k", k]
@@ -180,6 +350,7 @@ def sandbox(root: Path, platform: str, pattern, info) -> int:
 # ---- inner: the suite ----------------------------------------------------------------------------------------------
 
 DOMAIN = b"onslaught-ce update feed v2\n"
+CANARY_DOMAIN = b"onslaught-ce update feed v2 canary\n"
 ROOT = PLATFORM = INFO = None
 KEYS = {}
 
@@ -348,10 +519,49 @@ class UpdaterV2(unittest.TestCase):
         (www / (feed_name + ".sig")).write_text(sig)
         return self.server.url(feed_name)
 
-    def run_launcher(self, *args, install=None, feed=None, answer="update", timeout=180, **env):
+    def publish_canary(self, version=CANARY_VERSIONS[0], key="test", tamper=None, url_prefix="/files/",
+                       size_delta=0, fmt="onslaught-ce-update-v2", channel="canary", domain=None,
+                       package_bytes=None, extra=b"", name_suffix="canary"):
+        """Places the package and a canary-domain signed feed in www/; returns the canary feed URL."""
+        www = ROOT / "www"
+        info = INFO["packages"][f"{PLATFORM}/{version}"]
+        data = package_bytes if package_bytes is not None else Path(info["file"]).read_bytes()
+        name = f"onslaught-ce-{version}-{self.pname}.{self.ext}"
+        (www / name).write_bytes(data)
+        real = Path(info["file"]).read_bytes()
+        pkgs = {self.pname: {"url": self.server.url(name, url_prefix), "sha256": hashlib.sha256(real).hexdigest(),
+                             "size": len(real) + size_delta}}
+        doc = {"format": fmt}
+        if channel is not None:
+            doc["channel"] = channel
+        doc["version"] = version
+        doc["packages"] = pkgs
+        feed = (json.dumps(doc, indent=1) + "\n").encode() + extra
+        sig_domain = CANARY_DOMAIN if domain is None else domain
+        sig = KEYS[key].sign(sig_domain + feed).hex() + "\n"
+        if tamper == "sig":
+            sig = ("0" if sig[0] != "0" else "1") + sig[1:]
+        if tamper == "bytes":
+            feed = feed.replace(b'"size": ', b'"size":  ')
+        feed_name = f"feed-{self.id().split('.')[-1]}-{name_suffix}.json"
+        (www / feed_name).write_bytes(feed)
+        (www / (feed_name + ".sig")).write_text(sig)
+        return self.server.url(feed_name)
+
+    def assert_state_accepted_by_shipped_parsers(self):
+        state_file = self.install / "versions/state"
+        self.assertTrue(state_file.is_file(), "versions/state missing")
+        self.assertEqual(len(INFO["shipped_parsers"]), len(SHIPPED_COMPAT_VERSIONS))
+        for tag, probe in sorted(INFO["shipped_parsers"].items()):
+            r = subprocess.run([probe, "state", str(state_file)], capture_output=True, text=True, check=False)
+            self.assertEqual(r.returncode, 0, f"{tag} rejected versions/state: {r.stdout} {r.stderr}\n{state_file.read_text()}")
+
+    def run_launcher(self, *args, install=None, feed=None, canary_feed=None, answer="update", timeout=180, **env):
         install = install or self.install
         e = {"PATH": "/usr/bin:/bin", "HOME": str(ROOT / "home"), "BEA_SKIP_PREFLIGHT": "1",
-             "BEA_UPDATE_V2_FEED": feed or self.server.url("absent.json"), "BEA_UPDATE_ANSWER": answer}
+             "BEA_UPDATE_V2_FEED": feed or self.server.url("absent.json"),
+             "BEA_UPDATE_V2_CANARY_FEED": canary_feed or self.server.url("absent-canary.json"),
+             "BEA_UPDATE_ANSWER": answer}
         e.update({k: str(v) for k, v in env.items()})
         if PLATFORM == "linux":
             e["BEA_USER_DIR"] = str(self.user)
@@ -1259,6 +1469,173 @@ class UpdaterV2(unittest.TestCase):
                 self.assert_clean()
 
 
+    def test_canary_opt_in_lifecycle_and_shipped_state_compat(self):
+        (self.user / "ce.ini").write_text("update_channel=canary\n")
+        stable = self.publish(VERSIONS[1])
+        canary1 = self.publish_canary(CANARY_VERSIONS[0], name_suffix="c1")
+        r = self.run_launcher("--update-only", feed=stable, canary_feed=canary1)
+        self.assertEqual(r.returncode, EXIT["updated"], r.stderr + r.log)
+        self.assertEqual(self.version_of(), CANARY_VERSIONS[0])
+        self.assert_clean()
+        self.assert_state_accepted_by_shipped_parsers()
+
+        # Newer canary supersedes earlier canary
+        canary2 = self.publish_canary(CANARY_VERSIONS[1], name_suffix="c2")
+        r = self.run_launcher("--update-only", feed=stable, canary_feed=canary2)
+        self.assertEqual(r.returncode, EXIT["updated"], r.stderr + r.log)
+        self.assertEqual(self.version_of(), CANARY_VERSIONS[1])
+        self.assert_clean()
+        self.assert_state_accepted_by_shipped_parsers()
+
+        # Switching back to stable never downgrades and leaves versions/state untouched/valid for old parsers
+        (self.user / "ce.ini").write_text("update_channel=stable\n")
+        reqs_before = len(self.server.requests)
+        r = self.run_launcher("--update-only", feed=stable, canary_feed=canary2)
+        self.assertEqual(r.returncode, EXIT["current"], r.stderr + r.log)
+        self.assertEqual(self.version_of(), CANARY_VERSIONS[1])
+        new_reqs = self.server.requests[reqs_before:]
+        self.assertFalse(any("-c2.json" in u for u in new_reqs), f"stable mode must not request canary: {new_reqs}")
+        self.assert_state_accepted_by_shipped_parsers()
+
+        # Higher stable promotes cleanly above the installed canary
+        stable_hi = self.publish(HIGHER_STABLE)
+        r = self.run_launcher("--update-only", feed=stable_hi, canary_feed=canary2)
+        self.assertEqual(r.returncode, EXIT["updated"], r.stderr + r.log)
+        self.assertEqual(self.version_of(), HIGHER_STABLE)
+        self.assert_clean()
+        self.assert_state_accepted_by_shipped_parsers()
+
+        # Rollback returns to previous entry and state still parses cleanly in ce-v0.1.8 and ce-v0.1.17.9
+        r = self.run_launcher("--rollback")
+        self.assertEqual(r.returncode, EXIT["updated"], r.stderr + r.log)
+        self.assertEqual(self.version_of(), CANARY_VERSIONS[1])
+        self.assert_state_accepted_by_shipped_parsers()
+
+    def test_cross_domain_and_channel_isolation(self):
+        # 1) Canary-signed pair placed at stable URL fails in stable-only launcher
+        canary_pair = self.publish_canary(CANARY_VERSIONS[0], name_suffix="at-stable")
+        r = self.run_launcher("--update-only", feed=canary_pair)
+        self.assertEqual(r.returncode, EXIT["bad_feed"], r.stderr + r.log)
+        self.assertEqual(self.version_of(), BASE)
+
+        # 2) Stable-only launcher ignores canary feed even when canary is higher
+        stable = self.publish(VERSIONS[1])
+        reqs_before = len(self.server.requests)
+        r = self.run_launcher("--update-only", feed=stable, canary_feed=canary_pair)
+        self.assertEqual(r.returncode, EXIT["updated"], r.stderr + r.log)
+        self.assertEqual(self.version_of(), VERSIONS[1])
+        self.assertFalse(any("at-stable" in u for u in self.server.requests[reqs_before:]))
+        self.assert_state_accepted_by_shipped_parsers()
+
+    def test_canary_rejects_stable_domain_and_bad_channel_falls_back_to_stable(self):
+        (self.user / "ce.ini").write_text("update_channel=canary\n")
+        stable = self.publish(VERSIONS[1])
+        # Canary pair placed at stable URL with absent canary URL fails with bad_feed (matches stable-only)
+        canary_at_stable = self.publish_canary(CANARY_VERSIONS[0], name_suffix="misplaced")
+        r = self.run_launcher("--update-only", feed=canary_at_stable)
+        self.assertEqual(r.returncode, EXIT["bad_feed"], r.stderr + r.log)
+        self.assertEqual(self.version_of(), BASE)
+
+        # Stable-domain signature served at canary URL -> rejected, falls back cleanly to stable offer
+        stable_dom_at_canary = self.publish_canary(CANARY_VERSIONS[0], domain=DOMAIN, name_suffix="wrongdom")
+        r = self.run_launcher("--update-only", feed=stable, canary_feed=stable_dom_at_canary, answer="later")
+        self.assertEqual(r.returncode, EXIT["not_now"], r.stderr + r.log)
+        self.assertIn(f"offered v{VERSIONS[1]}", r.log)
+        self.assertIn("canary feed's signature could not be verified", r.log)
+
+        # Canary-domain signature but missing "channel": "canary" -> rejected, falls back to stable
+        no_chan = self.publish_canary(CANARY_VERSIONS[0], channel=None, name_suffix="nochan")
+        r = self.run_launcher("--update-only", feed=stable, canary_feed=no_chan, answer="later")
+        self.assertEqual(r.returncode, EXIT["not_now"], r.stderr + r.log)
+        self.assertIn(f"offered v{VERSIONS[1]}", r.log)
+        self.assertIn("wrong feed channel", r.log)
+
+        # Canary-domain signature with non-canary 4th part (< 1000) -> rejected, falls back to stable
+        low_ver = self.publish_canary(VERSIONS[2], name_suffix="lowver")
+        r = self.run_launcher("--update-only", feed=stable, canary_feed=low_ver, answer="later")
+        self.assertEqual(r.returncode, EXIT["not_now"], r.stderr + r.log)
+        self.assertIn(f"offered v{VERSIONS[1]}", r.log)
+        self.assertIn("bad canary version", r.log)
+
+    def test_canary_missing_corrupt_or_lower_falls_back_to_stable(self):
+        (self.user / "ce.ini").write_text("update_channel=canary\n")
+        stable = self.publish(VERSIONS[1])
+
+        # Missing/404 canary falls back to stable
+        r = self.run_launcher("--update-only", feed=stable, canary_feed=self.server.url("404-canary.json"), answer="later")
+        self.assertEqual(r.returncode, EXIT["not_now"], r.stderr + r.log)
+        self.assertIn(f"offered v{VERSIONS[1]}", r.log)
+
+        # Tampered canary signature falls back to stable
+        bad_sig = self.publish_canary(CANARY_VERSIONS[0], tamper="sig", name_suffix="badsig")
+        r = self.run_launcher("--update-only", feed=stable, canary_feed=bad_sig, answer="later")
+        self.assertEqual(r.returncode, EXIT["not_now"], r.stderr + r.log)
+        self.assertIn(f"offered v{VERSIONS[1]}", r.log)
+
+        # Truncated canary feed falls back to stable and installs stable cleanly
+        trunc = self.publish_canary(CANARY_VERSIONS[0], name_suffix="trunc")
+        trunc_url = trunc.replace("/files/", "/trunc/")
+        r = self.run_launcher("--update-only", feed=stable, canary_feed=trunc_url)
+        self.assertEqual(r.returncode, EXIT["updated"], r.stderr + r.log)
+        self.assertEqual(self.version_of(), VERSIONS[1])
+        self.assert_clean()
+
+        # Once stable is current, missing canary returns EXIT["current"] (exact same exit code as stable-only)
+        r = self.run_launcher("--update-only", feed=stable, canary_feed=self.server.url("404-canary.json"))
+        self.assertEqual(r.returncode, EXIT["current"], r.stderr + r.log)
+
+        # Higher stable (0.1.9) beats lower valid canary (0.1.8.1000)
+        stable_hi = self.publish(HIGHER_STABLE)
+        canary_lo = self.publish_canary(CANARY_VERSIONS[0], name_suffix="lower")
+        r = self.run_launcher("--update-only", feed=stable_hi, canary_feed=canary_lo)
+        self.assertEqual(r.returncode, EXIT["updated"], r.stderr + r.log)
+        self.assertEqual(self.version_of(), HIGHER_STABLE)
+        self.assert_clean()
+
+    def test_invalid_update_channel_logs_and_behaves_as_stable(self):
+        stable = self.publish(VERSIONS[1])
+        canary = self.publish_canary(CANARY_VERSIONS[0], name_suffix="ignored")
+        for bad in ("bogus", "CANARY"):
+            (self.user / "ce.ini").write_text(f"update_channel={bad}\n")
+            reqs_before = len(self.server.requests)
+            r = self.run_launcher("--update-only", feed=stable, canary_feed=canary, answer="later")
+            self.assertEqual(r.returncode, EXIT["not_now"], r.stderr + r.log)
+            self.assertIn(f"unrecognized update_channel={bad}", r.log)
+            self.assertIn(f"offered v{VERSIONS[1]}", r.log)
+            self.assertFalse(any("ignored" in u for u in self.server.requests[reqs_before:]))
+
+    def test_canary_off_switches_and_skip_version(self):
+        stable = self.publish(VERSIONS[1])
+        canary1 = self.publish_canary(CANARY_VERSIONS[0], name_suffix="off1")
+
+        # update_check=0 wins before any network request
+        (self.user / "ce.ini").write_text("update_channel=canary\nupdate_check=0\n")
+        reqs_before = len(self.server.requests)
+        r = self.run_launcher("--update-only", feed=stable, canary_feed=canary1)
+        self.assertEqual(r.returncode, EXIT["disabled"], r.stderr + r.log)
+        self.assertEqual(self.server.requests[reqs_before:], [])
+
+        # BEA_NO_UPDATE_CHECK=1 wins before any network request
+        (self.user / "ce.ini").write_text("update_channel=canary\n")
+        reqs_before = len(self.server.requests)
+        r = self.run_launcher("--update-only", feed=stable, canary_feed=canary1, BEA_NO_UPDATE_CHECK="1")
+        self.assertEqual(r.returncode, EXIT["disabled"], r.stderr + r.log)
+        self.assertEqual(self.server.requests[reqs_before:], [])
+
+        # skip_version skips the offered canary version, then a newer canary is offered and installed
+        r = self.run_launcher("--update-only", feed=stable, canary_feed=canary1, answer="skip")
+        self.assertEqual(r.returncode, EXIT["not_now"], r.stderr + r.log)
+        self.assertIn(f"skip_version={CANARY_VERSIONS[0]}", (self.user / "ce.ini").read_text())
+        r = self.run_launcher("--update-only", feed=stable, canary_feed=canary1, answer="update")
+        self.assertEqual(r.returncode, EXIT["not_now"], r.stderr + r.log)
+        self.assertEqual(self.version_of(), BASE)
+        canary2 = self.publish_canary(CANARY_VERSIONS[1], name_suffix="off2")
+        r = self.run_launcher("--update-only", feed=stable, canary_feed=canary2, answer="update")
+        self.assertEqual(r.returncode, EXIT["updated"], r.stderr + r.log)
+        self.assertEqual(self.version_of(), CANARY_VERSIONS[1])
+        self.assert_clean()
+
+
 def free_port() -> int:
     s = socket.socket()
     s.bind(("127.0.0.1", 0))
@@ -1288,6 +1665,167 @@ class OldLaunchers(unittest.TestCase):
         affected = sorted(t for t in tags if int(t.rsplit("v0.1.", 1)[1].split(".")[0]) <= 6)
         print(f"\n[old tags] {len(affected)} affected tag sources read, all fetch only latest.json: "
               f"{', '.join(affected)}; {len(tags) - len(affected)} later tags never fetch it", file=sys.stderr)
+
+    def test_signer_two_channel_and_shipped_v018_v01179_parsers(self):
+        import importlib.util
+        import tempfile
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+        spec = importlib.util.spec_from_file_location("sign_update_v2", PORT_DIR / "tools/sign_update_v2.py")
+        signer = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(signer)
+
+        # 1) Golden byte-for-byte stable feed format and domain invariants
+        self.assertEqual(signer.DOMAIN, b"onslaught-ce update feed v2\n")
+        self.assertEqual(signer.CANARY_DOMAIN, b"onslaught-ce update feed v2 canary\n")
+        self.assertEqual(signer.FEED_NAME, "ce-update-v2.json")
+        self.assertEqual(signer.CANARY_FEED_NAME, "ce-update-v2-canary.json")
+        sample_pkgs = {
+            "linux-i686": (
+                "https://github.com/dlprentice/onslaught-ce/releases/download/v0.1.18/onslaught-ce-0.1.18-linux-i686.tar.gz",
+                "a" * 64, 123456,
+            ),
+            "windows-i686": (
+                "https://github.com/dlprentice/onslaught-ce/releases/download/v0.1.18/onslaught-ce-0.1.18-windows-i686.zip",
+                "b" * 64, 234567,
+            ),
+        }
+        golden_stable = (
+            '{\n'
+            ' "format": "onslaught-ce-update-v2",\n'
+            ' "version": "0.1.18",\n'
+            ' "packages": {\n'
+            '  "linux-i686": {\n'
+            '   "url": "https://github.com/dlprentice/onslaught-ce/releases/download/v0.1.18/onslaught-ce-0.1.18-linux-i686.tar.gz",\n'
+            '   "sha256": "' + ("a" * 64) + '",\n'
+            '   "size": 123456\n'
+            '  },\n'
+            '  "windows-i686": {\n'
+            '   "url": "https://github.com/dlprentice/onslaught-ce/releases/download/v0.1.18/onslaught-ce-0.1.18-windows-i686.zip",\n'
+            '   "sha256": "' + ("b" * 64) + '",\n'
+            '   "size": 234567\n'
+            '  }\n'
+            ' }\n'
+            '}\n'
+        ).encode()
+        self.assertEqual(signer.feed_bytes("0.1.18", sample_pkgs), golden_stable)
+        self.assertEqual(signer.feed_bytes("0.1.18", sample_pkgs, channel="stable"), golden_stable)
+        self.assertNotIn(b'"channel"', golden_stable)
+
+        # 2) Signer CLI end-to-end with test key + temp launcher stub
+        key = Ed25519PrivateKey.from_private_bytes((ROOT / "test.key").read_bytes())
+        pub = INFO["pub"]
+        pem = key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
+        cli = str(PORT_DIR / "tools/sign_update_v2.py")
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            key_pem = td / "test.pem"
+            key_pem.write_bytes(pem)
+            launcher_stub = td / "ce_launch.c"
+            launcher_stub.write_text(f'static const char PUBLIC_KEY_HEX[] = "{pub}";\n', encoding="utf-8")
+
+            sdir = td / "stable"
+            cdir = td / "canary"
+            sdir.mkdir()
+            cdir.mkdir()
+            for plat, ext in signer.PLATFORMS:
+                (sdir / f"onslaught-ce-0.1.18-{plat}.{ext}").write_bytes(f"stable-{plat}".encode())
+                (cdir / f"onslaught-ce-0.1.18.1000-{plat}.{ext}").write_bytes(f"canary-{plat}".encode())
+
+            # Stable signing (default channel) + verify
+            r = subprocess.run([sys.executable, cli, "0.1.18", "--dir", str(sdir), "--key", str(key_pem),
+                                "--launcher", str(launcher_stub)], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertTrue((sdir / "ce-update-v2.json").is_file())
+            self.assertFalse((sdir / "ce-update-v2-canary.json").exists())
+            self.assertNotIn(b'"channel"', (sdir / "ce-update-v2.json").read_bytes())
+            r = subprocess.run([sys.executable, cli, "--verify", "0.1.18", "--channel", "stable",
+                                "--dir", str(sdir), "--launcher", str(launcher_stub)], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+            # Canary signing + verify
+            r = subprocess.run([sys.executable, cli, "0.1.18.1000", "--channel", "canary",
+                                "--dir", str(cdir), "--key", str(key_pem),
+                                "--launcher", str(launcher_stub)], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertTrue((cdir / "ce-update-v2-canary.json").is_file())
+            self.assertFalse((cdir / "ce-update-v2.json").exists())
+            self.assertIn(b'"channel": "canary"', (cdir / "ce-update-v2-canary.json").read_bytes())
+            r = subprocess.run([sys.executable, cli, "--verify", "0.1.18.1000", "--channel", "canary",
+                                "--dir", str(cdir), "--launcher", str(launcher_stub)], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+            # Cross-channel --verify fails
+            cross_dir = td / "cross"
+            cross_dir.mkdir()
+            (cross_dir / "ce-update-v2.json").write_bytes((cdir / "ce-update-v2-canary.json").read_bytes())
+            (cross_dir / "ce-update-v2.json.sig").write_bytes((cdir / "ce-update-v2-canary.json.sig").read_bytes())
+            r = subprocess.run([sys.executable, cli, "--verify", "--channel", "stable",
+                                "--dir", str(cross_dir), "--launcher", str(launcher_stub)], capture_output=True, text=True)
+            self.assertNotEqual(r.returncode, 0)
+
+            # Refusals: canary in stable dir, latest.json in dir, out-of-envelope versions
+            r = subprocess.run([sys.executable, cli, "0.1.18.1000", "--channel", "canary",
+                                "--dir", str(sdir), "--key", str(key_pem),
+                                "--launcher", str(launcher_stub)], capture_output=True, text=True)
+            self.assertNotEqual(r.returncode, 0)
+            for bad_ver, chan in (("0.1.18", "canary"), ("0.1.18.999", "canary"),
+                                  ("0.1.18.65536", "canary"), ("0.1.18.1000", "stable")):
+                r = subprocess.run([sys.executable, cli, bad_ver, "--channel", chan,
+                                    "--dir", str(cdir), "--key", str(key_pem),
+                                    "--launcher", str(launcher_stub)], capture_output=True, text=True)
+                self.assertNotEqual(r.returncode, 0, f"expected refusal for {chan} {bad_ver}")
+            (cdir / "latest.json").write_text("{}")
+            r = subprocess.run([sys.executable, cli, "0.1.18.1000", "--channel", "canary",
+                                "--dir", str(cdir), "--key", str(key_pem),
+                                "--launcher", str(launcher_stub)], capture_output=True, text=True)
+            self.assertNotEqual(r.returncode, 0)
+            (cdir / "latest.json").unlink()
+
+            # 3) REAL compiled ce-v0.1.8 and ce-v0.1.17.9 parser compatibility proof!
+            bad_state = td / "bad_state"
+            bad_state.write_text(
+                "onslaught-ce-updater-state 2\n"
+                "dir 12345\n"
+                "active base\n"
+                "previous none\n"
+                "channel canary\n",
+                encoding="utf-8",
+            )
+            good_state = td / "good_state"
+            good_state.write_text(
+                "onslaught-ce-updater-state 2\n"
+                "dir 12345\n"
+                "active v0.1.18.1000-0123456789abcdef\n"
+                "previous base\n"
+                "entry v0.1.18.1000-0123456789abcdef 99999 0.1.18.1000 ready\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(len(INFO["shipped_parsers"]), len(SHIPPED_COMPAT_VERSIONS))
+            for tag, probe in sorted(INFO["shipped_parsers"].items()):
+                # Stable feed + sig from new signer MUST be ACCEPTED by real shipped parser
+                r = subprocess.run([probe, "feed", str(sdir / "ce-update-v2.json"),
+                                    str(sdir / "ce-update-v2.json.sig")], capture_output=True, text=True)
+                self.assertEqual(r.returncode, 0, f"{tag} rejected new stable feed: {r.stdout} {r.stderr}")
+                self.assertIn("ok version=0.1.18", r.stdout)
+
+                # Canary feed + sig from new signer MUST be REJECTED (sig_fail, exit 2) by real shipped parser
+                r = subprocess.run([probe, "feed", str(cdir / "ce-update-v2-canary.json"),
+                                    str(cdir / "ce-update-v2-canary.json.sig")], capture_output=True, text=True)
+                self.assertEqual(r.returncode, 2, f"{tag} must reject canary signature: {r.stdout} {r.stderr}")
+                self.assertIn("sig_fail", r.stdout)
+
+                # Valid v2 state (including canary 4-part numeric entry) MUST be ACCEPTED
+                r = subprocess.run([probe, "state", str(good_state)], capture_output=True, text=True)
+                self.assertEqual(r.returncode, 0, f"{tag} rejected valid state: {r.stdout} {r.stderr}")
+
+                # Negative control: unknown 'channel canary' line in state MUST be REJECTED (exit 5)
+                r = subprocess.run([probe, "state", str(bad_state)], capture_output=True, text=True)
+                self.assertEqual(r.returncode, 5, f"{tag} must reject foreign state line: {r.stdout} {r.stderr}")
+                self.assertIn("state_fail", r.stdout)
+                print(f"\n[shipped compat] {tag}: stable=ACCEPT canary=REJECT(sig_fail) state=ACCEPT foreign_state=REJECT",
+                      file=sys.stderr)
 
 
 def main():

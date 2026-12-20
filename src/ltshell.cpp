@@ -100,7 +100,7 @@ DWORD					PCLTShell::mCurrentFVF;
 DeviceObject*	PCLTShell::mDeviceObjects=0;
 DeviceObject*	PCLTShell::mFirstDeviceObjects=0;
 bool			gDeviceHasLargeTextures = false;	// 0088907c (placement evidence: retail's initialized .bss group, after the device lists): ConfirmDevice accepted a device with 256x256 textures
-char			gLinkBss_ltshell_a[256] = { 0 };	// STAND-IN (link layout): retail's 256 unreferenced .bss bytes here
+char			gLinkBss_ltshell_a[256] = { 0 };	// STAND-IN (link-layout): retail's 256 unreferenced .bss bytes here
 IDirect3DBaseTexture9*	PCLTShell::mCurrentTextures[8];
 
 //*********************************************************************************
@@ -2368,7 +2368,7 @@ extern bool			gAviCapturing;			// 008892d5
 static BYTE*		sAviBuffer = NULL;				// 00889180: one frame, bottom-up
 static BITMAPINFOHEADER*	sAviFormat = NULL;		// 00889184
 static LONG			sAviFrame = 0;				// 00889188
-static char		sLinkBss_ltshell_b[48] = { 0 };	// STAND-IN (link layout): retail's 48 unreferenced .bss bytes here
+static char		sLinkBss_ltshell_b[48] = { 0 };	// STAND-IN (link-layout): retail's 48 unreferenced .bss bytes here
 static PAVISTREAM	sAviStream = NULL;				// 008891bc
 
 void CCapture::Capture()	// FUNCTION: 0x005140e0
@@ -2403,7 +2403,7 @@ void CCapture::Capture()	// FUNCTION: 0x005140e0
 #endif
 
 // Inline functions from headers that this object emits; its vtables and matched code place them.
-// STAND-IN (link layout): retail's 272 unreferenced .bss bytes at the end of this object; no code in the specimen addresses them (an
+// STAND-IN (link-layout): retail's 272 unreferenced .bss bytes at the end of this object; no code in the specimen addresses them (an
 // end-stage concession, applied 2026-10-16; sized from the data-event alignment measurement).
 char gLinkBss_ltshell[272] = { 0 };
 // FUNCTION: 0x00512dc0 ??_GDeviceObject@@UAEPAXI@Z

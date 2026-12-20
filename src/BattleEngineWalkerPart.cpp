@@ -356,34 +356,34 @@ void	CBattleEngineWalkerPart::ActivateLandingJets()	// FUNCTION: 0x004135e0
 void	CBattleEngineWalkerPart::Rotate(float vx)	// FUNCTION: 0x00413660
 {
 	// PC (retail, not in Stuart's): a mouse bound to yaw in either direction turns 1.7 times as fast.
-	// STAND-IN (ids): retain the zero-based index's value boundary: retail decrements it before scaling the table address
+	// STAND-IN (compiler-ids): retain the zero-based index's value boundary: retail decrements it before scaling the table address
 	// (0041366f), which a plain value local lets VC6 fold into the displacement (89 bytes off).
 	float	mult;
-	const SINT &playerIndex = mMainPart->mPlayer->GetNumber() - 1;	// STAND-IN (ids), see above
+	const SINT &playerIndex = mMainPart->mPlayer->GetNumber() - 1;	// STAND-IN (compiler-ids), see above
 	SINT	type = CONTROL_BINDINGS[1].mInput[playerIndex].mType;
 	if ((type == MOUSE_AXIS_MINUS_ANY) || (type == MOUSE_AXIS_PLUS_ANY))
 		mult = 1.7f;
 	else
 		mult = 1.0f;
 
-	float	yawvel = mMainPart->mYawvel;		// STAND-IN (order): read before the zoom modifier's call (00413694); Stuart's `-=` is 107 bytes off
+	float	yawvel = mMainPart->mYawvel;		// STAND-IN (operand-order): read before the zoom modifier's call (00413694); Stuart's `-=` is 107 bytes off
 	mMainPart->mYawvel = yawvel - mMainPart->ZoomModifier(mMainPart->mZoom) * ((mult * vx) * mMainPart->mConfiguration->mGroundTurnRate/75.0f);
 }
 
 //******************************************************************************************
 void	CBattleEngineWalkerPart::Pitch(float vy)	// FUNCTION: 0x004136e0
 {
-	// PC: as Rotate (the yaw binding's type, 004136f6); the same two STAND-INs (the plain index local is 78 bytes off,
+	// PC: as Rotate (the yaw binding's type, 004136f6); the same two stand-ins (the plain index local is 78 bytes off,
 	// `-=` 95)
 	float	mult;
-	const SINT &playerIndex = mMainPart->mPlayer->GetNumber() - 1;	// STAND-IN (ids), see Rotate
+	const SINT &playerIndex = mMainPart->mPlayer->GetNumber() - 1;	// STAND-IN (compiler-ids), see Rotate
 	SINT	type = CONTROL_BINDINGS[1].mInput[playerIndex].mType;
 	if ((type == MOUSE_AXIS_MINUS_ANY) || (type == MOUSE_AXIS_PLUS_ANY))
 		mult = 1.7f;
 	else
 		mult = 1.0f;
 
-	float	pitchvel = mMainPart->mPitchvel;	// STAND-IN (order), see Rotate
+	float	pitchvel = mMainPart->mPitchvel;	// STAND-IN (operand-order), see Rotate
 	mMainPart->mPitchvel = pitchvel - (mult*vy/117.0f) * mMainPart->ZoomModifier(mMainPart->mZoom);
 }
 

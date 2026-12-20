@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: GPL-3.0-only -->
 # Onslaught CE Mod Author Quickstart
 
-This guide covers the complete mod-authoring workflow for **Onslaught CE**: packaging asset and world mods in the schema-1 folder format, discovering valid target paths with the Onslaught Modding & Content Toolkit, validating mods with `bea --check-mods`, enabling them in-game, and building native C++ engine extensions on `port/game/ce_hooks.h` v2.0.
+This guide covers the complete mod-authoring workflow for **Onslaught CE**: packaging asset and world mods in the schema-1 folder format, discovering valid target paths with `onslaught-toolkit`, scaffolding and packing mods with `port/tools/mods.py`, validating mods with `bea --check-mods`, enabling them in-game, and building native C++ engine extensions on `port/game/ce_hooks.h` v3.0.
 
 > **Read-only game folder rule:** Never modify your installed retail game files or commit retail assets into Git. Mods live strictly in your CE user folder (`<user-dir>/mods/<mod-id>/`) and overlay files at runtime without touching the original installation.
 >
@@ -48,38 +48,29 @@ Key loader rules enforced at start-up:
 - **Metadata limits:** `name` 1–64 chars, `version` 1–32 chars, optional `author` 0–64 chars, optional `description` 0–1024 chars, optional `ce_min` / `ce_max` dotted version bounds.
 - **File paths:** game-relative `data/...` paths (max 240 chars, max 12 components, forward slashes, no `..`, no symlinks or hardlinks).
 - **Admitted content:**
-  - Replacements for existing files in your game folder (max 64 MiB; `.aya` files must pass 1 MiB zlib-block unpacking; texture `.aya` files must unpack under 5 MiB with a valid DDS header).
+  - Replacements for existing files in your game folder (max 64 MiB; `.aya` files must pass 1 MiB zlib-block unpacking; texture `.aya` files must unpack under 5 MiB with a valid DDS header; replaced level archives `NNN_res_PC.aya` are structurally walked at max 8 MiB packed / 32 MiB unpacked, permitting retail inline-mesh IDs 0–29999).
   - Added or replaced loose world bodies at `data/worlds/worldNNN.wrd` (max 4 MiB).
   - Added multiplayer level archives in the reserved custom slot range (`data/resources/850_res_PC.aya` through `899_res_PC.aya`).
 - **Integrity:** every listed file must exist as a regular file whose exact byte `size` and lowercase `sha256` match `mod.json`. Any 1-byte mismatch causes the entire mod to be refused cleanly.
 
 ## 2. Discovering Targets & Scaffolding a Mod
 
-### Using the Onslaught Modding & Content Toolkit (`Onslaught-Career-Editor`)
+### Discovering Replaceable Targets (`onslaught-toolkit`)
 
-The companion [Onslaught Modding & Content Toolkit](https://github.com/dlprentice/Onslaught-Career-Editor) surveys your local PC installation into a JSON Content Catalogue and scaffolds validated schema-1 starter mods:
+Use [onslaught-toolkit](https://github.com/dlprentice/onslaught-toolkit) to survey your local PC installation into a JSON Content Catalogue and list valid replaceable `data/...` target paths and level IDs:
 
 ```bash
 # 1. Build a local JSON Content Catalogue from your own game install (read-only)
 python3 -B tools/content_catalog.py --game /path/to/game --out local-data/content-catalog
 
 # 2. Discover valid replaceable data/... paths and level IDs
-python3 -B tools/mod_starter.py --catalog local-data/content-catalog --list-targets --type texture --filter be_texa
-python3 -B tools/mod_starter.py --catalog local-data/content-catalog --list-targets --type world
-
-# 3. Scaffold a schema-1 starter mod and validate it directly with Onslaught CE
-python3 -B tools/mod_starter.py \
-  --out /path/to/ce-user-dir/mods \
-  --id ce-example-starter \
-  --name "CE Example Starter" \
-  --game-dir /path/to/game \
-  --target data/language/english.dat \
-  --validate-with /path/to/bea
+python3 -B tools/content_catalog.py --catalog local-data/content-catalog --list-targets --type texture --filter be_texa
+python3 -B tools/content_catalog.py --catalog local-data/content-catalog --list-targets --type world
 ```
 
-### Using Onslaught CE's Built-in Mod Helper (`port/tools/mods.py`)
+### Scaffolding, Packing & Manifests (`port/tools/mods.py`)
 
-This repository also ships `port/tools/mods.py` for `.aya` packing/unpacking, manifest generation, and Battle Engine texture starters:
+Onslaught CE's `port/tools/mods.py` is the canonical tool for scaffolding schema-1 starter mods, packing/unpacking `.aya` files, and regenerating `mod.json`:
 
 ```bash
 # Scaffold a sample Battle Engine recolor mod from your own install
@@ -127,16 +118,16 @@ You can enable mods either in the in-game UI or directly in `<user-dir>/ce.ini`:
 
 > **Faithful-mode fence:** Onslaught CE automatically disables mods during deterministic replays, session recordings, probes, virtual-clock runs, and network sessions so faithful replay parity is never perturbed.
 
-## 5. Writing C++ Engine Extensions on `ce_hooks.h` v2.0
+## 5. Writing C++ Engine Extensions on `ce_hooks.h` v3.0
 
-When you need new engine behavior beyond file/world replacement — such as custom HUD overlays, camera overrides, unit spawn/destruction tracking, weapon-fire reactions, spawner wave filters, or custom render passes — register handlers on Onslaught CE's 21-point static hook table instead of scattering patches across `src/`.
+When you need new engine behavior beyond file/world replacement — such as custom HUD overlays, camera overrides, unit spawn/destruction/damage tracking, projectile interception, weapon-fire reactions, spawner wave filters, custom world sources, or custom render passes — register handlers on Onslaught CE's 25-point static hook table instead of scattering overlays across `port/ce-src/`.
 
-See [`docs/ce-hooks-api.md`](ce-hooks-api.md) for the complete 21-point reference, built-in handler table, and payload structures.
+See [`docs/ce-hooks-api.md`](ce-hooks-api.md) for the complete 25-point reference, built-in handler table, and payload structures.
 
 ### Minimal Handler Checklist
 
 1. **Choose the right point & write-fence tag:**
-   - `CE_HOOK_SIM` points (`level_begin`, `level_end`, `tick_pre`, `tick_post`, `input_actions`, `save_gate`, `render_camera`, `unit_spawn`, `unit_destroyed`, `spawner_trigger`, `weapon_fire`) run on the deterministic simulation cadence and may mutate game state.
+   - `CE_HOOK_SIM` points (`boot`, `exit`, `level_begin`, `level_end`, `tick_pre`, `tick_post`, `input_actions`, `save_gate`, `render_camera`, `unit_spawn`, `unit_destroyed`, `spawner_trigger`, `weapon_fire`, `world_source`, `projectile_intercept`, `unit_damage`, `player_act`) run on the deterministic simulation cadence and may mutate game state.
    - `CE_HOOK_RENDER` points (`key_capture`, `draw_world`, `draw_hud`, `draw_overlay`, `menu_rows`, `audio_clock`, `hud_focus`, `render_pass`) run at presentation boundaries and **must never mutate simulation state** (enforced at compile time by `CE_HOOK_CHECK` and at runtime in `CE_TEST_BUILD` via `port/game/ce_hooks_check.cpp`).
 2. **Gate gameplay/mod behavior with `CE_GATE_LAYER`:**
    - Use `CE_GATE_LAYER` on every gameplay or presentation extension so it stays completely inert during faithful replays, recordings, and perturbation sweeps.
@@ -149,7 +140,7 @@ See [`docs/ce-hooks-api.md`](ce-hooks-api.md) for the complete 21-point referenc
 4. **Verify your extension:**
    ```bash
    python3 -B port/tools/ce_hooks_tests.py -v
-   python3 -B port/tools/patch_shape_tests.py
+   python3 -B port/tools/ce_src_parity_tests.py
    python3 -B port/tools/patch_control_body_tests.py
    python3 -B port/tools/ce_mod_starter_e2e_tests.py -v
    ```

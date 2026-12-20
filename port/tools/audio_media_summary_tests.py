@@ -13,9 +13,12 @@ import re
 import resource
 import shutil
 import subprocess
+import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'port'))
+import build as ce_build  # noqa: E402
 
 
 def sha(path):
@@ -42,17 +45,9 @@ def main():
             'port/tools/tests/audio_media_summary_driver.cpp')
     receipt = {'scope': __doc__, 'pins': {name: sha(ROOT / name) for name in pins}, 'cases': [], 'commands': []}
     try:
-        music = out / 'music'; music.mkdir()
-        shutil.copyfile(ROOT / 'src/PCMusicStream.cpp', music / 'PCMusicStream.cpp')
-        for patch in sorted((ROOT / 'port/patches').glob('*.patch')):
-            parts = [p for p in re.split(r'(?=^--- a/)', patch.read_text(), flags=re.M)
-                     if p.startswith('--- a/PCMusicStream.cpp\n')]
-            if parts:
-                receipt['pins']['patch/' + patch.name] = sha(patch)
-                r = subprocess.run(['patch', '--batch', '--fuzz=0', '-p1'], cwd=music, input=''.join(parts),
-                                   capture_output=True, text=True, timeout=10)
-                if r.returncode or 'fuzz' in r.stdout.lower(): raise RuntimeError(r.stdout + r.stderr)
-        music_code = re.sub(r'^#include[^\n]*\n', '', (music / 'PCMusicStream.cpp').read_text(), flags=re.M)
+        receipt['pins'].update(ce_build.overlay_file_sha256(['PCMusicStream.cpp']))
+        music_text = ce_build.patched_text(['PCMusicStream.cpp'])['PCMusicStream.cpp']
+        music_code = re.sub(r'^#include[^\n]*\n', '', music_text, flags=re.M)
         admission = function((ROOT / 'port/platform/common/ce.cpp').read_text(), 'bool PortCeLayer()')
         bink_source = (ROOT / 'port/bink/bink.cpp').read_text()
         bink = '\n'.join(function(bink_source, x) for x in ('void MakeSound(Video *v)', 'void Free(Video *v)',

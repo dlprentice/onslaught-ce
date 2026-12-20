@@ -11,8 +11,11 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[2]
-PATCH = ROOT / "port/patches/0099-ce-console-bind-bounds.patch"
-DRIVER = ROOT / "port/tools/ce_console_bind_driver.cpp"
+import sys
+sys.path.insert(0, str(ROOT / "port"))
+import build as ce_build  # noqa: E402
+BLOCK_ID = "0099"
+DRIVER = ROOT / "port/tools/tests/ce_console_bind_driver.cpp"
 ENV_FLAGS = ("BEA_PORT_CE_LAYER", "BEA_PORT_CLOCK", "BEA_PORT_TAPE", "BEA_PORT_PROBES", "BEA_PORT_RECORD")
 # The command palette's fences (port/game/ce_palette.cpp Allowed): none of them may let a forced CE layer through.
 PALETTE_FENCES = ("BEA_PORT_CLOCK", "BEA_PORT_TAPE", "BEA_PORT_PROBES", "BEA_PORT_RECORD", "BEA_PORT_PILOT",
@@ -65,11 +68,7 @@ class ConsoleBindTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="run-", dir=parent) as tmp:
             out = Path(tmp)
             source = out / "console.cpp"
-            source.write_bytes((ROOT / "src/console.cpp").read_bytes())
-            applied = subprocess.run(["patch", "--batch", "--fuzz=0", "-p1", "-i", str(PATCH)],
-                                     cwd=out, capture_output=True, text=True, timeout=10, preexec_fn=no_core)
-            self.assertEqual(applied.returncode, 0, applied.stdout + applied.stderr)
-            self.assertNotIn("fuzz", applied.stdout.lower())
+            source.write_text(ce_build.patched_text(["console.cpp"], only=(BLOCK_ID,))["console.cpp"], encoding="latin-1")
             # The CE admission helper sits inside the patch's CE_VERSION block, so the faithful driver never sees it.
             handler = "#ifdef CE_VERSION\n" + function(source.read_text(), "static bool PortCeConsoleBindKeys()") + \
                 "\n#endif\n" + function(source.read_text(), "void CConsole::HandleBind(")

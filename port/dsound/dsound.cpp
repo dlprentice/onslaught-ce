@@ -429,7 +429,7 @@ struct Buffer final : public IDirectSoundBuffer8
 		for (DWORD i = 0; i < numNotes; i++)
 		{
 			DWORD off = notes[i].dwOffset;
-			if (off == DSBPN_OFFSETSTOP || !notes[i].hEventNotify)
+			if (off == (DWORD)DSBPN_OFFSETSTOP || !notes[i].hEventNotify)
 				continue;
 			double o = off;
 			bool passed = wrapped ? (o >= from || o < to) : (o >= from && o < to);
@@ -454,7 +454,7 @@ struct Buffer final : public IDirectSoundBuffer8
 				break;
 			}
 		for (DWORD i = 0; i < numNotes; i++)
-			if (notes[i].dwOffset == DSBPN_OFFSETSTOP && notes[i].hEventNotify)
+			if (notes[i].dwOffset == (DWORD)DSBPN_OFFSETSTOP && notes[i].hEventNotify)
 				SetEvent(notes[i].hEventNotify);
 	}
 
@@ -1864,7 +1864,7 @@ void Mixer::Start()
 			int quantum = 0;
 			if (SDL_GetAudioDeviceFormat(id, &actual, &quantum))
 				PortSessionLog(PORT_SESSION_AUDIO, false, "playback_device=%u output_rate=%d output_channels=%d "
-					"output_format=%04x quantum_frames=%d (physical playback not observed)", (unsigned)id,
+					"output_format=%04x quantum_frames=%d", (unsigned)id,
 					actual.freq, actual.channels, (unsigned)actual.format, quantum);
 			else PortSessionLog(PORT_SESSION_AUDIO, true, "playback device format unavailable: %.200s", SDL_GetError());
 		}
@@ -2087,13 +2087,12 @@ void MediaSnapshot(const Buffer *target, const char *operation)
 		PortSessionSetFinalMedia(&finalMedia);
 	}
 	PortSessionLog(PORT_SESSION_AUDIO, false, "media operation=%s buffer=%u role=%s music_voices=%u film_voices=%u other_voices=%u "
-		"mixed_music_frames=%llu mixed_film_frames=%llu mixed_both_role_frames=%llu (active tagged buffers; silence/mute possible)",
+		"mixed_music_frames=%llu mixed_film_frames=%llu mixed_both_role_frames=%llu",
 		operation, serial, kind == PORT_SESSION_MUSIC ? "music" : kind == PORT_SESSION_FILM ? "film" : "summary", music, film, other,
 		(unsigned long long)m, (unsigned long long)f, (unsigned long long)both);
 	PortSessionLog(PORT_SESSION_AUDIO, false, "media callback_frames=%llu demand_max_frames=%u queued_input_last_bytes=%d "
 		"queued_input_max_bytes=%d queue_samples=%llu queue_failures=%llu queue_mix_frame=%llu "
-		"queue_current_generation=%d retired_queue_observations=%llu input=44100Hz/S16LE/stereo "
-		"(last callback; SDL input only; OS/device delay unobserved)",
+		"queue_current_generation=%d retired_queue_observations=%llu input=44100Hz/S16LE/stereo",
 		(unsigned long long)callbacks, demand, last, high, (unsigned long long)samples, (unsigned long long)failures,
 		(unsigned long long)queueFrame, currentGeneration ? 1 : 0, (unsigned long long)retired);
 	errno = savedError;

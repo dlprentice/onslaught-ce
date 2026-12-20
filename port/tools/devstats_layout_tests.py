@@ -49,7 +49,7 @@ def run(out, lines, name):
     (out / "devstats_layout.inc").write_text(lines)
     binary = out / name
     subprocess.run(["g++", "-std=c++17", "-O2", "-Wall", "-Wextra", "-Werror", "-I" + str(out),
-                    str(ROOT / "port/tools/devstats_layout_driver.cpp"), "-o", str(binary)], check=True, timeout=60)
+                    str(ROOT / "port/tools/tests/devstats_layout_driver.cpp"), "-o", str(binary)], check=True, timeout=60)
     result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30)
     return result.returncode, (result.stdout + result.stderr).strip()
 

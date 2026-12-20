@@ -33,12 +33,15 @@ def run(args, **kwargs):
 
 
 def prepare(out):
-    for name in ('CLIParams.cpp', 'PauseMenu.cpp', 'Career.cpp', 'CLIParams.h', 'FEPSaveGame.cpp'):
-        (out / name).write_bytes((ROOT / 'src' / name).read_bytes())
-    for name in ('0046-widescreen-career-options.patch', '0051-ce-cheat-switches-FEPSaveGame.patch',
-                 '0052-ce-god-not-saved-Career.patch',
-                 '0071-force-windowed-cli.patch', '0086-ce-display-mode.patch'):
-        run(['patch', '--batch', '--fuzz=0', '-p1', '-d', out, '-i', PORT / 'patches' / name, '--forward', '-r', '-'])
+    sys.path.insert(0, str(PORT))
+    import build as ce_build
+    (out / 'CLIParams.h').write_bytes((ROOT / 'src/CLIParams.h').read_bytes())
+    overlaid = ce_build.patched_text(
+        ('CLIParams.cpp', 'PauseMenu.cpp', 'Career.cpp', 'FEPSaveGame.cpp'),
+        only=('0046', '0051', '0052', '0071', '0086'),
+    )
+    for name, text in overlaid.items():
+        (out / name).write_text(text, encoding='latin-1')
     parser = cli_windowed_tests.parser_source((out / 'CLIParams.cpp').read_text('latin-1'))
     prefix = ('extern int CE_DisplayModeStartupBridge(int,int);\n'
               'namespace ActualCLI { int CE_DisplayModeStartupBridge(int a,int b) '

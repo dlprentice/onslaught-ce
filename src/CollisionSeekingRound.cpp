@@ -25,9 +25,9 @@ void CCollisionSeekingRound::Init(CInitCSThing *init)	// FUNCTION: 0x00425b50
 }
 
 //******************************************************************************************
-BOOL CCollisionSeekingRound::Unknown8(CCollisionSeekingThing *other)	// FUNCTION: 0x00425c60
+BOOL CCollisionSeekingRound::CanCollideWith(CCollisionSeekingThing *other)	// FUNCTION: 0x00425c60
 {
-	BOOL result = CCSPersistentThing::Unknown8(other);
+	BOOL result = CCSPersistentThing::CanCollideWith(other);
 	if (result)
 	{
 		CRound *round = (CRound *)mForThing;
@@ -57,7 +57,7 @@ BOOL CCollisionSeekingRound::Unknown8(CCollisionSeekingThing *other)	// FUNCTION
 }
 
 //******************************************************************************************
-CGeneralVolume *CCollisionSeekingRound::Unknown7()	// FUNCTION: 0x00425e30
+CGeneralVolume *CCollisionSeekingRound::GetCollisionVolume()	// FUNCTION: 0x00425e30
 {
 	CLine *line = (CLine *)mShape;
 	FVector oldPos = mForThing->GetOldPos();

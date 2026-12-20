@@ -124,7 +124,7 @@ static inline void SetBillBoardMat(const FMatrix &m)
 }
 
 // The direction towards the sun: NegateToOut, the copy into sLightDir, then NormalizeInPlace on it (00542dd7..00542e04).
-// STAND-IN (concession, see SetBillBoardAngle): a helper inferred from the inline budget only.
+// STAND-IN (inline-budget): a helper inferred from the inline budget only.
 static inline void SetLightDir(FVector &dir, const CLight &light)
 {
 	dir = -light.mDir;
@@ -132,26 +132,26 @@ static inline void SetLightDir(FVector &dir, const CLight &light)
 }
 
 //******************************************************************************************
-// Matched with labelled STAND-INs. Retail's inline decisions, read from the code:
+// Matched with labelled stand-ins. Retail's inline decisions, read from the code:
 // m's MakeRotationYawF expands its first row and calls the other two (00542a9e, 00542acc); the first loop expands the
 // matrix constructor and calls all three rows (00542bab..00542c0d); both columns are expanded (they read m's elements,
 // 00542c5b..00542cdf) and the two operator+ constructors are called (00542c9b, 00542ce7); CLight's Set, the negation
 // and Normalise are calls; the second loop calls everything (Inverse out of line, 00542e55). With those decisions
 // retail's zero register comes back: ebp = 0 from 00542a69 to 00542e09 for every zero push, both `i = 0` and the seven
 // zero sBillboard stores. SetBillBoardMat is the 3x3 part (148, inside the 131..164 the budget allows).
-// - STAND-IN (budget): SetLightDir. Nothing in the pinned source shows such a helper; it is inferred from the budget
+// - STAND-IN (inline-budget): SetLightDir. Nothing in the pinned source shows such a helper; it is inferred from the budget
 //   (a budget simulator and search) and its two statements inline exactly as
 //   written in place. At size 39 it spends nothing, but it makes the negation and Normalise one site, so each earlier
 //   site's share grows (the first loop's vector constructor iterator expands) and the negation, nested, is denied.
 //   Written in place: 30/144.
-// - STAND-IN (late zero): the centre as three float locals scaled by a zero (`float zero = 0;` after `sAngle = angle;`,
+// - STAND-IN (operand-order): the centre as three float locals scaled by a zero (`float zero = 0;` after `sAngle = angle;`,
 //   `c0 = m.Row[0].Y * zero` and so on). Retail adds three separate 4-byte slots (X, Y, Z at frame +0x14, +0x10, i's,
 //   and +0x18) filled with `mov [slot],0` just before the adds (00542c5f..00542c74): values that were not known
 //   constants when C2's global optimizer substituted and became 0 only in the later folding (as RenderMeshCore's
 //   `t * zero`). As floats they are separate frame symbols packed beside i, a and the loop temporaries, as retail's;
 //   an FVector centre is one 16-byte object, which moves every slot above it by 0x10. With plain zeros (folded at
 //   once, the adds dropped): 109/329.
-// - STAND-IN (allocation and budget): each column's components as float locals with a self-copy test, `if (!z) z =
+// - STAND-IN (inline-budget): each column's components as float locals with a self-copy test, `if (!z) z =
 //   m.Row[2].X;` and `if (!zz) zz = m.Row[2].Z;`. CSE turns each arm into a self-copy that reaches the allocator as
 //   its own blocks and is deleted after allocation with its test (no code). The components stay separate webs, so each
 //   element is loaded at its add (`fld [m]; fadd [slot]`, 00542c5b..00542c8f), where a constructor's parameters were
@@ -191,7 +191,7 @@ void CDXImposter::SetBillBoardAngle(float angle)	// FUNCTION: 0x00542a50
 
 	CLight	light;
 	light = RENDERINFO.mLights[0];
-	SetLightDir(sLightDir, light);		// STAND-IN (see the function comment)
+	SetLightDir(sLightDir, light);		// STAND-IN (inline-budget) [see the function comment]
 
 	for (i = 0; i < 4; i++)
 	{

@@ -1,7 +1,7 @@
 # Onslaught CE updater v2
 
 Status: active — released in 0.1.8 (2026-10-27); the v2 feed is published on the latest release
-Last updated: 2026-11-06
+Last updated: 2026-12-07
 Summary: how 0.1.8 brings automatic updates back without the 0.1.0–0.1.6 hazard: a new signed feed that old
 launchers never fetch, a versioned install layout switched by one atomic state-file replacement, and deletion only
 of what the updater itself created and recorded.
@@ -64,6 +64,37 @@ The launcher:
 Downloads are https only, redirects included: Linux runs `curl -q` (no `~/.curlrc`) with `--proto =https
 --proto-redir =https`, writing to a pipe the launcher reads, so the byte cap holds whatever curl does; Windows uses
 WinHTTP (no `curl.exe` or `tar.exe` is needed any more). Development builds (a non-numeric version) never update.
+
+## Channels (stable and opt-in canary)
+
+By default every launcher subscribes only to the **stable** channel at
+`https://github.com/dlprentice/onslaught-ce/releases/latest/download/ce-update-v2.json` (plus `.sig`), with no
+`channel` key in the JSON and signing domain `onslaught-ce update feed v2\n`. Shipped 0.1.8+ base launchers and
+`versions/state` remain byte-for-byte unchanged.
+
+Players who want prerelease testing builds can opt into the **canary** channel by setting `update_channel=canary` in
+`ce.ini`. Any other unrecognized value logs one concise line and falls back to `stable`. All update off-switches
+(`update_check=0`, `BEA_NO_UPDATE_CHECK`, `--no-update-check`, `BEA_CE_NO_HANDOFF`, development builds) still run
+before any network request.
+
+- **Separate feed and signing domain.** The canary feed is `ce-update-v2-canary.json` + `.sig`, hosted on the fixed
+  prerelease tag `canary` (`https://github.com/dlprentice/onslaught-ce/releases/download/canary/ce-update-v2-canary.json`)
+  so publishing a canary never touches `releases/latest`. It carries `"channel": "canary"` and is signed with the same
+  release key under the distinct domain `onslaught-ce update feed v2 canary\n`, so a canary pair never verifies as
+  stable (including in shipped 0.1.8+ launchers) and a stable pair never verifies as canary.
+- **Version envelope.** Canary builds use four numeric parts `S3.N` where `S3` is the current stable three-part series
+  and `1000 <= N <= 65535` (each part `<= 65535`). Stable hotfixes keep the fourth part below `1000`, and the next
+  stable release bumps the third part so it compares higher than prior canaries.
+- **Offer selection and fallback.** When `update_channel=canary`, the launcher fetches and verifies stable first, then
+  recovers that stage directory and fetches and verifies canary in a fresh stage directory (reusing only the exact
+  three stage file names `feed.json`, `feed.json.sig`, `package`). It offers whichever verified version is higher above
+  the installed floor (respecting `skip_version` per version). If the canary feed is missing (404), unreachable, torn,
+  malformed, or fails signature/domain/channel/version checks, the launcher logs the reason and falls back cleanly to
+  the stable offer with the same offer and exit status as stable-only.
+- **Leaving canary.** Switching `update_channel` back to `stable` (or removing it) never downgrades an installed canary
+  (floor logic); the player stays on that build until a higher-numbered stable release arrives, or uses `--rollback` to
+  return to the recorded previous version. `versions/state` carries no channel metadata and stays readable by every
+  shipped 0.1.8+ base launcher.
 
 ## The install layout
 
@@ -203,7 +234,7 @@ again. `--apply` (the 0.1.0–0.1.6 helper's entry point) is still refused with 
 test key; `--version` prints `[CE-UPDATER-TEST-BUILD]` and `package.py` refuses such a launcher) for 0.1.8, 0.1.8.1,
 0.1.8.2 and 0.1.8.3 on both platforms, packages them like releases, and runs every case inside bwrap (loopback only,
 read-only system, private HOME and `/tmp`, the real home hidden; bubblewrap, `bwrap`, must be installed on Linux); Windows runs under Wine with a private prefix and no
-display. Test builds alone accept `BEA_UPDATE_V2_FEED`, `http://127.0.0.1:PORT/` package URLs with the exact file
+display. Test builds alone accept `BEA_UPDATE_V2_FEED`, `BEA_UPDATE_V2_CANARY_FEED`, `http://127.0.0.1:PORT/` package URLs with the exact file
 name, `BEA_UPDATE_ANSWER`, `BEA_UPDATE_TEST_CRASH_AT=step[:N]` (killed with SIGKILL / `TerminateProcess` at that
 step) and `BEA_UPDATE_TEST_WRITE_LIMIT` (a simulated full disk). Each case checks that every neighbour
 (`<install>.old-*` folders, files, symlinks to folders and files, `.download-*`, `.unpack-*`, under Wine a junction),
@@ -214,7 +245,7 @@ unchanged afterwards.
 
 The v2 feed is published: since 0.1.8 every release marked latest carries `ce-update-v2.json` and
 `ce-update-v2.json.sig`, so every 0.1.8+ player is offered the newest release. Each release writes them with
-`python3 port/tools/sign_update_v2.py VERSION` (reads the release key in place; never copy or print it) as
+`python3 port/tools/sign_update_v2.py VERSION [--channel stable|canary]` (reads the release key in place; never copy or print it; `--verify` checks an existing feed against `PUBLIC_KEY_HEX`) as
 the maintainer's release notes (not in this tree) describe, and never attaches `latest.json`. On Linux the launcher downloads with the system `curl`;
 without it no feed is reached (status 13, one log line). A broken new version is undone with `--rollback`, or by
 starting the base with `BEA_CE_NO_HANDOFF=1`.

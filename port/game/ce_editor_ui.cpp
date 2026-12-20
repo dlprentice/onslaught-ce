@@ -616,10 +616,9 @@ int CeEditorUiCullMarkers(const CeEditorUiLayout &l, const CeEditorUiModel &m,
     const int n = m.markerCount;
     const CeEditorUiMarkerLod lod = CeEditorUiChooseMarkerLod(n, l.scale);
     enum { kGridW = 160, kGridH = 120, kGridBytes = (kGridW * kGridH + 7) / 8 };
-    unsigned char occupied[kGridBytes];
+    unsigned char occupied[kGridBytes] = {};
     float cell = lod.cullCellPx;
     if (cell > 0.f) {
-        memset(occupied, 0, sizeof(occupied));
         const float minCellX = m.width > 0.f ? m.width / float(kGridW) : cell;
         const float minCellY = m.height > 0.f ? m.height / float(kGridH) : cell;
         if (minCellX > cell) cell = minCellX;

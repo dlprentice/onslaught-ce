@@ -71,7 +71,7 @@ void CNamedMesh::HandleEvent(CEvent *event)	// FUNCTION: 0x004bc070
 }
 
 // The empty initializer this object emits (a lone ret), placed by its .CRT$XCU order.
-// STAND-IN (link layout): retail's 8 unreferenced .bss bytes at the end of this object; no code in the specimen addresses them (an
+// STAND-IN (link-layout): retail's 8 unreferenced .bss bytes at the end of this object; no code in the specimen addresses them (an
 // end-stage concession, applied 2026-10-16; sized from the data-event alignment measurement).
 char gLinkBss_NamedMesh[8] = { 0 };
 // FUNCTION: 0x004bbcc0 initorder:3

@@ -12,7 +12,7 @@
 // FUNCTION: 0x0049eda0 init:ID_FMATRIX
 
 //******************************************************************************************
-float CMCThunderHead::Unknown11()	// FUNCTION: 0x0049ee70
+float CMCThunderHead::GetBodyPitch()	// FUNCTION: 0x0049ee70
 {
 	return ((CThunderHead *)mThing)->mPitch;
 }

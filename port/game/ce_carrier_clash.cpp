@@ -1052,6 +1052,7 @@ extern "C" void PortCeCarrierClashLevelBegin(int level) {
 
 	// Configure flagships and escort cruisers before binding telemetry so
 	// GetMaxLife() / GetLife() already reflect Carrier Clash tuning.
+	CeEntityWorldLookupScope worldLookupScope;
 	ListIterator<CUnit> it(&WORLD.GetUnitNB());
 	for (CUnit *u = it.First(); u; u = it.Next()) {
 		if (!u || u->IsA(THING_TYPE_COMPONENT) || !u->GetUnitData() || !u->GetUnitData()->mName) continue;

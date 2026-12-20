@@ -18,7 +18,10 @@ import subprocess
 import tempfile
 
 
+import sys
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'port'))
+import build as ce_build  # noqa: E402
 
 HARNESS = r"""
 #include <cstdint>
@@ -131,7 +134,7 @@ def run_case(binary, case):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source-root", type=Path, default=ROOT,
-                        help="checkout supplying src/ltshell.cpp and port/patches (default: this checkout)")
+                        help="checkout supplying src/ltshell.cpp and port/ce-src/ (default: this checkout)")
     parser.add_argument("--cxx", default=os.environ.get("CXX", "c++"), help="host C++ compiler command")
     args = parser.parse_args()
     parent = ROOT / "local-data/port/device-loss-tests"
@@ -142,21 +145,10 @@ def main():
     try:
         raw = (args.source_root / "src/ltshell.cpp").read_bytes()
         receipt["source_sha256"] = digest(raw)
+        receipt["overlays"] = ce_build.overlay_file_sha256(["ltshell.cpp"], root=args.source_root)
         (out / "original-ltshell.cpp").write_bytes(raw)
         target = out / "ltshell.cpp"
-        target.write_bytes(raw)
-        for patch in sorted((args.source_root / "port/patches").glob("*.patch")):
-            data = patch.read_bytes()
-            sections = [section for section in re.split(br"(?=^--- a/)", data, flags=re.MULTILINE)
-                        if section.startswith(b"--- a/ltshell.cpp\n+++ b/ltshell.cpp\n")]
-            if not sections:
-                continue
-            result = subprocess.run(["patch", "--batch", "--forward", "--fuzz=0", "-p1", "-d", str(out),
-                                     "-r", "-"], input=b"".join(sections), capture_output=True, timeout=10)
-            receipt["patches"].append({"name": patch.name, "sha256": digest(data), "exit": result.returncode,
-                                       "output": (result.stdout + result.stderr).decode(errors="replace")})
-            if result.returncode:
-                raise RuntimeError(f"{patch.name} did not apply cleanly")
+        target.write_text(ce_build.patched_text(["ltshell.cpp"], root=args.source_root)["ltshell.cpp"], encoding="latin-1")
         receipt["patched_sha256"] = digest(target.read_bytes())
         binaries = {}
         for variant, data in (("original", raw), ("patched", target.read_bytes())):

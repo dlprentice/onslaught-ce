@@ -108,7 +108,7 @@ void	CAnimal::HandleEvent(CEvent *event)
 	}
 }
 
-// STAND-IN (ids) for CAnimal::Move below: the yaw gap through a forced-inline helper whose thirteen named locals take
+// STAND-IN (compiler-ids) for CAnimal::Move below: the yaw gap through a forced-inline helper whose thirteen named locals take
 // inline-time symbol ids. Retail's dead identity matrix (Stuart's `FMatrix m(1, 0, 0, 0, 1, 0, 0, 0, 1)`, whose second
 // and third rows retail calls out of line at 00404352 and 00404364) frees its constructor's ten parameter ids just
 // before MakeRotationF. Retail's rotation locals rank cp/sp above cr/sr above cy/sy, which needs at least thirteen
@@ -141,7 +141,7 @@ static __forceinline float YawGap(float want, float yaw)
 // heading from v's slot for both angles; with the angle taken first (`(v - mPos).Azimuth()`) the heading stays in
 // registers (46/48 -> 16/18). Matched with Stuart's dead identity matrix after the angles, as in
 // CMCTentacle::UpdateBone: retail calls its second and third rows' constructor out of line at 00404352 and 00404364
-// (the first row and everything else expand), and with the labelled STAND-IN (ids) YawGap above, which supplies the
+// (the first row and everything else expand), and with the labelled STAND-IN (compiler-ids) YawGap above, which supplies the
 // inline-time symbol ids retail's rotation locals need after the identity frees its constructor's ten. Specimen:
 // BEA.exe.original.backup, SHA-256 74154bfae14ddc8ecb87a0766f5bc381c7b7f1ab334ed7a753040eda1e1e7750.
 void	CAnimal::Move()	// FUNCTION: 0x00404210
@@ -173,7 +173,7 @@ void	CAnimal::Move()	// FUNCTION: 0x00404210
 
 		FMatrix	m(1, 0, 0, 0, 1, 0, 0, 0, 1);
 
-		float	diff = YawGap(want_yaw, yaw);	// STAND-IN (ids), see YawGap
+		float	diff = YawGap(want_yaw, yaw);	// STAND-IN (compiler-ids), see YawGap
 		if (diff < 0.03f)
 			yaw = want_yaw;
 		else if (yaw < want_yaw)

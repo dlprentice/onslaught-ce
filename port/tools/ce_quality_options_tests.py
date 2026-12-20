@@ -17,6 +17,8 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 PORT = ROOT / "port"
+sys.path.insert(0, str(PORT))
+import build as ce_build  # noqa: E402
 sys.path.insert(0, str(PORT / "tools"))
 import public_d3dapp_tests
 
@@ -29,7 +31,7 @@ class QualityOptions(unittest.TestCase):
         cls.out = Path(tempfile.mkdtemp(prefix="native-menu-", dir=parent))
         cls.records = [{"kind": "inputs", "sha256": {
             str(path.relative_to(ROOT)): hashlib.sha256(path.read_bytes()).hexdigest()
-            for path in (PORT / "game/ce_quality_options.cpp", PORT / "patches/0211-ce-video-quality.patch",
+            for path in (PORT / "game/ce_quality_options.cpp", *ce_build.overlay_files_for_id("0211"),
                          PORT / "platform/common/ce.cpp", PORT / "platform/common/model_quality.cpp",
                          PORT / "platform/common/terrain_quality.cpp", PORT / "platform/common/aniso_quality.cpp",
                          PORT / "platform/common/reflection_quality.cpp",

@@ -618,7 +618,7 @@ struct Device;
 Device *gPadSlots[8];	// the game's pad devices, for hotplug (Rebind, below)
 void Rebind(Device *d);
 
-struct Device : public IDirectInputDevice8A
+struct Device final : public IDirectInputDevice8A
 {
 	LONG refs = 1;
 	Kind kind;
@@ -1420,7 +1420,7 @@ GUID PadGuid(SDL_JoystickID id)
 	return g;
 }
 
-struct Input : public IDirectInput8A
+struct Input final : public IDirectInput8A
 {
 	LONG refs = 1;
 

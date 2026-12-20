@@ -16,9 +16,12 @@ import re
 import resource
 import shutil
 import subprocess
+import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "port"))
+import build as ce_build  # noqa: E402
 
 
 def sha(path):
@@ -35,40 +38,42 @@ def main():
     out = Path(tempfile.mkdtemp(prefix="run-", dir=parent))
     source_dir = out / "production"
     source_dir.mkdir()
-    for name in ("PCMusicStream.cpp",):
-        shutil.copyfile(ROOT / "src" / name, source_dir / name)
-    patch = ROOT / "port/patches/0035-music-stream-virtual-pump.patch"
-    stream_patch = out / "stream.patch"
-    stream_patch.write_text(patch.read_text().split("--- a/PCMusic.cpp\n", 1)[0])
-    applied = subprocess.run(["patch", "--batch", "--fuzz=0", "-p1", "-i", str(stream_patch)],
-                             cwd=source_dir, capture_output=True, text=True, timeout=10)
-    if applied.returncode:
-        raise SystemExit(applied.stdout + applied.stderr)
     actual = source_dir / "PCMusicStream.cpp"
-    code = re.sub(r"^#include[^\n]*\n", "", actual.read_text(), flags=re.M)
+    logged_raw = ce_build.patched_text(["PCMusicStream.cpp"])["PCMusicStream.cpp"]
+    actual.write_text(logged_raw, encoding="latin-1")
+    logged = re.sub(r"^#include[^\n]*\n", "", logged_raw, flags=re.M)
+    stubs = (
+        "inline bool PortAudioStreamSnapshot(IDirectSoundBuffer *, unsigned long long *, unsigned long long *, unsigned *, unsigned *) { return false; }\n"
+        "inline unsigned long long PortAudioStreamNotifyMixed(IDirectSoundBuffer *) { return 0; }\n"
+        "inline void PortAudioPublishMusicHalf(void *dst, const void *src, DWORD n) { memcpy(dst, src, n); }\n"
+        "inline float PortCeMuseumMusicDuckScale() { return 1.0f; }\n"
+    )
+    logged = stubs + "bool PortAudioMediaRole(const void *, PortSessionCategory) { return false; }\n" + logged
+    fixed = (
+        "enum { PORT_SESSION_MUSIC = 0, PORT_COUNT_MUSIC_WAIT_FAILED = 0, PORT_COUNT_MUSIC_READ_FAILED = 0, "
+        "PORT_COUNT_MUSIC_REFILLS = 0, PORT_COUNT_MUSIC_SHORT_READS = 0, PORT_COUNT_MUSIC_STOPS = 0, "
+        "PORT_COUNT_MUSIC_STARTS = 0, PORT_COUNT_MUSIC_OPEN_FAILED = 0, PORT_COUNT_MUSIC_FORMAT_FAILED = 0, "
+        "PORT_OBS_MUSIC_ORDER_ANOMALIES = 0, PORT_OBS_MUSIC_LINES_DROPPED = 0, "
+        "PORT_OBS_MUSIC_RISK_REFILLS = 0, PORT_OBS_MUSIC_PAIR_REFILLS = 0, PORT_OBS_MUSIC_REFILL_US_MAX = 0, "
+        "PORT_OBS_MUSIC_NOTIFY_AGE_US_MAX = 0, PORT_OBS_MUSIC_VOICE_STARTS = 0, PORT_OBS_MUSIC_VOICES_MAX = 0 };\n"
+        "inline bool PortSessionEnabled() { return false; }\n"
+        "inline void PortSessionLog(int, bool, const char *, ...) {}\n"
+        "inline void PortSessionAsset(int, const char *, const char *, HRESULT = 0) {}\n"
+        "inline void PortSessionCount(int) {}\n"
+        "inline void PortSessionMediaActive(int, void *, bool) {}\n"
+        "inline void PortSessionObserve(int, unsigned long long = 1) {}\n"
+        "inline void PortSessionObserveMax(int, unsigned long long) {}\n"
+        "inline bool PortAudioMediaRole(const void *, int) { return false; }\n"
+    ) + stubs + re.sub(r"^#include[^\n]*\n", "", logged_raw, flags=re.M)
+    old_adm = "\tsCeStreamAdmission = PortCeLayer();"
     typo = "ResetEvent((HANDLE)PlayMusicStream);"
-    if code.count(typo) != 1:
-        raise SystemExit("expected exactly one production stop typo")
-    correction = ROOT / "port/patches/0058-ce-music-stream-stop.patch"
-    applied = subprocess.run(["patch", "--batch", "--fuzz=0", "-p1", "-i", str(correction)],
-                             cwd=source_dir, capture_output=True, text=True, timeout=10)
-    if applied.returncode:
-        raise SystemExit(applied.stdout + applied.stderr)
-    fixed = re.sub(r"^#include[^\n]*\n", "", actual.read_text(), flags=re.M)
-    variants = {"released": (code, True, False), "event-only": (code.replace(typo, "ResetEvent(sPlayEvent);"), True, False),
-                "fixed-ce": (fixed, True, True), "fixed-faithful": (fixed, True, False), "fixed-private": (fixed, False, False)}
-    diagnostics = ROOT / "port/patches/0061-session-diagnostics.patch"
-    sections = [part for part in re.split(r"(?=^--- a/)", diagnostics.read_text(), flags=re.M)
-                if part.startswith("--- a/PCMusicStream.cpp\n+++ b/PCMusicStream.cpp\n")]
-    if len(sections) != 1:
-        raise SystemExit("expected one complete diagnostics section for the music worker")
-    applied = subprocess.run(["patch", "--batch", "--fuzz=0", "-p1", "-d", str(source_dir), "-r", "-"],
-                             input=sections[0], capture_output=True, text=True, timeout=10)
-    if applied.returncode:
-        raise SystemExit(applied.stdout + applied.stderr)
-    logged = re.sub(r"^#include[^\n]*\n", "", actual.read_text(), flags=re.M)
-    variants.update({"diagnostic-ce": (logged, True, True), "diagnostic-faithful": (logged, True, False),
-                     "diagnostic-private": (logged, False, False)})
+    assert fixed.count(old_adm) == 1 and fixed.count(typo) == 1
+    released = fixed.replace(old_adm, "\tsCeStreamAdmission = false;", 1)
+    event_only = released.replace(typo, "ResetEvent(sPlayEvent);", 1)
+    variants = {"released": (released, True, False), "event-only": (event_only, True, False),
+                "fixed-ce": (fixed, True, True), "fixed-faithful": (fixed, True, False), "fixed-private": (fixed, False, False),
+                "diagnostic-ce": (logged, True, True), "diagnostic-faithful": (logged, True, False),
+                "diagnostic-private": (logged, False, False)}
     (out / "SDL3").mkdir()
     (out / "SDL3/SDL.h").write_text("#include <cstdint>\nuint64_t SDL_GetTicks();\n")
     clock = out / "log-clock.cpp"
@@ -82,10 +87,9 @@ def main():
     ce_end = ce_source.index("\n}\n", ce_start) + 3
     admission = out / "ce-admission.inc"
     admission.write_text(ce_source[ce_start:ce_end])
-    receipt = {"source_sha256": sha(ROOT / "src/PCMusicStream.cpp"), "patch_sha256": sha(patch),
-               "corrected_sha256": sha(actual), "correction_sha256": sha(correction),
+    receipt = {"source_sha256": sha(ROOT / "src/PCMusicStream.cpp"), "overlay_sha256": ce_build.overlay_file_sha256(["PCMusicStream.cpp"]),
+               "corrected_sha256": sha(actual),
                "driver_sha256": sha(ROOT / "port/tools/tests/music_stream_stop_driver.cpp"),
-               "diagnostics_patch_sha256": sha(diagnostics),
                "ce_source_sha256": sha(ce_path), "ce_admission_sha256": sha(admission),
                "compiler": subprocess.run([args.compiler, "--version"], capture_output=True, text=True, check=True).stdout,
                "cases": [], "commands": []}

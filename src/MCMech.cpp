@@ -213,7 +213,7 @@ void CMCMech::SetMechParameters(float a, float b, float c, float d, float e, flo
 static inline SINT NumParts(CMesh *mesh) { return mesh->mNumParts; }
 
 //******************************************************************************************
-// STAND-IN: MCMech is absent from Stuart's released source. These CPP-local copies of the
+// STAND-IN (inline-budget): MCMech is absent from Stuart's released source. These CPP-local copies of the
 // existing inverse and matrix/vector operations, and their parentheses, reproduce the compiled
 // retail operation; their original owners and spelling remain unknown. No arithmetic association,
 // precision, callback, allocation metadata or runtime effect is added or changed.
@@ -469,7 +469,7 @@ void CMCMech::Init(CMesh *mesh)	// FUNCTION: 0x00498c40
 float CMCMech::GetFootHeight(FVector *pos, SINT leg, BOOL no_trace)	// FUNCTION: 0x00499bc0
 {
 	float	ground = MAP.Collide(*pos);
-	if ((Unknown14()) && (!no_trace))
+	if ((TraceGroundUnderFoot()) && (!no_trace))
 	{
 		FVector	ends[2];			// from 2 above the foot to 10 below; one array, so neither end shares the report's slot
 		ends[1] = *pos;
@@ -516,9 +516,9 @@ void CMCMech::AddMovement(const FVector &movement)	// FUNCTION: 0x00499d60
 // length reaches its foot; a foot lies along the ground; a toe bends down to it; the turret turns.
 // The Footbase part is found into a local before its transform is read (retail calls GetEmitterSubpart before it
 // pushes GetWorldTransforms's arguments, 0049a279, 0049a805), and the stepping count tests the neighbour's counter as a
-// member before reading it into c (retail compares the counter it read before Unknown13 and tests c again after
+// member before reading it into c (retail compares the counter it read before GetStepPhaseLimit and tests c again after
 // n++, 0049aab3..0049aaea).
-// STAND-IN (spelling): the literal Roll row. Retail constructs (0, 1, 0) into a temporary and then stores all four words;
+// STAND-IN (operand-order): the literal Roll row. Retail constructs (0, 1, 0) into a temporary and then stores all four words;
 // this writer does exactly that constructor and result transfer: no other operation and no Pad initialisation.
 static inline void PublishMechRollMiddle(FVector &destination)
 {
@@ -537,7 +537,7 @@ static inline void MakeMechRollRows(FMatrix &matrix, float roll)
     PublishMechRollTrailing(matrix.Row[2], roll);
 }
 
-// STAND-IN: original declaring type and constructor spelling are unknown.
+// STAND-IN (operand-order): original declaring type and constructor spelling are unknown.
 // One existing FVector base, no extra state, Pad untouched.
 class FMechXYZRow : public FVector
 {
@@ -551,7 +551,7 @@ public:
     }
 };
 
-// STAND-IN (spelling, no code): a non-allocating placement array new[] for the three animation-orientation rows. The base
+// STAND-IN (operand-order): a non-allocating placement array new[] for the three animation-orientation rows. The base
 // class already default-initialises those rows; the placement initialisation below is disabled so that it emits no work
 // and only retail's one initialiser remains.
 inline void *operator new[](size_t, void *storage) { return storage; }
@@ -562,7 +562,7 @@ inline void *operator new[](size_t size, EMemoryType type, char *file, UINT line
     return MEM_MANAGER.Alloc(size, type, file, line);
 }
 
-// STAND-IN (spelling): a matrix with no state of its own that constructs and queries its own base. Original declaring type
+// STAND-IN (operand-order): a matrix with no state of its own that constructs and queries its own base. Original declaring type
 // unknown; nothing is assumed about copying or eliding the returned object.
 class FMechAnimationOrientation : public FMatrix
 {
@@ -573,7 +573,7 @@ public:
     {
 // The project new(type) macro tags allocating calls. This is ordinary placement.
 #undef new
-        // STAND-IN (spelling, no code): a disabled repeated row initialisation; original source unknown.
+        // STAND-IN (operand-order): a disabled repeated row initialisation; original source unknown.
         if (0) new (Row) FVector[3];
 #define new(type) new(type, __FILE__, __LINE__)
         part->GetWorldTransforms(f1, f2, fraction, thingField, this,
@@ -616,7 +616,7 @@ static inline void PublishMechBlendPosition(FVector &output, const FVector &anim
     output = blendedPosition;
 }
 
-// STAND-IN (product rank keys): maths.h's FMatrix::operator* written out, with three (double) conversions:
+// STAND-IN (operand-order): maths.h's FMatrix::operator* written out, with three (double) conversions:
 // Row[0].X converts left.Row[0].X (its roll-row product first), Row[1].Z converts its Y and Z rows' left factors (the
 // roll-row temporary's product last), and Row[2].Z converts all three and is written Y, Z, X (retail's Y + X first,
 // 0049a626, once the pitch product reads its last row through a pointer). Conversion temporaries move only the products' rank keys; the
@@ -649,7 +649,7 @@ public:
     DWORD mStart;
 };
 
-// STAND-IN (ids, scheduling): the three toe position adds, in retail's operand order; original owner unknown. The Y and Z
+// STAND-IN (compiler-ids): the three toe position adds, in retail's operand order; original owner unknown. The Y and Z
 // adds are bracketed whole: their nodes leave the operand chains (0049b46c). Y's (fpos.Y) operand bracket is gone: one CSE
 // value fewer, which brings the value ids after the foot height's two (UpdateBone) back to a multiple of four (0049acc7).
 // No intermediate or Pad store; the XYZ publication order is kept.
@@ -660,7 +660,7 @@ static inline void AccumulateMechToePosition(FVector &tip, const FVector &fpos)
     tip.Z = (fpos.Z + tip.Z);
 }
 
-// STAND-IN (spelling, no code): the toe point product, with one bracketed inner sum and one bracketed whole product per row,
+// STAND-IN (operand-order): the toe point product, with one bracketed inner sum and one bracketed whole product per row,
 // which keeps retail's measured operation tree. Same FVector output and no intermediate stores; original owner unknown.
 static inline FVector MechToePointProduct(const FMatrix &matrix, const FVector &point)
 {
@@ -670,7 +670,7 @@ static inline FVector MechToePointProduct(const FMatrix &matrix, const FVector &
 		(matrix.Row[2].X * point.X + matrix.Row[2].Y * point.Y) + (matrix.Row[2].Z) * point.Z);
 }
 
-// STAND-IN (spelling, no code): the hierarchy point product, with bracket groups that keep retail's measured operation tree.
+// STAND-IN (operand-order): the hierarchy point product, with bracket groups that keep retail's measured operation tree.
 // Same FVector output and no intermediate stores; original owner unknown. MechHierarchyOrientationX only reads
 // orientation.Row[0].X through a function; it has no identity in the original source.
 static inline float MechHierarchyOrientationX(const FMatrix &orientation)
@@ -699,7 +699,7 @@ static inline void PublishMechTurretOrientation(FMatrix &out, const FMatrix &uni
     out = unitOri * r;
 }
 
-// STAND-IN (spelling): the body's up column: only the three products for X, Y and Z are published; scaledBodyUp's Pad stays
+// STAND-IN (operand-order): the body's up column: only the three products for X, Y and Z are published; scaledBodyUp's Pad stays
 // untouched for the whole-vector copy that follows. Original owner unknown.
 static inline FVector PublishMechBodyUp(const FMatrix &r)
 {
@@ -710,7 +710,7 @@ static inline FVector PublishMechBodyUp(const FMatrix &r)
 
 // The leg's up column: only the three float products are published and the Pad stays untouched. Original helper owner
 // unknown.
-// STAND-IN (named locals): x, y, z hold the consumed products. Each named float adds a no-code node to the leg tail's
+// STAND-IN (operand-order): x, y, z hold the consumed products. Each named float adds a no-code node to the leg tail's
 // 81-node scheduling region, so the region ends before the matrix copy's last row as retail's does (0049adfb..0049ae1c);
 // no natural spelling adds nodes without inline cost. Original spelling unknown.
 static inline void PublishMechLegUp(FVector &up, const FMatrix &body)
@@ -723,7 +723,7 @@ static inline void PublishMechLegUp(FVector &up, const FMatrix &body)
 	up.Z = z;
 }
 
-// STAND-IN (spelling): MakeFromDirection's operations copied in place; the required copy of up (XYZ and Pad) follows the
+// STAND-IN (operand-order): MakeFromDirection's operations copied in place; the required copy of up (XYZ and Pad) follows the
 // construction of back. Original owner unknown.
 static inline void MakeMechLegFromDirection(FMatrix &matrix, const FVector &direction, const FVector &inputUp)
 {
@@ -739,7 +739,7 @@ static inline void MakeMechLegFromDirection(FMatrix &matrix, const FVector &dire
 		matrix.Row[2].X = side.Z;	matrix.Row[2].Y = top.Z;	matrix.Row[2].Z = back.Z;
 	}
 
-// STAND-IN (spelling): the no-hierarchy key copy and the matrix product after it, nothing else. Original helper owner
+// STAND-IN (operand-order): the no-hierarchy key copy and the matrix product after it, nothing else. Original helper owner
 // unknown; no extra tests, outputs or forced inlining.
 static inline void PublishMechNoHierarchyKeyOrientation(FMatrix &out, const FMatrix &m, CMeshPart *part, UBYTE key)
 {
@@ -747,7 +747,7 @@ static inline void PublishMechNoHierarchyKeyOrientation(FMatrix &out, const FMat
 	out = m * out;
 }
 
-// STAND-IN (spelling): retail copies all three scalar arguments before the norm, in Z, Y, X order, while X remains the
+// STAND-IN (operand-order): retail copies all three scalar arguments before the norm, in Z, Y, X order, while X remains the
 // first vector field. A reference copy folds away, and reversing the fields adds another reload of the original X. This
 // scalar snapshot keeps those component roles with no extra fields, Pad operation, arithmetic or register directive.
 // Original owner unknown.
@@ -761,14 +761,14 @@ struct MechNormSnapshot : public FVector
     }
 };
 typedef char MechNormSnapshotSize[(sizeof(MechNormSnapshot)==sizeof(FVector))?1:-1];
-// STAND-IN (product rank keys): the first-leg matrix product. Each inner sum and its whole product have one bracket group,
+// STAND-IN (operand-order): the first-leg matrix product. Each inner sum and its whole product have one bracket group,
 // which keeps the measured operation tree through C2's ranking; no partial result stores or extra products. Original
 // source unknown.
-// STAND-IN (product rank keys): Row[2].X converts inverse.Row[2].Y, and Row[2].Y converts inverse.Row[2].Z, to double.
+// STAND-IN (operand-order): Row[2].X converts inverse.Row[2].Y, and Row[2].Y converts inverse.Row[2].Z, to double.
 // Each conversion temporary ranks its product first (retail's Y, X, Z order in Row[2].X; Z first in Row[2].Y) without
 // the scheduler node a bracket costs (0049ae7f, 0049aeac); x87 computes in register precision either way, so the
 // instructions are unchanged. No natural spelling gives these orders: the keys come from the _ori parameter's symbol id.
-// STAND-IN (scheduling regions): Row[2].Z, the first value computed, carries four nested
+// STAND-IN (scheduling): Row[2].Z, the first value computed, carries four nested
 // whole-value brackets: four no-code x87 nodes that move the leg products' 81-node scheduling region cuts, so the
 // push for Row[1].Y's argument fills the multiply gap before its first faddp as retail's (0049af14). Same products
 // and associations; the original source of these nodes is unknown.
@@ -786,10 +786,10 @@ static inline FMatrix ProductMechFirstLeg(const FMatrix &inverse, const FMatrix 
 		        ((((inverse.Row[2].X * orientation.Row[0].Z + inverse.Row[2].Z * orientation.Row[2].Z + inverse.Row[2].Y * orientation.Row[1].Z))))));
 }
 
-// STAND-IN (scheduling regions): Row[1].Y carries five nested whole-value brackets (no-code x87
+// STAND-IN (scheduling): Row[1].Y carries five nested whole-value brackets (no-code x87
 // nodes). With the first leg's four they put the following region's cut where retail's is: the row's lea ecx then
 // issues before its first faddp (0049b10f). Same products and associations; original source unknown.
-// STAND-IN (spelling): the second-leg matrix product, with its rows built through FMechXYZRow (the 00401ec0 alias).
+// STAND-IN (operand-order): the second-leg matrix product, with its rows built through FMechXYZRow (the 00401ec0 alias).
 // Original helper owner unknown.
 static inline FMatrix ProductMechSecondLeg(const FMatrix &left, const FMatrix &right)
 {
@@ -805,7 +805,7 @@ static inline FMatrix ProductMechSecondLeg(const FMatrix &left, const FMatrix &r
 							   ((left.Row[2].X * right.Row[0].Z) + left.Row[2].Z * right.Row[2].Z) + left.Row[2].Y * right.Row[1].Z));
 }
 
-// STAND-IN (spelling): the leg length: the norm with the X square held in a local. Reconstructed owner.
+// STAND-IN (operand-order): the leg length: the norm with the X square held in a local. Reconstructed owner.
 static inline float MechLegLength(const FVector &working, const FVector &original)
 {
     float squaredX = working.X * original.X;
@@ -841,7 +841,7 @@ static inline float MechLegLength(const FVector &working, const FVector &origina
 // slack (a separate dead-escape statement costs 28), so any stand-in may add at most 13 own-size units.
 void CMCMech::UpdateBone(FVector *pos, FMatrix *ori, CMeshPart *part, SINT *leg, SINT *frame, float dt, SINT flags)	// FUNCTION: 0x00499e30
 {
-	// STAND-IN (spelling): a reference to the part's mesh pointer, taken before the profiler object is built; every use
+	// STAND-IN (operand-order): a reference to the part's mesh pointer, taken before the profiler object is built; every use
 	// still reloads it. A plain pointer copy is 6382 bytes off. Original source spelling unknown.
 	CMesh *&mesh = part->mBaseMesh;
 	CMechEntryProfile __profile(PROFILE_MechUpdateBone);
@@ -867,7 +867,7 @@ void CMCMech::UpdateBone(FVector *pos, FMatrix *ori, CMeshPart *part, SINT *leg,
 		float	lift = 0;
 		FVector foot;
         const FVector &point = part->mHFramePositions[key];
-        // STAND-IN (spelling): the body's ground projection. Retail's code at 00499fa4..0049a02e (pristine
+        // STAND-IN (operand-order): the body's ground projection. Retail's code at 00499fa4..0049a02e (pristine
         // BEA.exe.original.backup, SHA-256 74154bfae14ddc8ecb87a0766f5bc381c7b7f1ab334ed7a753040eda1e1e7750) groups each row
         // as (Z*pz + Y*py) + X*px, keeps X wide while Y and Z round to float, then adds the position and stores the foot
         // as three floats. This spelling reproduces all 34 floating-point instructions in VC6; the reference to the key
@@ -882,13 +882,13 @@ void CMCMech::UpdateBone(FVector *pos, FMatrix *ori, CMeshPart *part, SINT *leg,
         foot.Y = pos->Y + projected.Y;
         foot.Z = pos->Z + projected.Z;
 		FVector	up;
-		if (Unknown10())
+		if (AlignToGroundNormal())
 			up = MAP.Normal(foot);
 		else
 		{
 			float	yaw = ((CUnit *)thing)->GetCurrentOrientation().mYaw;
-			float	pitch = Unknown11();
-			float	roll = Unknown12();
+			float	pitch = GetBodyPitch();
+			float	roll = GetBodyRoll();
 			FMatrix	r(yaw, pitch, roll);
 			FVector scaledBodyUp = PublishMechBodyUp(r);
 
@@ -948,7 +948,7 @@ void CMCMech::UpdateBone(FVector *pos, FMatrix *ori, CMeshPart *part, SINT *leg,
 		FVector	d = foot - mLegTarget[*leg - 1];
 		mLegTarget[*leg - 1] = foot;
 		FVector	p = base;
-		// STAND-IN (CSE value ids, 2026-10-13): two bracket groups around the foot height add two CSE values before
+		// STAND-IN (compiler-ids): two bracket groups around the foot height add two CSE values before
 		// `mLegB[*leg - 1] = 0;` first sees *leg*4 and this+0x1c. The lift store's IND then outranks the index, so its
 		// address operands are in retail's order (0049a9e8). The original source of these values is unknown.
 		p.Z = ((GetFootHeight(&base, *leg, flags)));
@@ -992,7 +992,7 @@ void CMCMech::UpdateBone(FVector *pos, FMatrix *ori, CMeshPart *part, SINT *leg,
 				bool	ok = true;
 				for (SINT j = 0; j < mNumLegs; j++)
 				{
-					if ((mLegC[j]) && (mLegC[j] <= Unknown13()))
+					if ((mLegC[j]) && (mLegC[j] <= GetStepPhaseLimit()))
 						n++;
 					SINT	c = mLegC[j];
 					if (((c == 0) || (c > 90)) && (j != *leg - 1))
@@ -1019,7 +1019,7 @@ void CMCMech::UpdateBone(FVector *pos, FMatrix *ori, CMeshPart *part, SINT *leg,
 		mLegPos[*leg - 1].Z = GetFootHeight(&q, *leg, flags);
 		FVector	r = mLegPos[*leg - 1];
 		r.Z += mLegB[*leg - 1];
-		const FVector &diff = foot - r;	// STAND-IN (spelling): a value copy is 30 bytes off
+		const FVector &diff = foot - r;	// STAND-IN (operand-order): a value copy is 30 bytes off
 		if ((!mLegA[*leg - 1]) && (mLegB[*leg - 1] > -0.01f))
 		{
 			mUnknownD0 = 1;
@@ -1069,7 +1069,7 @@ void CMCMech::UpdateBone(FVector *pos, FMatrix *ori, CMeshPart *part, SINT *leg,
 			if (idx < mNumLegs * mNumToes)
 			{
 				CMeshPart	*foot = stop->mParent->mParent;
-				// STAND-IN (dead escape): foot's address taken in unreachable code keeps foot an
+				// STAND-IN (frame-layout): foot's address taken in unreachable code keeps foot an
 				// address-taken local, so the scheduler keeps the tip copy's Pad store ahead of the foot reload and
 				// foot->mPartNumber load as retail (0049b3a9). Consumed value; no code. Original source unknown.
 				if (0) ToWCHAR((char *)&foot);
@@ -1110,7 +1110,7 @@ void CMCMech::UpdateBone(FVector *pos, FMatrix *ori, CMeshPart *part, SINT *leg,
 	{
 		// the turret turns to the unit's aim
 		rotated = true;
-		// STAND-IN (spelling): a reference to the unit's yaw field comes first and the basis owner second; the yaw is loaded only
+		// STAND-IN (operand-order): a reference to the unit's yaw field comes first and the basis owner second; the yaw is loaded only
 		// at the rotation argument (reading the member there is 1450 bytes off).
 		const float &yaw = ((CUnit *)thing)->mUnknownE0;
 		CUnit *orientationOwner = (CUnit *)thing;

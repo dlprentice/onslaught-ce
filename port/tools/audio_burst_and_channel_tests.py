@@ -38,30 +38,11 @@ def extract_function(text: str, signature_substr: str) -> str:
 
 
 def apply_patches_for_file(src_rel: str, workdir: Path) -> str:
+    rel = Path(src_rel).relative_to("src").as_posix() if src_rel.startswith("src/") else Path(src_rel).name
+    text = build.patched_text([rel])[rel]
     target = workdir / Path(src_rel).name
-    targets = [build.MIRROR_ROOT / f.relative_to(ROOT) for f in build.tracked_sources()]
-    idx = build.CaseIndex(targets)
-    raw = (ROOT / src_rel).read_bytes().decode("latin1").replace("\r\n", "\n")
-    norm = build.normalise(raw, build.MIRROR / Path(src_rel).name, idx, [build.MIRROR])
-    target.write_text(norm, encoding="latin1")
-    fname = Path(src_rel).name
-    for patch in sorted((ROOT / "port/patches").glob("*.patch")):
-        ptext = patch.read_bytes().decode("latin1").replace("\r\n", "\n")
-        if f"--- a/{fname}\n" not in ptext:
-            continue
-        out_chunks = []
-        keep = False
-        for line in ptext.splitlines(True):
-            if line.startswith("--- a/"):
-                keep = (line == f"--- a/{fname}\n")
-            if keep:
-                out_chunks.append(line)
-        single = workdir / (patch.stem + ".patch")
-        single.write_text("".join(out_chunks), encoding="latin1")
-        r = subprocess.run(["patch", "-p1", "--fuzz=0", "-s", "-i", str(single)], cwd=workdir, capture_output=True, text=True)
-        if r.returncode != 0:
-            raise RuntimeError(f"patch {patch.name} failed on {fname}: {r.stdout}{r.stderr}")
-    return target.read_text(encoding="latin1")
+    target.write_text(text, encoding="latin1")
+    return text
 
 
 CHANNEL_DRIVER_TEMPLATE = r"""// SPDX-License-Identifier: GPL-3.0-only
