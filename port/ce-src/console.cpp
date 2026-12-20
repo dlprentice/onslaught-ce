@@ -1,8 +1,3 @@
-#ifndef BEA_SEALED /* ce: 0082 */
-#ifndef CE_NETWORK_OFF
-#include "ce_network_boot.h"
-#endif
-#endif /* ce */
 // console.cpp: the in-game console, its commands, variables, key bindings, debug menus, status lines and the
 // loading screen. Not in Stuart's release: reconstructed from retail (004294b0..0042d150).
 
@@ -545,11 +540,6 @@ CConsoleCommand *CConsole::FindCommand(char *name)
 // FUNCTION: 0x0042a7b0
 void CConsole::SetVariable(char *name, char *value)
 {
-#ifndef BEA_SEALED /* ce: 0082 */
-#ifndef CE_NETWORK_OFF
-	if (!CE_CompatibilityConsoleOperation(CE_COMPAT_CONSOLE_SET_VARIABLE, name, strlen(name), NULL, 0)) return;
-#endif
-#endif /* ce */
 	char *postfix;
 	char *dot = strchr(name, '.');
 	if (dot)
@@ -675,11 +665,6 @@ void CConsole::SetVariable(char *name, char *value)
 // FUNCTION: 0x0042ad30
 void CConsole::Exec(char *filename)
 {
-#ifndef BEA_SEALED /* ce: 0082 */
-#ifndef CE_NETWORK_OFF
-	if (!CE_CompatibilityConsoleOperation(CE_COMPAT_CONSOLE_SCRIPT, filename, strlen(filename), NULL, 0)) return;
-#endif
-#endif /* ce */
 	Print("Executing script %s\n", filename);
 
 	CDXMemBuffer	file;
@@ -1032,11 +1017,6 @@ void CConsole::Print(char *fmt, ...)
 // FUNCTION: 0x0042b9c0
 void CConsole::ExecuteCommand(char *line)
 {
-#ifndef BEA_SEALED /* ce: 0082 */
-#ifndef CE_NETWORK_OFF
-	if (!CE_CompatibilityConsoleOperation(CE_COMPAT_CONSOLE_EXECUTE, line, strlen(line), NULL, 0)) return;
-#endif
-#endif /* ce */
 	char	cmd[256];
 
 	if (strlen(line) < 1)
@@ -1563,6 +1543,15 @@ void CConsole::RenderLoadingScreen(BOOL a, char mode)
 
 		PLATFORM.EndScene();
 		PLATFORM.Flip(FALSE);
+#ifndef BEA_SEALED /* ce: 0451 */
+#ifdef CE_VERSION
+		// Give loading 50 ms of work after a slow Present. Otherwise every sample
+		// can trigger another frame. Keep the original timing for replay and lockstep.
+		extern bool PortCeSimulationAllowed();
+		if (PortCeLayer() && PortCeSimulationAllowed())
+			mLastLoadingRender = PLATFORM.GetSysTimeFloat();
+#endif
+#endif /* ce */
 		LT.SRS(D3DRS_ZENABLE, TRUE);
 		LT.SRS(D3DRS_ALPHATESTENABLE, TRUE);
 		LT.SetModulate(0);

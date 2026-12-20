@@ -311,12 +311,6 @@ static inline DWORD GetPartDebugColour(IRenderableThing *thing, bool collision)
 	return colour;
 }
 
-#ifndef BEA_SEALED /* ce: 0356 */
-#ifdef CE_VERSION
-extern "C" int PortCePlayUnitSkipsMeshPart(const void *thing, const char *partName) __attribute__((weak));
-#endif
-
-#endif /* ce */
 // One part at a pose. An effect emitter (type 5) moves its particle effect; the invisible types (2, 4 and 5) are drawn
 // only as debug cuboids; a collision stand-in (type 6) draws its collision part.
 // FUNCTION: 0x004b6350 ?RenderPart@CMeshRenderer@@SAXPAVFVector@@PAVFMatrix@@PAVCMeshPart@@PAVIRenderableThing@@PAVCRenderThing@@HH@Z
@@ -331,12 +325,6 @@ void CMeshRenderer::RenderPart(FVector *pos, FMatrix *ori, CMeshPart *part, IRen
 		if ((part->mNumHFrames > 1) || (part->mNumAFrames > 1))
 			return;
 	}
-#ifndef BEA_SEALED /* ce: 0356 */
-#ifdef CE_VERSION
-	if (PortCePlayUnitSkipsMeshPart && PortCePlayUnitSkipsMeshPart(thing, part->mName))
-		return;
-#endif
-#endif /* ce */
 
 	if (part->mPartType == 5)
 	{

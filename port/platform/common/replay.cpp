@@ -115,10 +115,6 @@ size_t gCount, gNext;
 FILE *gProbes;
 unsigned gEvery = 50, gMax;
 bool gActive, gInit, gObjects;
-#ifndef CE_NETWORK_OFF
-bool gPacingObserved;
-long gReplaySleepUs;
-#endif
 long gMouseX, gMouseY, gMouseZ;
 int gButtons;
 // R lines (the original game's public replay harness writes them, its BEA_TAPE_OUT): one per DirectInput mouse read in
@@ -771,10 +767,6 @@ static bool gCheatStarted;	// the game has been playing
 static char *gCheatBe;		// the battle engine the maxima belong to
 static float gCheatMax[8];	// the six slots' ammunition, then health and energy
 static void CheatAtExit();
-#ifndef CE_NETWORK_OFF
-extern "C" int CE_BootRequested(void);
-extern "C" int CE_LockstepRequested(void);
-#endif
 
 static void CheatCheck()
 {
@@ -798,15 +790,6 @@ static void CheatCheck()
 
 static void Cheat()
 {
-#ifndef CE_NETWORK_OFF
-	if (CE_BootRequested() || CE_LockstepRequested())
-	{
-		gCheat = false;
-		fprintf(stderr, PORT_LOG_PREFIX "replay: BEA_PORT_REPLAY_CHEAT turned off: a network session was requested\n");
-		fflush(stderr);
-		return;
-	}
-#endif
 	if (!gCheatStarted && At<int>(GAME, 0x28) == 3)
 		gCheatStarted = true;
 	char *player = gCheatStarted ? At<char *>(GAME, 0x2a4) : NULL;
@@ -861,16 +844,7 @@ void PortReplayFrame(unsigned frame, HWND window)
 {
 	if (!gInit)
 		Init();
-#ifdef CE_NETWORK_OFF
 	static long sleepUs = getenv("BEA_PORT_REPLAY_SLEEP_US") ? atol(getenv("BEA_PORT_REPLAY_SLEEP_US")) : 0;
-#else
-	if (!gPacingObserved)
-	{
-		gReplaySleepUs = getenv("BEA_PORT_REPLAY_SLEEP_US") ? atol(getenv("BEA_PORT_REPLAY_SLEEP_US")) : 0;
-		gPacingObserved = true;
-	}
-	const long sleepUs = gReplaySleepUs;
-#endif
 	if (sleepUs > 0)
 		SDL_DelayNS((Uint64)sleepUs * 1000);	// a test switch: the main thread sleeps at each Present, as record mode's pacing does
 	if (gRecording)
@@ -1077,16 +1051,3 @@ void PortRecordButton(int bit, bool down)
 
 // window.cpp uses this before consuming a deferred SDL event or clearing a synthetic held-key lifetime.
 bool PortRecordInputSpace(unsigned slots) { return RecordSpace(slots); }
-
-#ifndef CE_NETWORK_OFF
-// Pure actual-owner status. A genuine Present must have observed the pacing option too.
-// Do not call Init or a consuming input API to manufacture a known-idle admission result.
-extern "C" int CE_NetAutomationIdle(void)
-{
-	if (!gInit || !gPacingObserved) return -1;
-	return !gActive && !gRecording && !gProbes && !gPilot && !gTapeCursor &&
-		!gRecord && !gRecordFailed && !gRecordStageOwned && !gPendingCount &&
-		!gEvents && !gCount && !gObjects && !gMax && gReplaySleepUs <= 0 ? 1 : 0;
-}
-
-#endif

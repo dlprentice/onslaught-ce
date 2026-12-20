@@ -24,12 +24,6 @@
 
 #include "CollisionSeekingInfantryBloke.h"
 
-#ifndef BEA_SEALED /* ce: 0402 */
-#ifdef CE_VERSION
-extern "C" bool PortCePlayUnitOwnsInfantry(const CUnit *u) __attribute__((weak));
-#endif
-
-#endif /* ce */
 // FUNCTION: 0x00488ac0 init:ZERO_FVECTOR
 // FUNCTION: 0x00488ae0 init:ID_FMATRIX
 
@@ -183,16 +177,7 @@ void CInfantryUnit::Move()	// FUNCTION: 0x004892c0
 	SUPERTYPE::Move();
 
 	// it runs the way it faces
-#ifndef BEA_SEALED /* ce: 0402 */
-#ifdef CE_VERSION
-	const BOOL cePlayerFoot = (PortCePlayUnitOwnsInfantry && PortCePlayUnitOwnsInfantry(this)) ? TRUE : FALSE;
-	if ((mUnknown110) && (!(mFlags & TF_DYING)) && (!cePlayerFoot))
-#else
 	if ((mUnknown110) && (!(mFlags & TF_DYING)))
-#endif
-#else
-	if ((mUnknown110) && (!(mFlags & TF_DYING)))
-#endif /* ce */
 	{
 		float	speed = mVelocity.MagnitudeXY();
 		FVector	v;

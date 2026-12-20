@@ -1,9 +1,6 @@
 // SpawnerThng.cpp: the CSpawnerThing actor and CSpawner monitor, reconstructed from the pristine PC build.
 #include "common.h"
 #include "SpawnerThng.h"
-#ifndef BEA_SEALED /* ce: 0270 */
-#include "ce_cmdproduction.h"
-#endif /* ce */
 #include "squad.h"
 #include "eventmanager.h"
 #include "WorldMeshList.h"
@@ -282,9 +279,6 @@ static inline CSquad *SpawnSquadByUnitName(char *name)
 // The by-name squad factory preserves both called lookup iterators; the existing reader reloads remain.
 BOOL CSpawner::DoSpawn()	// FUNCTION: 0x004e3c60
 {
-#ifndef BEA_SEALED /* ce: 0270 */
-	if (!CeFactoryMayStart(this)) return FALSE;
-#endif /* ce */
 	if ((!mEnabled) || (mUnknown3EC) || (!(EVENT_MANAGER.GetTime() > mUnknown3E0)) || (Unknown4e4430()) ||
 		(mUnitIndex == -1) || (!mData))
 		return FALSE;
@@ -409,18 +403,11 @@ placed:
 			if (mInit.mAttachScriptsToUnits)
 				strcpy(init.mScript, mInit.mSpawnScript);
 			thing->Init(&init);
-#ifndef BEA_SEALED /* ce: 0270 */
-			CeFactoryProduced(this, thing);
-#endif /* ce */
 			((CUnit *)thing)->SetStateTimer(mData->mSeekDelay);
 			if (mSquad.ToRead())
 				mSquad->Unknown67((CUnit *)thing, 0, 0);
 			mUnknown0C++;
-#ifndef BEA_SEALED /* ce: 0270 */
-			if (mUnknown0C >= mData->mSquadSize || CeFactorySingleBatch(this))
-#else
 			if (mUnknown0C >= mData->mSquadSize)
-#endif /* ce */
 			{
 				if (mSquad.ToRead())
 					SetSquadAssemblyState(mSquad.ToRead(), FALSE);

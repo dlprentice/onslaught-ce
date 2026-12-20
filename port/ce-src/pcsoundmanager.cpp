@@ -20,7 +20,6 @@
 #ifndef BEA_SEALED /* ce: 0381 0397 */
 #ifdef CE_VERSION
 #include	"binkapi.h"
-extern "C" void PortCeSoundBeforeReinit(void) __attribute__((weak));
 extern "C" void PortCeFrontEndVideoBeforeSoundReinit(void) __attribute__((weak));
 extern "C" void PortCeFrontEndVideoAfterSoundReinit(void) __attribute__((weak));
 extern "C" int PortCeRecordFeaturesAllowed(void) __attribute__((weak));
@@ -1088,10 +1087,6 @@ void CPCSoundManager::Reinitialise()	// FUNCTION: 0x00517f10
 	if (PortCeFrontEndVideoBeforeSoundReinit)
 	{
 		PortCeFrontEndVideoBeforeSoundReinit();
-	}
-	if (PortCeSoundBeforeReinit)
-	{
-		PortCeSoundBeforeReinit();
 	}
 	SOUND.Reset();
 #endif

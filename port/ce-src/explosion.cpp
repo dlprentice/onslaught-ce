@@ -16,11 +16,6 @@
 #include	"unit.h"
 #include	"GeneralVolume.h"
 #include	"DXMemBuffer.h"
-#ifndef BEA_SEALED /* ce: 0154 */
-#ifndef CE_NETWORK_OFF
-#include "ce_network_lockstep.h"
-#endif
-#endif /* ce */
 
 // The per-file maths constants from maths.h come first:
 // FUNCTION: 0x0044b840 init:ZERO_FVECTOR
@@ -44,14 +39,6 @@ void	CExplosion::Init(CInitThing *init)	// FUNCTION: 0x0044b930
 	CExplosionInitThing	*i = (CExplosionInitThing *)init;
 
 	mOriginator.SetReader(i->mOriginator);
-#ifndef BEA_SEALED /* ce: 0154 */
-#ifndef CE_NETWORK_OFF
-	{	// port (lockstep co-op, tests): where an explosion starts and who asked, for the per-tick trace
-		float p[3] = {i->mPos.X, i->mPos.Y, i->mPos.Z};
-		CE_LockstepTraceSpawn(p, __builtin_return_address(0));
-	}
-#endif
-#endif /* ce */
 
 	if (MAP.GetWaterLevel() + 1.5f > i->mPos.Z)
 	{

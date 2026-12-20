@@ -94,12 +94,6 @@ class	CFearGrid;
 
 class	CGame : public IController
 {
-#ifndef BEA_SEALED /* ce: 0065 0067 */
-#ifndef CE_NETWORK_OFF
-	friend class CENetworkWorldAdapter;
-	friend class CENetworkSession;
-#endif
-#endif /* ce */
 	//***************************************************************************
 	// CGame methods
 	//***************************************************************************

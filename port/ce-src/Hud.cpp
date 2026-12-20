@@ -5,16 +5,9 @@
 #ifndef BEA_SEALED /* ce: 0089 */
 #include "hud_scale.h"
 #endif /* ce */
-#ifndef BEA_SEALED /* ce: 0157 */
-#ifndef CE_NETWORK_OFF
-extern "C" int CE_LockstepRequested(void);	// a co-op game of the network release (the lobby's Start): its HUD is scaled and anchored as a solo game's is
-#endif
-#endif /* ce */
-#ifndef BEA_SEALED /* ce: 0108 0133 0207 */
+#ifndef BEA_SEALED /* ce: 0108 0133 */
 #ifdef CE_VERSION
 #include "../game/ce_photo.h"	// patch 0133: CE photo mode drops the HUD overlay's draw calls
-#include "../game/ce_museum_label.h"	// patch 0207: the museum's hall and exhibit names, drawn as the radio messages' capsule
-extern "C" bool PortCeMuseumVisitActive(void);	// patch 0207: port/game/ce_museum_visit.cpp
 #endif
 #endif /* ce */
 
@@ -59,17 +52,11 @@ extern "C" bool PortCeMuseumVisitActive(void);	// patch 0207: port/game/ce_museu
 #include	"mesh.h"
 #include	"viewport.h"
 #include	"Lights.h"
-#ifndef BEA_SEALED /* ce: 0285 */
-#ifdef CE_VERSION
-#include "ce_playunit.h"	// patch 0285: the driven unit's HUD focus
-#endif
-#endif /* ce */
 
 extern UINT		MESH_SURFACE_DETAIL;			// 00630130 (MeshRenderer.cpp; 100 unless a mesh is being drawn)
 #include	<math.h>
 #ifndef BEA_SEALED /* ce: 0235 0387 */
 #ifdef CE_VERSION
-bool PortCeOneScreenMatch();	// patch 0235: port/game/ce_cmdmatch.cpp, a Commander match shown on one screen
 #define CE_SPLIT_HUD() CePolicyIsSplitViewport()	// the HUD of a split screen: not single-viewport MP or a match's one screen
 #else
 #define CE_SPLIT_HUD() GAME.IsMultiplayer()
@@ -1202,11 +1189,7 @@ void	CHud::RenderTargetMarkers()	// FUNCTION: 0x00484340
 	SetOverlayRenderStates();
 #ifndef BEA_SEALED /* ce: 0089 0157 0235 */
 	{
-#ifdef CE_NETWORK_OFF
 		CeHudScope scope(!CE_SPLIT_HUD() && ENGINE.GetNumViewpoints() == 1, mViewportWidth, mViewportHeight,
-#else
-		CeHudScope scope((CE_LockstepRequested() || (!CE_SPLIT_HUD() && ENGINE.GetNumViewpoints() == 1)), mViewportWidth, mViewportHeight,
-#endif
 			float(PLATFORM.GetWindowWidth()) * 0.5f, float(PLATFORM.GetWindowHeight()) * 0.5f);
 		mCompass->Render(mBattleEngine);
 	}
@@ -1229,11 +1212,7 @@ void	CHud::RenderTargetMarkers()	// FUNCTION: 0x00484340
 		pos = mBattleEngine->GetInterpolatedTrackingPos();
 		RENDERINFO.Project((D3DXVECTOR3 *)&screen, (D3DXVECTOR3 *)&pos, mViewport);
 #ifndef BEA_SEALED /* ce: 0089 0157 0235 */
-#ifdef CE_NETWORK_OFF
 		CeHudScope scope(!CE_SPLIT_HUD() && ENGINE.GetNumViewpoints() == 1, mViewportWidth, mViewportHeight,
-#else
-		CeHudScope scope((CE_LockstepRequested() || (!CE_SPLIT_HUD() && ENGINE.GetNumViewpoints() == 1)), mViewportWidth, mViewportHeight,
-#endif
 			screen.X, screen.Y);
 #endif /* ce */
 		CSPRITERENDERER::DrawSprite(screen.X, screen.Y, 0.01f, mCrosshairPredictor, SA_CENTRE, SPT_NONE, 1.f, 0.f, 0xffffffff, 1.f, 1.f, 0.f, 1.f, 0.f, 1.f);
@@ -1322,11 +1301,7 @@ void	CHud::RenderTargetMarkers()	// FUNCTION: 0x00484340
 		turn = (1.f - mUnknown0d4[mViewpoint]) * 0.5f;
 #ifndef BEA_SEALED /* ce: 0089 0157 0235 */
 	{
-#ifdef CE_NETWORK_OFF
 		CeHudScope scope(!CE_SPLIT_HUD() && ENGINE.GetNumViewpoints() == 1, mViewportWidth, mViewportHeight,
-#else
-		CeHudScope scope((CE_LockstepRequested() || (!CE_SPLIT_HUD() && ENGINE.GetNumViewpoints() == 1)), mViewportWidth, mViewportHeight,
-#endif
 			screen.X, screen.Y);
 		CSPRITERENDERER::DrawSprite(screen.X, screen.Y, 0.011f, mCrosshairPrimary, SA_CENTRE, SPT_NONE, 1.f, turn + mUnknown0f4[mViewpoint], col2, scale, scale * (LT.mScreenShapeScale + zero), 0.f, 1.f, 0.f, 1.f);	// STAND-IN (operand-order) [see above]
 
@@ -1424,27 +1399,13 @@ void	CHud::RenderRadar(float size)	// FUNCTION: 0x00484c50
 {
 	SetOverlayRenderStates();
 #ifndef BEA_SEALED /* ce: 0065 0235 */
-#ifdef CE_NETWORK_OFF
 	float	cy = (((CE_SPLIT_HUD()) && (mViewpoint == 0)) ? HUD.mViewportHeight + HUD_OFFSET_Y : HUD.mViewportHeight) + HUD.mViewportY - 44.f - HUD_OFFSET_Y;
-#else
-	float	cy = ((((CE_SPLIT_HUD() && !CE_WorldActive())) && (mViewpoint == 0)) ? HUD.mViewportHeight + HUD_OFFSET_Y : HUD.mViewportHeight) + HUD.mViewportY - 44.f - HUD_OFFSET_Y;
-#endif
 #else
 	float	cy = (((GAME.IsMultiplayer()) && (mViewpoint == 0)) ? HUD.mViewportHeight + HUD_OFFSET_Y : HUD.mViewportHeight) + HUD.mViewportY - 44.f - HUD_OFFSET_Y;
 #endif /* ce */
 
 	FVector	centre = mBattleEngine->GetRenderPos();
 	float	yaw = -mBattleEngine->GetInterpolatedEulerOrientation().mYaw;
-#ifndef BEA_SEALED /* ce: 0285 */
-#ifdef CE_VERSION
-	CePlayUnitHudFocus ceFocus;
-	if (CePlayUnitHudFocusOf(&ceFocus))		// patch 0285: centred on the driven unit, turned with its look
-	{
-		centre = FVector(ceFocus.x, ceFocus.y, ceFocus.z);
-		yaw = -ceFocus.yaw;
-	}
-#endif
-#endif /* ce */
 	float	s = (float)sin(yaw) * 40.f / size;
 	float	c = (float)cos(yaw) * 40.f / size;
 
@@ -1630,15 +1591,6 @@ void	CHud::RenderRadar(float size)	// FUNCTION: 0x00484c50
 		CThing	*speaker = message->mSpeaker.ToRead();
 		FVector	here = mBattleEngine->GetRenderPos();
 		float	yaw2 = -mBattleEngine->GetInterpolatedEulerOrientation().mYaw;
-#ifndef BEA_SEALED /* ce: 0285 */
-#ifdef CE_VERSION
-		if (CePlayUnitHudFocusOf(&ceFocus))	// patch 0285
-		{
-			here = FVector(ceFocus.x, ceFocus.y, ceFocus.z);
-			yaw2 = -ceFocus.yaw;
-		}
-#endif
-#endif /* ce */
 		float	s2 = (float)sin(yaw2) * 40.f / size;
 		float	c2 = (float)cos(yaw2) * 40.f / size;
 		FVector	pos = speaker->GetRenderPos();
@@ -1716,11 +1668,7 @@ CDXTexture	*CHud::GetRadarBlob(CThing *thing)	// FUNCTION: 0x00485830
 inline float	CHud::GetBottom(float offset)
 {
 #ifndef BEA_SEALED /* ce: 0065 0235 */
-#ifdef CE_NETWORK_OFF
 	if (CE_SPLIT_HUD())
-#else
-	if ((CE_SPLIT_HUD() && !CE_WorldActive()))
-#endif
 #else
 	if (GAME.IsMultiplayer())
 #endif /* ce */
@@ -1831,11 +1779,7 @@ void	CHud::Render00485d50()	// FUNCTION: 0x00485d50
 		}
 
 #ifndef BEA_SEALED /* ce: 0065 0235 */
-#ifdef CE_NETWORK_OFF
 		if (CE_SPLIT_HUD())
-#else
-		if ((CE_SPLIT_HUD() && !CE_WorldActive()))
-#endif
 #else
 		if (GAME.IsMultiplayer())
 #endif /* ce */
@@ -1935,11 +1879,7 @@ void	CHud::Render00486940()	// FUNCTION: 0x00486940
 	{
 		float	y;
 #ifndef BEA_SEALED /* ce: 0065 0235 */
-#ifdef CE_NETWORK_OFF
 		if (CE_SPLIT_HUD())
-#else
-		if ((CE_SPLIT_HUD() && !CE_WorldActive()))
-#endif
 #else
 		if (GAME.IsMultiplayer())
 #endif /* ce */
@@ -2014,11 +1954,7 @@ void	CHud::Render00486940()	// FUNCTION: 0x00486940
 	{
 		float	y;
 #ifndef BEA_SEALED /* ce: 0065 0235 */
-#ifdef CE_NETWORK_OFF
 		if (CE_SPLIT_HUD())
-#else
-		if ((CE_SPLIT_HUD() && !CE_WorldActive()))
-#endif
 #else
 		if (GAME.IsMultiplayer())
 #endif /* ce */
@@ -2302,21 +2238,11 @@ void	CHud::RenderWorldTargets()	// FUNCTION: 0x00486e00
 }
 
 //******************************************************************************************
-#ifndef BEA_SEALED /* ce: 0271 */
-#ifdef CE_VERSION
-bool PortCeCmdHideCockpit();
-#else
-#define PortCeCmdHideCockpit() false
-#endif
-#endif /* ce */
 #ifndef BEA_SEALED /* ce: 0310 */
 #include "ce_hooks.h"	// Port: the CE hook points (port/game/ce_hooks.h)
 #endif /* ce */
 void	CHud::RenderOverlayForViewpoint(CPlayer *player, int viewpoint)	// FUNCTION: 0x004879e0
 {
-#ifndef BEA_SEALED /* ce: 0271 */
-    if (PortCeCmdHideCockpit()) return;
-#endif /* ce */
 	CBattleEngine *be = player->GetBattleEngine();
 #ifndef BEA_SEALED /* ce: 0360 */
 	be = ce_hook_hud_focus(player, be);	// CE hook point (port/game/ce_hooks.h): Battle Engine whose state the HUD shows
@@ -2369,22 +2295,11 @@ void	CHud::RenderOverlayForViewpoint(CPlayer *player, int viewpoint)	// FUNCTION
 	mSafeBottom = mSafeY + mSafeHeight;
 	mSafeRight = mSafeX + mSafeWidth;
 
-#ifndef BEA_SEALED /* ce: 0366 */
-#ifdef CE_VERSION
-	// patch 0366: Clean Visitor Mode hides combat reticle, compass ring, and empty radar during Museum visits
-	if (PortCeMuseumVisitActive())
-		return;
-#endif
-#endif /* ce */
 	SetOverlayRenderStates();
 	RENDERINFO.SRS(D3DRS_ALPHATESTENABLE, FALSE);
 
-#ifndef BEA_SEALED /* ce: 0089 0157 0190 0207 0235 */
-#ifdef CE_NETWORK_OFF
+#ifndef BEA_SEALED /* ce: 0089 0157 0190 0235 */
 	const int portHudEligible = !CE_SPLIT_HUD() && ENGINE.GetNumViewpoints() == 1;
-#else
-	const int portHudEligible = (CE_LockstepRequested() || (!CE_SPLIT_HUD() && ENGINE.GetNumViewpoints() == 1));
-#endif
 	{
 		// Port (patch 0190): a marker stays where its target is and scales about that point, so each sets its own anchor as it is projected.
 		CeHudScope scope(portHudEligible, mViewportWidth, mViewportHeight, 0.f, 0.f);
@@ -2411,19 +2326,11 @@ void	CHud::RenderOverlayForViewpoint(CPlayer *player, int viewpoint)	// FUNCTION
 		CeHudScope scope(portHudEligible, mViewportWidth, mViewportHeight,
 			mViewportX + HUD_OFFSET_X, mViewportBottom - HUD_OFFSET_Y);
 		RenderWeaponPanel();
-#ifdef CE_VERSION
-		// patch 0207: a museum has nothing to fight with, so the current weapon and the weapon's gauge stay down (the radar and the portrait stay)
-		if (!PortCeMuseumVisitActive())
-#endif
 		Render00485d50();
 	}
 	{
 		CeHudScope scope(portHudEligible, mViewportWidth, mViewportHeight,
 			mViewportRight - HUD_OFFSET_X, mViewportBottom - HUD_OFFSET_Y);
-#ifdef CE_VERSION
-		// patch 0207: a museum has nothing to fight with, so the current weapon and the weapon's gauge stay down (the radar and the portrait stay)
-		if (!PortCeMuseumVisitActive())
-#endif
 		Render00486940();
 	}
 	{
@@ -2465,15 +2372,7 @@ void	CHud::Render()	// FUNCTION: 0x00487bc0
 	for (int i = 0; i < n; i ++)
 	{
 		CPlayer *player = ENGINE.GetPlayerForViewpoint(i);
-#ifndef BEA_SEALED /* ce: 0149 */
-#ifdef CE_NETWORK_OFF
 		if (player && GAME.GetCamera(i)->GetShowHUD())
-#else
-		if (player && CE_WorldViewShowHUD(i, player))
-#endif
-#else
-		if (player && GAME.GetCamera(i)->GetShowHUD())
-#endif /* ce */
 #ifndef BEA_SEALED /* ce: 0108 0133 */
 #ifdef CE_VERSION
 		{
@@ -2481,13 +2380,8 @@ void	CHud::Render()	// FUNCTION: 0x00487bc0
 #endif
 #endif /* ce */
 			RenderOverlayForViewpoint(player, i);
-#ifndef BEA_SEALED /* ce: 0133 0285 */
+#ifndef BEA_SEALED /* ce: 0133 */
 #ifdef CE_VERSION
-		}
-		else if (player)
-		{
-			CePhotoDrawScope photoDraw;
-			CePlayUnitHudOverlay(player, i);	// patch 0285: a driven unit's view draws its own overlay (nothing when no unit is driven)
 		}
 #endif
 #endif /* ce */
@@ -2524,11 +2418,7 @@ void	CHud::RenderBattleline(CViewport *viewport)	// FUNCTION: 0x00487d10
 
 	float y, y2;
 #ifndef BEA_SEALED /* ce: 0065 0235 */
-#ifdef CE_NETWORK_OFF
 	if (CE_SPLIT_HUD())
-#else
-	if ((CE_SPLIT_HUD() && !CE_WorldActive()))
-#endif
 #else
 	if (GAME.IsMultiplayer())
 #endif /* ce */
@@ -2545,11 +2435,7 @@ void	CHud::RenderBattleline(CViewport *viewport)	// FUNCTION: 0x00487d10
 	RENDERINFO.SetFogEnabled(false);
 	RENDERINFO.SetLightingEnabled(false);
 #ifndef BEA_SEALED /* ce: 0089 0157 0235 */
-#ifdef CE_NETWORK_OFF
 	const int portHudEligible = !CE_SPLIT_HUD() && ENGINE.GetNumViewpoints() == 1;
-#else
-	const int portHudEligible = (CE_LockstepRequested() || (!CE_SPLIT_HUD() && ENGINE.GetNumViewpoints() == 1));
-#endif
 	{
 		CeHudScope scope(portHudEligible, mViewportWidth, mViewportHeight,
 			mViewportX + mViewportWidth * 0.5f, mViewportY + mViewportHeight - HUD_OFFSET_Y);
@@ -2567,20 +2453,9 @@ void	CHud::RenderBattleline(CViewport *viewport)	// FUNCTION: 0x00487d10
 	else
 #endif /* ce */
 	GAME.GetMessageBox()->RenderOverlay(7);
-#ifndef BEA_SEALED /* ce: 0207 */
-#ifdef CE_VERSION
-	PortCeMuseumLabelsRender();		// patch 0207: in the radio messages' place and capsule, inside the same HUD scope; draws only in a museum visit
-#endif
-#endif /* ce */
-#ifndef BEA_SEALED /* ce: 0089 0271 */
+#ifndef BEA_SEALED /* ce: 0089 */
 	}
 
-	if (PortCeCmdHideCockpit() && !GAME.GetMessageBox()->mCurrent)
-	{
-		if (!INFLUENCEMAP->IsEmpty())
-			mBattleLine->Update();
-		return;
-	}
 
 	CeHudScope battleScope(portHudEligible, mViewportWidth, mViewportHeight,
 		mViewportX + mViewportWidth - HUD_OFFSET_X, mViewportY + mViewportHeight - HUD_OFFSET_Y);
@@ -2589,13 +2464,6 @@ void	CHud::RenderBattleline(CViewport *viewport)	// FUNCTION: 0x00487d10
 #endif /* ce */
 	SetOverlayRenderStates();
 	SetAlphaBlend();
-#ifndef BEA_SEALED /* ce: 0366 */
-#ifdef CE_VERSION
-	// patch 0366: keep museum placards above while hiding the combat battle-line badge in Museum visits
-	if (PortCeMuseumVisitActive())
-		return;
-#endif
-#endif /* ce */
 	CSPRITERENDERER::DrawSprite((HUD.mViewportRight - 121.f - HUD_OFFSET_X), y, 0.001f, mCircleDarkener, (ESpriteAlignment)2, SPT_NONE, 1.f, 0.f, 0x7fffffff, 1.f, 1.f, 0.f, 1.f, 0.f, 1.f);
 
 	RENDERINFO.SRS(D3DRS_SRCBLEND, D3DBLEND_ZERO);

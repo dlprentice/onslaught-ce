@@ -162,7 +162,8 @@ static inline int ce_box_text_picker_failed(char *out, size_t n, const char *err
 
 static inline int ce_box_text_report(char *out, size_t n, int opened, const char *folder)
 {
-	int k = snprintf(out, n, "%s\n\nPlease describe what happened, and attach the file onslaught-ce.log from this folder:\n%s",
+	int k = snprintf(out, n, "%s\n\nDescribe what happened and how to repeat it. "
+		"Share only a reviewed log excerpt. Keep files private.\n\nYour log folder\n%s",
 		opened ? "The problem report page is open in your browser." : "Your browser could not be opened.", folder);
 	return k > 0 && (size_t)k < n;
 }

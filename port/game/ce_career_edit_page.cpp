@@ -28,7 +28,6 @@ void				PortCeBackupWhen(char *out, size_t cap, const char *text, bool dateOnly)
 const char			*PortUserDir();
 const char			*PortGameDir();
 bool				PortCeMenus();
-bool				PortCeProjectCareerAllowed() noexcept;
 bool				PortCeRestoreNamesCompatible(const char *sourceName, const char *targetName);
 
 namespace
@@ -239,8 +238,8 @@ void	outcomeWords(CeCareerPublishStatus status, const char *&message, const char
 		detail = "Check Load Game before trying again. Nothing was removed.";
 		return;
 	case CE_PUBLISH_OCCUPIED:
-		message = "No career created: that name is already taken.";
-		detail = "Your original career is unchanged. Go back and try again.";
+		message = "That career name is already taken.";
+		detail = "No career was created. Go back to review the next name.";
 		return;
 	case CE_PUBLISH_BUSY:
 		message = "Another backup or save is in progress.";
@@ -248,7 +247,7 @@ void	outcomeWords(CeCareerPublishStatus status, const char *&message, const char
 		return;
 	case CE_PUBLISH_CHANGED:
 		message = "Your saves changed before saving finished.";
-		detail = "No career was created. Your original career is unchanged.";
+		detail = "No career was created. Check your saves and try again.";
 		return;
 	case CE_PUBLISH_UNSUPPORTED:
 #ifdef _WIN32
@@ -269,7 +268,7 @@ void	outcomeWords(CeCareerPublishStatus status, const char *&message, const char
 		return;
 	case CE_PUBLISH_NO_FOLDER:
 		message = "Choose a backup folder first.";
-		detail = "All careers are backed up before saving a new career.";
+		detail = "Go back and select Choose Backup Folder.";
 		return;
 	case CE_PUBLISH_AUTHORITY:
 		message = "Careers cannot be edited right now.";
@@ -340,7 +339,7 @@ void	buildDoneRows()
 			setRow.leftName = true;
 			setRow.tone = CE_TONE_DIM;
 		}
-		addDone("Original Career", unsure ? "Kept" : "Unchanged");
+		addDone("Original Career", sResult.status == CE_PUBLISH_CHANGED ? "Check" : unsure ? "Kept" : "Unchanged");
 		addDone("Back", "", true);
 	}
 }
@@ -667,8 +666,8 @@ void	fillHint(int i, WCHAR *help, WCHAR *extra, int n)
 	}
 	if (sPhase == PH_WORKING)
 	{
-		plain(help, n, "Backing up all careers first.");
-		plain(extra, n, "Then the new edited career is written. Your original stays untouched.");
+		plain(help, n, "Checking your current saves...");
+		plain(extra, n, "CE backs up supported careers before saving the copy.");
 		return;
 	}
 	if (sPhase == PH_DONE)
@@ -741,7 +740,7 @@ void	fillHint(int i, WCHAR *help, WCHAR *extra, int n)
 		plain(extra, n, "Left, Right or Select switches between Off and On.");
 		return;
 	case R_FOLDER:
-		plain(help, n, "All careers are backed up here before saving.");
+		plain(help, n, "CE backs up supported careers here.");
 		plain(extra, n, "Choose Backup Folder changes it.");
 		return;
 	case R_CHOOSE_FOLDER:
@@ -759,8 +758,9 @@ void	fillHint(int i, WCHAR *help, WCHAR *extra, int n)
 		}
 		else
 		{
-			plain(help, n, sSuggestStatus == CE_PUBLISH_BAD_NAME ? "This career name is treated specially by the game."
-																 : "No free filename could be found.");
+			plain(help, n, sSuggestStatus == CE_PUBLISH_BAD_NAME ? "This career name cannot be used safely."
+						   : sSuggestStatus == CE_PUBLISH_OCCUPIED ? "No free career name could be found."
+						   : "CE could not check both save folders.");
 			plain(extra, n, "Your original career is untouched.");
 		}
 		return;
@@ -768,7 +768,7 @@ void	fillHint(int i, WCHAR *help, WCHAR *extra, int n)
 		if (!sFolderView.folder[0])
 		{
 			plain(help, n, "Choose a backup folder first.");
-			plain(extra, n, "All careers are backed up before saving.");
+			plain(extra, n, "Select Choose Backup Folder.");
 		}
 		else if (!sTargetName[0])
 		{
@@ -777,15 +777,15 @@ void	fillHint(int i, WCHAR *help, WCHAR *extra, int n)
 		}
 		else
 		{
-			snprintf(line, sizeof(line), "Saves edits into %s after backing up all careers.", sTargetName);
+			snprintf(line, sizeof(line), "Saves your edits in %s.", sTargetName);
 			widenUtf8(help, n, line);
 			PortCeExtrasInFont(help);
-			plain(extra, n, "Your original career is never changed.");
+			plain(extra, n, "CE backs up supported careers first. Your original is kept.");
 		}
 		return;
 	case R_BACK:
-		plain(help, n, "Return to Service Record without saving.");
-		plain(extra, n, "No file has been written.");
+		plain(help, n, "Return to Service Record.");
+		plain(extra, n, "Any unsaved edits will be lost.");
 		return;
 	}
 }
@@ -927,7 +927,7 @@ bool	selectRow(int i)
 	{
 		CeBackupPoll(&sFolderView);
 		rebuildPreview();
-		refreshSuggestion();
+		// Publish only the name shown. Back offers a new name after a collision.
 		if (!sFolderView.folder[0])
 		{
 			memset(&sResult, 0, sizeof(sResult));

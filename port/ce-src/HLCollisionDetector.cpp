@@ -1,10 +1,5 @@
 // Persistent collision scheduling reconstructed from the pristine PC executable.
 #include "common.h"
-#ifndef BEA_SEALED /* ce: 0128 */
-#ifndef CE_NETWORK_OFF
-#include "ce_network_lockstep.h"
-#endif
-#endif /* ce */
 #define HLCOLLISIONDETECTOR_CPP
 #include "collisionseekingthing.h"
 #include "thing.h"
@@ -136,11 +131,6 @@ void CHLCollisionDetector::ScheduleCollisionCheck(CCSPersistentThing *other)	// 
 		if (speed == 0.0f)
 			return;
 		float time = EVENT_MANAGER.GetTime() + distance / speed;
-#ifndef BEA_SEALED /* ce: 0128 */
-#ifndef CE_NETWORK_OFF
-		CE_LockstepTraceCollision(&centre.X, &otherCentre.X, mThing->mRadius, other->mRadius, speed, time);	// port: lockstep test trace
-#endif
-#endif /* ce */
 		if (time > EVENT_MANAGER.GetTime())
 		{
 			float eventTime = time;

@@ -25,10 +25,14 @@ enum {
 	CE_GROUND_ROCK = 1					// the texture set's second mixer texture ("rock": MIXER_NAMES in maptex.cpp)
 };
 
-// 1 when the loaded map is the Building Defence ground in a co-op session: sharing the level (CE_LockstepSharing),
+// 1 when the loaded map is the Building Defence ground in a CE session (co-op sharing or CE Bonus 856/858),
 // level 856 or 858, and a height field whose samples are all 0 (a mod that gives the level real terrain keeps its own
 // blend). heights may be NULL (then 0).
 int CeGroundEligible(int sharing, uint32_t level, const int16_t *heights);
+
+// 1 when either a network co-op session (sharing != 0, lockstepLevel 856/858) OR a CE Bonus Level session
+// (bonusLevel 856/858) loads the flat Building Defence ground. Faithful -level 856 / retail / replays pass 0, 0, 0 -> 0.
+int CeGroundEligibleSession(int sharing, uint32_t lockstepLevel, uint32_t bonusLevel, const int16_t *heights);
 
 // The weight of the rock layer at sample (x, y), 0..512 on both axes (tile * 8 + sample): -40..36.
 int CeGroundWeight(int x, int y);

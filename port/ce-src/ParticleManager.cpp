@@ -1,11 +1,6 @@
 // ParticleManager.cpp: reconstructed from ParticleManager.obj (004cad60..004cbec4); Stuart's release has no copy. The
 // names are ours unless noted; the allocations' __LINE__ values are the retail ones (#line: the layout is unknown).
 #include "common.h"
-#ifndef BEA_SEALED /* ce: 0129 */
-#ifndef CE_NETWORK_OFF
-#include "ce_network_lockstep.h"
-#endif
-#endif /* ce */
 #include "ParticleManager.h"	// FUNCTION: 0x004cad60 init:ZERO_FVECTOR
 #include "mathsconst.h"			// FUNCTION: 0x004cad80 init:ID_FMATRIX
 #include "ParticleDescriptor.h"
@@ -14,11 +9,6 @@
 #include "Camera.h"
 #include "map.h"
 #include "ltshell.h"
-#ifndef BEA_SEALED /* ce: 0373 */
-#ifdef CE_VERSION
-extern "C" int PortCeMultiBeActive(void) __attribute__((weak));
-#endif
-#endif /* ce */
 
 static SINT					sLoad = 0;			// 0082b3e0: the particles in use, in thousandths of the most there can be (these six initialized: retail's .bss order, placement evidence)
 static CFoR					*sFoRs = NULL;			// 0082b3e4
@@ -236,19 +226,8 @@ void CParticleManager::DoInterpolation()	// FUNCTION: 0x004cb300
 //******************************************************************************************
 void CParticleManager::CreateEffect(CParticleDescriptor *pd, CParticleEffectLink *link, FVector pos, BOOL a, BOOL important)	// FUNCTION: 0x004cb3d0
 {
-#ifndef BEA_SEALED /* ce: 0129 */
-#ifndef CE_NETWORK_OFF
-	CE_LockstepCrtHold hold;	// port (lockstep co-op): a particle's draws stay off the shared streams (its pool follows each peer's view)
-#endif
-#endif /* ce */
 	if (ENGINE.DebugNoParticles())
 		return;
-#ifndef BEA_SEALED /* ce: 0153 */
-#ifndef CE_NETWORK_OFF
-	if (CE_LockstepTestNoParticles())	// port: test-only (BEA_LOCKSTEP_NO_PARTICLES), this peer's pool stays empty while the other's is untouched
-		return;
-#endif
-#endif /* ce */
 
 	CParticle	*p = AllocateParticle(pd, important);
 	if (p)
@@ -301,27 +280,13 @@ CFoR::CFoR()
 //******************************************************************************************
 CParticle *CParticleManager::AllocateParticle(CParticleDescriptor *pd, BOOL important)	// FUNCTION: 0x004cb5c0
 {
-#ifndef BEA_SEALED /* ce: 0129 */
-#ifndef CE_NETWORK_OFF
-	CE_LockstepCrtHold hold;	// port (lockstep co-op): as CreateEffect
-#endif
-#endif /* ce */
 	if (!pd)
 		return NULL;
 
 	BOOL	rejected = FALSE;
 	if (!mFreeParticles)
 	{
-#ifndef BEA_SEALED /* ce: 0373 */
-#ifdef CE_VERSION
-		const int ceMaxSystems = (GAME.GetNPlayers() > 2 || (PortCeMultiBeActive && PortCeMultiBeActive())) ? 18 : (GAME.IsMultiplayer() ? 12 : 8);
-		if (sNumSystems < ceMaxSystems)
-#else
 		if (sNumSystems < (GAME.IsMultiplayer() ? 12 : 8))
-#endif
-#else
-		if (sNumSystems < (GAME.IsMultiplayer() ? 12 : 8))
-#endif /* ce */
 		{
 #line 738
 			new(MEMTYPE_PARTICLE) CParticleSystem;
@@ -362,16 +327,7 @@ CParticle *CParticleManager::AllocateParticle(CParticleDescriptor *pd, BOOL impo
 
 	if (!rejected)
 	{
-#ifndef BEA_SEALED /* ce: 0373 */
-#ifdef CE_VERSION
-		const int ceLoadSystems = (GAME.GetNPlayers() > 2 || (PortCeMultiBeActive && PortCeMultiBeActive())) ? 18 : (GAME.IsMultiplayer() ? 12 : 8);
-		sLoad = ((mNumLiveParticles + sNumAllocated) * 1000) / (ceLoadSystems * 512);
-#else
 		sLoad = ((mNumLiveParticles + sNumAllocated) * 1000) / ((GAME.IsMultiplayer() ? 12 : 8) * 512);
-#endif
-#else
-		sLoad = ((mNumLiveParticles + sNumAllocated) * 1000) / ((GAME.IsMultiplayer() ? 12 : 8) * 512);
-#endif /* ce */
 		sAllocations++;
 
 		if (!important)

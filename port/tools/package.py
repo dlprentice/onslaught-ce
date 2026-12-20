@@ -14,7 +14,6 @@ Reads this checkout's local-data/port/build/{linux/bea,windows/bea.exe}, which m
 No game files go in either package: the launcher reads the player's own install. Refuses a binary that still names
 this machine's paths: strings of each stripped file matched against the user's home, the repository and the private
 locations listed in BEA_PRIVATE_PATHS (colon-separated; set it to this machine's scratch and archive folders).
-ICE/libjuice requires the explicit --with-ice path, verified build receipts, and the pinned source and licence inputs.
 """
 import argparse
 import gzip
@@ -89,28 +88,8 @@ MINGW_RUNTIME = ("https://raw.githubusercontent.com/mingw-w64/mingw-w64/62891fa4
 
 
 ALLOW_UNREPLACED = False
-# The public build made with build.py --public --with-network (the experimental co-op release) links ENet and has the game-side Monocypher: its package carries ENet's
-# licence and notice, which the default public build, having neither, must not claim. package() sets this from the build folder's flavour.txt.
-NETWORK = False
-# The optional ICE build retains this tag in executable data, including after LTO and stripping. Check the binary,
-# not only flavour.txt: a one-target build can overwrite that shared marker while retaining the other executable.
+# Legacy experimental ICE feature tag refused unconditionally in 0.2.0 Lean LTS packages.
 ICE_FEATURE_MARKER = b"CE-NET-FEATURE:ICE-LIBJUICE:1"
-# While mods are off on Windows (port/platform/common/mods.cpp, PlatformOff), every public Windows program holds the line below, and a Windows build made with
-# build.py --mods-windows-test (the mod loader switched on, for the gate's mods cases) does not: flavour.txt cannot tell the two apart. Every public program
-# holds the mod layer's --check-mods command (mods.h), so a program that has the command and lacks the line is the test build; a test's authored stand-in,
-# which is no CE program, has neither and is judged by the other checks. The commit that enables mods on Windows removes the line from mods.cpp, and this
-# check with it.
-MODS_CPP = PORT / "platform/common/mods.cpp"
-MODS_WINDOWS_OFF = "off on Windows until the loader's checks on NTFS have passed"
-MODS_CHECK_COMMAND = "--check-mods"
-
-
-def mods_windows_switch_problem(program: bytes, mods_source: str):
-    """Why a Windows program must not be packaged as a release, or None: the mod loader switched on while the source keeps mods off on Windows."""
-    if MODS_WINDOWS_OFF in mods_source and MODS_CHECK_COMMAND.encode() in program and MODS_WINDOWS_OFF.encode() not in program:
-        return ("the mod loader is switched on (a build.py --mods-windows-test build), and mods stay off on Windows until the loader's checks on NTFS "
-                "have passed; rebuild without --mods-windows-test, or make a local test package with --test")
-    return None
 
 
 def sha256(data: bytes) -> str:
@@ -235,7 +214,6 @@ def licences(windows: bool) -> dict:
         "licenses/libvorbis-1.0-COPYING": from_tarball(vorbis / "libvorbis-1.0.tar.gz", "/COPYING"),
         "licenses/DirectXTex-LICENSE": fetch_text("DirectXTex-1acf4ebe-LICENSE", DIRECTXTEX),
         "licenses/Monocypher-LICENCE.md": from_tarball(lock["monocypher"]["file"], "/LICENCE.md"),
-        **({"licenses/ENet-LICENSE": from_tarball(lock["enet"]["file"], "/LICENSE")} if NETWORK else {}),
         "licenses/SDL3-LICENSE.txt": from_tarball(dl / Path(lock["SDL3"]["url"]).name, "/LICENSE.txt"),
         # SDL3 compiles in its copy of hidapi (libSDL3.so.0 and SDL3.dll alike), which offers three licences; this
         # program takes the BSD-style one (src/hidapi/LICENSE.txt names the choice).
@@ -279,10 +257,8 @@ def third_party(windows: bool) -> list:
     (a name indented by two spaces is a part of the row above it); main() checks every file is in the archive."""
     lock = deps.lock()
     ffl = "avformat-61.dll, avcodec-61.dll, avutil-59.dll" if windows else "lib/libavformat.so.61, libavcodec.so.61, libavutil.so.59"
-    mono = ("compiled into the launcher (the v2 update feed's signature check) and the game (the network's authenticated encryption)" if NETWORK
-            else "compiled into the launcher: the v2 update feed's signature check")
-    rows = ([("ENet", lock["enet"]["version"], "MIT", "statically linked direct-IP game transport", ["licenses/ENet-LICENSE"])] if NETWORK else [])
-    rows += [("DirectXTex", "1acf4ebe", "MIT", "the DXT block encoder (port/d3dx/src/bc.cpp) is adapted from it", ["licenses/DirectXTex-LICENSE"]),
+    mono = "compiled into the launcher: the v2 update feed's signature check"
+    rows = [("DirectXTex", "1acf4ebe", "MIT", "the DXT block encoder (port/d3dx/src/bc.cpp) is adapted from it", ["licenses/DirectXTex-LICENSE"]),
             ("Monocypher", lock["monocypher"]["version"], "BSD-2-Clause OR CC0-1.0", mono,
              ["licenses/Monocypher-LICENCE.md"]),
             ("FFmpeg", lock["FFmpeg"]["version"], "LGPL-2.1-or-later", f"{ffl}: shared libraries, decoders and demuxer only (Bink video and audio)",
@@ -390,7 +366,7 @@ README_WIDTH = 114
 
 def readme(version: str, windows: bool) -> bytes:
     """README.txt: what it is, the quick start and where things are on the first screen; then running, updates, the upgrade warnings for
-    the 0.1.0-0.1.6 launchers, the advanced switches, and the parts the game's dialogs name (Updates, Your own music, Mods ...)."""
+    the 0.1.0-0.1.6 launchers, the advanced switches, and the parts the game's dialogs name (Updates, Your own music ...)."""
     launcher = "onslaught-ce.exe" if windows else "onslaught-ce"
     exe = "bea.exe" if windows else "bea"
     user = ("%APPDATA%\\Onslaught CE" if windows else "$XDG_DATA_HOME/onslaught-ce, or ~/.local/share/onslaught-ce when unset or empty")
@@ -399,8 +375,8 @@ def readme(version: str, windows: bool) -> bytes:
         "A native source port of Battle Engine Aquila (2003). It contains no game files: you need your own copy of the game",
         "(for example from Steam).", f"Project page, source and releases: {PUBLIC_REPO}", "",
         *quick_start(windows), "",
-        *textwrap.wrap("In the game, Main Menu > Onslaught CE holds what this port adds: Bonus Levels, Extras, Mods, Catalogue, "
-                       "CE Settings, Cheats, Experimental Features, Help & Info, Report a Problem and Grand Museum. Your careers and settings are kept in "
+        *textwrap.wrap("In the game, Main Menu > Onslaught CE holds what this port adds: Bonus Levels, Extras, Catalogue, "
+                       "CE Settings, Cheats, Help & Info and Report a Problem. Your careers and settings are kept in "
                        f"{user}, apart from the original game's folder.",
                        README_WIDTH, break_on_hyphens=False), "",
         *textwrap.wrap('Upgrading from Onslaught CE 0.1.0 to 0.1.6? Do not start the old launcher again. Read "Upgrading from '
@@ -451,37 +427,9 @@ def readme(version: str, windows: bool) -> bytes:
                                      ""]).encode()
 
 
-# The build with the network compiled in (flavour public-network) offers the Network game page; its README.txt says what the page says (experimental, what a
-# mismatch does, no matchmaking server, what was not tested, what the game contacts). package_readme_tests.py checks the sentences against the page's own text.
-NETWORK_GAME_LINES = textwrap.wrap(
-    "- Network game (experimental): Main Menu > Onslaught CE > Network Game hosts or joins a 2 to 4 player Co-Op or "
-    "Versus game (including Online Play lobby rooms with ICE/TURN relay as well as direct LAN/IP). It is new and "
-    "unfinished, so expect problems. All players need the same Onslaught CE version and their own copy of the game. "
-    "If games ever disagree, the game ends with a message. A network game does not change your careers. Its HUD scales "
-    "and sits as in single-player levels (BEA_PORT_HUD_SCALE=0 turns the scaling off). There is no pause in a network "
-    "game; Escape (or Start) opens the pause ring with Continue and Leave Game while the battle goes on, and closing "
-    "the window also leaves (the other players are told). For direct-IP play without "
-    "the lobby, play on one network or the host forwards a UDP port on its router (net_port in ce.ini, "
-    "default 27652) and gives the other player its public address; the Network Game page's row \"Connection Help\" "
-    "walks the host through the router, the firewall prompt and the public address. Not tested: physical Windows "
-    "hardware on every router/ISP. Running the Windows build under Wine or Proton, keep the game and user folders on a "
-    "C: path (the user folder's default is): a folder reached through Wine's Z: drive can be refused at network "
-    "admission. Direct-IP play sends data only to the other player's address and contacts no server; Online Play "
-    "contacts only the configured lobby server when you open Online Play. The host's page lists this PC's addresses; "
-    "on Windows that asks the system to look up this PC's own name. Your own music, the Dodge Button, Photo Mode and "
-    "F12 screenshots are off in a network game.",
-    README_WIDTH,
-    subsequent_indent="  ",
-    break_on_hyphens=False,
-)
-
-
 def in_the_game() -> list[str]:
-    """The "In the game" list; a build with the network compiled in adds the Network game paragraph before the closing console and log bullets."""
-    if not NETWORK:
-        return IN_THE_GAME
-    at = IN_THE_GAME.index("- A quiet console: the developers' messages are hidden unless BEA_PORT_VERBOSE=1 is set.")
-    return IN_THE_GAME[:at] + NETWORK_GAME_LINES + IN_THE_GAME[at:]
+    """The "In the game" list for Onslaught CE v0.2.0 Lean LTS."""
+    return IN_THE_GAME
 
 
 def _item(text: str) -> list:
@@ -489,18 +437,14 @@ def _item(text: str) -> list:
     return textwrap.wrap("- " + text, README_WIDTH, subsequent_indent="  ", break_on_hyphens=False)
 
 
-# README.txt's "In the game" and "Screen modes and widescreen" (public/README.md says the same). These lines are in every flavour's
-# README.txt, so they name nothing that only one flavour has: the default build has no network game, and what is off in one is said in
-# NETWORK_GAME_LINES, which only the build that offers the page carries (package_readme_tests.py holds the default text to that).
+# README.txt's "In the game" and "Screen modes and widescreen" (public/README.md says the same).
 IN_THE_GAME = [
     "In the game",
-    "- Main Menu > Onslaught CE: Bonus Levels, Extras, Mods, Catalogue, CE Settings, Cheats, Experimental Features,",
-    "  Help & Info, Report a Problem and Grand Museum (each optional feature is included by default and can be toggled",
-    "  in Experimental Features or ce.ini). Each row has a hint under the list. The Options page is the original's.",
-    "  The game's Credits remain separate.",
-    "- Bonus Levels: Aquila Prototype, Building Defence, Carrier Clash, Flagship Duel (1P and 2P), Living Sandbox",
-    "  (including Sanctuary Citadel) and Race Challenge 1 to 5. None of them advances career progress, and each comes",
-    "  back to this list with its row highlighted.",
+    "- Main Menu > Onslaught CE: Bonus Levels, Extras, Catalogue, CE Settings, Cheats, Help & Info and Report a",
+    "  Problem. Each row has a hint under the list. The Options page is the original's. The game's Credits remain",
+    "  separate.",
+    "- Bonus Levels: Aquila Prototype, Building Defence and Race Challenge 1 to 5. None of them advances career",
+    "  progress, and each comes back to this list with its row highlighted.",
     "  Aquila Prototype is the original playable-demo level (201).",
     "  Building Defence is a two-player local split-screen defence map (level 856) on this PC; the original ships it",
     "  twice, as levels 856 and 858, which are the same map, so the list has it once.",
@@ -517,9 +461,9 @@ IN_THE_GAME = [
            "from the Pause Menu), saves nothing and returns to the Bonus Levels list."),
     *_item("CE Settings: a list of choices, each written to ce.ini in your user folder when you make it: HUD Size and HUD Layout "
            "(see Screen modes and widescreen, below), Sharper Text (experimental), End-of-Level Stats, Controller Rumble, Dodge "
-           "Button (see Dodging in Walker mode, below), Developer Information, Your Music (shows the folder ce.ini sets: see Your "
-           "own music, below), Music Order, Console Text, Check for Updates at Start and Session Recording (see Help make "
-           "Onslaught CE more faithful, below). Select opens a row's list of choices, and so do Left and Right, which also move "
+           "Button (see Dodging and Air Jet Roll, below), Your Music (shows the folder ce.ini sets: see Your own music, below), "
+           "Music Order, Developer Information, Console Text, Extras, Catalogue, Check for Updates at Start and Session Recording "
+           "(see Help make Onslaught CE more faithful, below). Select opens a row's list of choices, and so do Left and Right, which also move "
            "to the choice before or after; in the list they move as Up and Down do. Nothing is written until Select picks a "
            "choice other than the one shown, and Escape closes the list unchanged. The row's hint says when a change is used: "
            "from the next level for the two HUD rows and Dodge Button, the next time the console opens for Console Text (the "
@@ -538,35 +482,21 @@ IN_THE_GAME = [
     "  says how many tracks were found there. For one session, the console command music adddir <folder> adds a",
     "  folder's tracks without changing ce.ini. Your own music is off in faithful recordings (--record-faithful),",
     "  faithful replays and demos.",
-    "- Help & Info: Controls & Tips (dodge, zoom, Photo Mode and screenshots, the console and the free",
-    "  camera), What's Coming (planned features and their limits; it does not start those features), Updates",
+    "- Help & Info: Controls & Tips (dodge, air jet roll, zoom, Photo Mode and screenshots, the console and the free",
+    "  camera), What's Coming (future plans for the upcoming 64-bit edition; it does not start those features), Updates",
     "  (how updating works and how to turn the checks off), About Onslaught CE (version, licence and links) and",
     "  Special Thanks.",
     *_item("Video Options on a new profile: the first time you start with no saved options of your own (a new install, or a profile "
            "that only has the old game folder's file), every quality row starts at its highest choice except 3D distant trees, "
-           "anti-aliasing starts at up to 4x MSAA (or the highest lower level your graphics device lists), and extra graphical features start On where the "
-           "device passes the capability test. High-detail units starts at Yes so unit models stay full-detail at range, while "
+           "anti-aliasing starts at up to 4x MSAA (or the highest lower level your graphics device lists), Anisotropic filtering starts at 16x, "
+           "Water reflections starts at 512, Dynamic shadows starts at 128, and extra graphical features start On where the "
+           "device passes the capability test (an older profile with no saved extra_graphics choice also enables extra graphical features once "
+           "and records graphics_defaults_version=1; explicit opt-outs stay off). High-detail units starts at Yes so unit models stay full-detail at range, while "
            "3D distant trees starts at No because full 3D trees across forest maps are the largest cost in frame rate. Terrain detail "
            "distance starts at Extended: it keeps finer ground detail up to twice as far away. The visible range and fog stay the same. "
            "Choose Normal for the original terrain detail. Anything you saved before is "
            "kept as it was: the new defaults apply once, to a profile with no options of its own, and every row can be changed "
            "afterwards."),
-    "- Unfinished features: the first start adds an [Experimental] block to ce.ini that lists them, each set to 1",
-    "  (enabled by default). Some are still in progress and may change or break; toggle any feature in",
-    "  Onslaught CE > Experimental Features or set its line to 0 in ce.ini to turn it off from the next start.",
-    "  A line set in an earlier version is kept, but what it turns on has changed: with commander=1 from 0.1.13,",
-    "  Commander (M by default) opens a live view for squad orders. The battle keeps running while your Battle",
-    "  Engine stands without your control and the HUD is hidden. Press Commander again or Escape to close it.",
-    "  Press V for the paused tactical map (enabled by default; commander_tactical_map=0 turns it off).",
-    "  Commander and Take Unit (E by default) can be rebound in Controller Options.",
-    "  Close Commander before taking a unit; use your bound Morph action to return before opening Commander again.",
-    "  With museum=1, a Museum Prototype visit is kept out of your career: nothing is saved during it, so with",
-    "  a named career the game's save error message appears each time you leave its Pause Menu. Nothing is",
-    "  wrong: the career is as it was when the visit ends.",
-    "  These are incomplete prototypes. Native-model RTS, individual-unit and structure workflows are still in",
-    "  development. Infantry camera and weapon presentation need work. Museum exhibits can disappear up close.",
-    "  The editor already supports existing-object placement, draft preview with F5 and reset with F6; a",
-    "  player-start workflow and reported interaction lag remain unresolved.",
     *_item("Console: during an eligible single-player level, press the grave key (`; left of 1 on a US keyboard), type help and "
            "press Enter. Esc or grave closes it; the game does not pause. It is unavailable in multiplayer, demos, faithful "
            "recordings (--record-faithful) and faithful replays."),
@@ -584,12 +514,14 @@ IN_THE_GAME = [
     "  career's name still works as in the original.",
     "- Keyboard: held keys are released on focus loss, and delayed releases are repaired when possible. Typed",
     "  characters come from key presses; letter and digit keys use their physical positions across layouts.",
-    *_item("Dodging in Walker mode (on the ground, not already dodging): with the default US keyboard, tap A then D "
-           "for right, or D then A for left."),
+    *_item("Dodging and Air Jet Roll: in Walker mode (on the ground, not already dodging), with the default US keyboard, "
+           "tap A then D for right, or D then A for left."),
     "  Dodge Button: hold the Dodge modifier (default Left Ctrl) and press one movement control: W forward,",
-    "  S back, A left or D right on the default keyboard. Use your own movement bindings if you changed them.",
+    "  S back, A left or D right on the default keyboard (in Jet mode, Left/Right performs a barrel roll and Back",
+    "  performs a 180-degree backflip). Use your own movement bindings if you changed them.",
     "  On a gamepad hold B (the right face button on an Xbox-style pad) and push the left stick fully in one",
-    "  direction. Either input can come first; a diagonal does not start a new dodge. To change the modifier,",
+    "  direction. Either input can come first; in Walker mode a diagonal does not start a new dodge (in Jet mode,",
+    "  holding forward with left or right still triggers a barrel roll). To change the modifier,",
     "  pause, open Controller Options, select Dodge modifier and press a free key. Escape cancels.",
     "  For about 0.15 seconds the game supplies the two pushes on the chosen axis. If you pushed the same",
     "  direction 0.1 to 0.2 seconds before, the first tap waits a moment. For the",
@@ -608,26 +540,20 @@ IN_THE_GAME = [
     "  replays, multiplayer or a demo. Tested on Linux; Windows testing of it is limited (see the release notes).",
     "  In a single-player level the Pause Menu also has a Photo Mode row, so a gamepad can reach it: it closes the",
     "  menu and turns Photo Mode on, as F11 does, and writes nothing. The row then reads End Photo Mode.",
-    *_item("Bug clips (F9): press F9 in ordinary CE play (front end, gameplay or Map Editor) to capture up to 60 seconds "
+    *_item("Bug clips (F9): press F9 in ordinary CE play (front end or gameplay) to capture up to 60 seconds "
            "(or 64 MiB) of 20 FPS video and stereo game audio plus a scrubbed diagnostic report, packaged into a single "
            "GitHub-ready .zip in your user folder's clips folder (onslaught-ce-clip-YYYYMMDD-HHMMSS.zip). Press F9 again "
            "to stop early. Off in faithful recordings (--record-faithful) and replays."),
-    *_item("Extras: enabled by default (set extras=0 or toggle in Experimental Features to hide). Main Menu > Onslaught CE > Extras "
+    *_item("Extras: enabled by default (set extras=0 in ce.ini to hide). Main Menu > Onslaught CE > Extras "
            "opens Service Record, Goodies Catalogue, Music Player, Lore, Back Up All Careers and Backup Preview. Reading records and "
            "previews leaves your careers unchanged."),
-    *_item("Catalogue: enabled by default (set catalogue=0 or toggle in Experimental Features to hide). Main Menu > Onslaught CE > Catalogue "
+    *_item("Catalogue: enabled by default (set catalogue=0 in ce.ini to hide). Main Menu > Onslaught CE > Catalogue "
            "browses installed Models, Textures, Sound effects and Speech. Choose an item for its details; texture entries also have a "
            "preview and sound entries play on selection. Model entries show information, not a playable unit or a new "
            "3D model viewer. Browsing does not change or redistribute the game files. Find by name accepts part of a "
            "filename (up to 32 ASCII characters) and ignores letter case. Choose Find to apply it. Collections remember "
            "separate filters. Escape cancels the text edit; Clear filter or Show all shows every entry again. Native "
            "Linux menus have been exercised; Windows compilation does not demonstrate its UI or text entry."),
-    *_item("Mods (experimental): on Linux and Windows, Onslaught CE can read replacement game files, such as textures, from "
-           "mods in the mods folder of your user folder. Onslaught CE > Mods is enabled by default (set mods_menu=0 or toggle in "
-           "Experimental Features to hide) and lets you enable, disable and order installed mods; changes apply the next time you "
-           "start the game. You can also edit the mods= line in ce.ini with the game closed. Every file is checked against the "
-           "mod's mod.json at start; a mod with a problem is not loaded. The log says why. Windows mods have been exercised under "
-           "Wine; physical Windows NTFS acceptance remains open. See Mods (experimental) in docs/PLAYER-GUIDE.md."),
     "- A save that fails now says so: after the Pause Menu's Continue, the game's own save error message (\"An error",
     "  occurred during saving.\" in English, and in the language you chose) appears for a few seconds at the bottom of",
     "  the screen, and after a language change in the front end it appears in the usual message box. The career you",
@@ -719,8 +645,8 @@ def help_lines(windows: bool) -> list:
             "the keyboard and mouse, and you can type a career's name. Direct gamepad and flight-stick input is",
             "disabled during recording and replay because the tape does not record it. An older tape made with live",
             "controller input cannot recover it and may replay differently. With --record (or record_sessions=1),",
-            "Onslaught CE features, widescreen, HUD scaling and the Onslaught CE menu stay on (mods remain off for",
-            "reproducibility), and session logs stay active. With --record-faithful, the screen is the original 4:3,",
+            "Onslaught CE features, widescreen, HUD scaling and the Onslaught CE menu stay on, and session logs stay active.",
+            "With --record-faithful, the screen is the original 4:3,",
             "the menus are the original's (no Onslaught CE menu or Cheats page), and CE additions are off. By default",
             "the game tries to play sound through the audio monitor when a device is available.",
             "Each completed session is saved in the tapes folder beside ce.ini as a .tape and a .tape.json. The tape",
@@ -760,10 +686,9 @@ def limitations(windows: bool) -> list:
         "  Audio backend initialization alone does not demonstrate audible playback.",
             "- Widescreen play is not compared with the original (the original has no widescreen); faithful recordings",
             "  (--record-faithful) and faithful replays use 4:3.",
-            ("- Planned, not in this version yet: additional HUD options and further online match polish." if NETWORK else
-             "- Planned, not in this version yet: Internet multiplayer and additional HUD options."),
-            "- v0.1.17.10 is the final 32-bit release for Experimental modes; they retire in v0.2.0 and are planned for the",
-            "  upcoming 64-bit edition.",
+            "- Planned, not in this version yet: Internet multiplayer and additional HUD options.",
+            "- Experimental modes are planned for the upcoming 64-bit edition; v0.1.17.10 stays archived on GitHub,",
+            "  and your existing saves, mods and projects folders are untouched.",
             ""]
 
 
@@ -786,19 +711,9 @@ NOTICE_LINES = [
 ]
 
 
-def notice(version: str, windows: bool, *, with_ice: bool = False, with_native_signaling: bool = False,
-           with_text_chat: bool = False) -> bytes:
+def notice(version: str, windows: bool) -> bytes:
     target = "windows" if windows else "linux"
-    flags = ["--public"]
-    if NETWORK:
-        flags.append("--with-network")
-    if with_ice:
-        flags.append("--with-ice")
-    if with_native_signaling:
-        flags.append("--with-native-signaling")
-    if with_text_chat:
-        flags.append("--with-text-chat")
-    build_cmd = f"python3 port/build.py {' '.join(flags)} --target {target} --ce-version {version}"
+    build_cmd = f"python3 port/build.py --public --target {target} --ce-version {version}"
     return "\n".join([f"Onslaught CE {version}", "", *NOTICE_LINES, "",
                       "Onslaught CE is free software under the GNU General Public License version 3 only (COPYING).",
                       f"Corresponding source: {source_url(version)};",
@@ -1139,35 +1054,42 @@ def links_ice(symbols: str) -> bool:
                      r"ce_network_ice_feature_marker)\b|CeIce(?:Bridge|Session)::)", symbols) is not None
 
 
+def has_pe_large_address_aware(data: bytes) -> bool:
+    """Whether a PE32 executable carries IMAGE_FILE_LARGE_ADDRESS_AWARE (0x0020) in COFF FileHeader.Characteristics."""
+    if len(data) < 0x40 or data[:2] != b"MZ":
+        return False
+    pe_off = int.from_bytes(data[0x3C:0x40], "little")
+    if pe_off < 0 or pe_off + 24 > len(data) or data[pe_off:pe_off + 4] != b"PE\x00\x00":
+        return False
+    characteristics = int.from_bytes(data[pe_off + 22:pe_off + 24], "little")
+    return bool(characteristics & 0x0020)
+
+
+def check_windows_pe_laa(path: Path):
+    """Verify a real Windows PE candidate carries IMAGE_FILE_LARGE_ADDRESS_AWARE (0x0020)."""
+    data = path.read_bytes()
+    if not has_pe_large_address_aware(data):
+        if not data.startswith(b"MZ"):
+            sys.exit(f"{path}: Windows PE is missing valid MZ header (expected PE32 with IMAGE_FILE_LARGE_ADDRESS_AWARE 0x0020)")
+        sys.exit(f"{path}: Windows PE lacks IMAGE_FILE_LARGE_ADDRESS_AWARE (0x0020); link with -Wl,--large-address-aware")
+
+
 TEST_KIT_MARKER = b"ce-testkit-v1"   # port/platform/common/ce_testkit.cpp: only a --test-kit build carries it
 
 
-def check_public(binary: Path, windows: bool, *, with_ice=False, with_native_signaling=False):
-    if binary.exists() and TEST_KIT_MARKER in binary.read_bytes():
-        sys.exit(f"{binary}: a test-kit build (build.py --test-kit); journeys' twins are never packaged")
+def check_public(binary: Path, windows: bool):
     if binary.exists():
-        has_native_marker = b"CE-NATIVE-SIGNALING-V1" in binary.read_bytes()
-        if has_native_marker != with_native_signaling:
-            sys.exit("native-signaling binary requires its explicit package opt-in and matching marker")
-    elif with_native_signaling:
-        sys.exit("native-signaling package binary is missing")
+        raw = binary.read_bytes()
+        if TEST_KIT_MARKER in raw:
+            sys.exit(f"{binary}: a test-kit build (build.py --test-kit); journeys' twins are never packaged")
+        if b"CE-NATIVE-SIGNALING-V1" in raw:
+            sys.exit(f"{binary}: contains retired native-signaling marker; rebuild with build.py --public")
+        if ICE_FEATURE_MARKER in raw:
+            sys.exit(f"{binary}: contains retired ICE/libjuice marker; rebuild with build.py --public")
     target = "windows" if windows else "linux"
     deps.require_ffmpeg_shared(target)
-    ice_error = f"{binary}: contains ICE/libjuice; its licence and notice packaging has not been reviewed"
-    try:
-        has_ice_marker = ICE_FEATURE_MARKER in binary.read_bytes()
-    except OSError:
+    if not binary.exists():
         sys.exit(f"{binary}: package candidate missing or unreadable; build with build.py --public")
-    if has_ice_marker and not with_ice:
-        sys.exit(ice_error)
-    program = binary.read_bytes() if windows and not ALLOW_UNREPLACED else b""
-    if MODS_CHECK_COMMAND.encode() in program:		# a CE program: whether its mod loader may be on depends on mods.cpp
-        try:
-            mods_source = MODS_CPP.read_text(errors="replace")
-        except OSError:
-            sys.exit(f"{MODS_CPP}: cannot be read, and packaging a Windows program needs it to tell whether mods are off on Windows")
-        if problem := mods_windows_switch_problem(program, mods_source):
-            sys.exit(f"{binary}: {problem}")
     marker = WORK / "mirror/public-unreplaced.txt"
     if not marker.exists():
         sys.exit(f"{marker}: missing; build with build.py --public")
@@ -1180,30 +1102,20 @@ def check_public(binary: Path, windows: bool, *, with_ice=False, with_native_sig
         sys.exit(f"{binary}: cannot inspect candidate symbols; rebuild an unstripped public binary")
     if not syms.strip():
         sys.exit(f"{binary}: no candidate symbols; packaging requires an unstripped public binary")
-    has_ice_symbols = links_ice(syms)
-    if has_ice_symbols and not with_ice:
-        sys.exit(ice_error)
-    if with_ice and not (has_ice_marker and has_ice_symbols):
-        sys.exit(f"{binary}: explicit ICE package requires its retained feature tag and unstripped ICE symbols")
+    if links_ice(syms):
+        sys.exit(f"{binary}: contains retired ICE/libjuice symbols; rebuild with build.py --public")
     if re.search(r"NvStripifier|NvStripInfo|VertexCache", syms):
         sys.exit(f"{binary}: contains NvTriStrip; build with build.py --public")
-    has_enet = links_enet(syms)
-    if has_enet and not NETWORK:
-        sys.exit(f"{binary}: contains ENet, but the build folder is the default public flavour (no ENet notice would ship); rebuild without the network or with --with-network")
-    if NETWORK and not has_enet:
-        sys.exit(f"{binary}: the build folder says --with-network but the program has no ENet; rebuild with build.py --public --with-network")
+    if links_enet(syms):
+        sys.exit(f"{binary}: contains ENet symbols; Onslaught CE v0.2.0 Lean LTS must not link ENet")
     expected = {path.name for path in deps.ffmpeg_shared_files(target, runtime=True)}
     if windows:
         expected = {name.lower() for name in expected}
         tool = deps.DATA / "llvm-mingw/bin/llvm-readobj"
         imports = subprocess.run([str(tool), "--coff-imports", str(binary)], capture_output=True, text=True, check=True).stdout
-        if with_native_signaling and not re.search('(?im)^\\s*Name:\\s*WINHTTP\\.dll\\s*$', imports):
-            sys.exit('native-signaling Windows binary does not import WinHTTP')
         needed = {name.lower() for name in re.findall(r"^\s+Name: (\S+)\s*$", imports, re.M)}
     else:
         dyn = subprocess.run(["readelf", "-d", str(binary)], capture_output=True, text=True, check=True).stdout
-        if with_native_signaling and not re.search('\\(NEEDED\\).*\\[libcurl-gnutls\\.so\\.4\\]', dyn):
-            sys.exit('native-signaling Linux binary does not import pinned libcurl-GnuTLS')
         needed = set(re.findall(r"\(NEEDED\).*Shared library: \[([^]]+)\]", dyn))
         if "[$ORIGIN/lib]" not in dyn:
             sys.exit(f"{binary}: RUNPATH is not $ORIGIN/lib; build with build.py --public")
@@ -1292,23 +1204,20 @@ def main():
     ap.add_argument("--out", type=Path)
     ap.add_argument("--test", action="store_true", help="local test packages only: allow a build that still compiled "
                                                         "src/ files the public build must replace, or a program built with a test "
-                                                        "switch of build.py (--commander-test, --play-unit-test, --mods-windows-test); "
-                                                        "never upload these")
+                                                        "switch of build.py (--marker-test, --test-kit); never upload these")
     ap.add_argument("--build", type=Path, help="the build folder (default this checkout's local-data/port/build)")
-    ap.add_argument("--with-ice", action="store_true", help="explicit experimental ICE package: require exact ICE profile/receipts and include pinned libjuice source and licences")
-    ap.add_argument("--with-native-signaling", action="store_true", help="include the pinned native HTTPS dependencies, notices and matching source (requires --with-ice)")
     a = ap.parse_args()
     # Both runtime DLLs and the Linux SDL library stay fixed from validation until the archives are written.
     with deps.sdl_install_lock("linux"), deps.sdl_install_lock("windows"):
         package(a)
 
 
-def build_flavour(build: Path, *, with_ice=False) -> str:
-    """Public flavour; the optional ICE profile is recognised only with an explicit opt-in."""
+def build_flavour(build: Path) -> str:
+    """Public flavour; 0.2.0 Lean LTS packages only the default 'public' build."""
     marker = build / "flavour.txt"
     lines = marker.read_text().splitlines() if marker.exists() else []
     word = lines[0].strip() if lines else "public"
-    if word not in ("public", "public-network", *(("public-network-ice",) if with_ice else ())):
+    if word != "public":
         sys.exit(f"{marker}: unknown flavour {word!r}")
     build_test_switches(build)		# the lines after the word are build.py's test-build lines, or the file is not one this packager knows
     return word
@@ -1347,46 +1256,21 @@ def test_build_problem(build: Path):
 
 
 def package(a):
-    global ALLOW_UNREPLACED, NETWORK
+    global ALLOW_UNREPLACED
     ALLOW_UNREPLACED = a.test
     build = a.build or WORK / "build"
-    with_ice = getattr(a, "with_ice", False)
-    with_native_signaling = getattr(a, "with_native_signaling", False)
-    if with_native_signaling and not with_ice:
-        sys.exit("--with-native-signaling requires --with-ice")
-    native_payloads = None
-    flavour = build_flavour(build, with_ice=with_ice)
+    build_flavour(build)
     if not a.test and (problem := test_build_problem(build)):
         sys.exit(f"{build / 'flavour.txt'}: {problem}")
-    if with_ice and (flavour != "public-network-ice" or a.test):
-        sys.exit("--with-ice requires exactly public-network-ice and does not allow --test")
-    NETWORK = flavour in ("public-network", "public-network-ice")
-    ice_payloads = None
-    if with_ice:
-        import package_ice_inputs
-        if with_native_signaling:
-            import package_signaling_inputs
-            ice_payloads = package_ice_inputs.prepare(build, with_native_signaling=True)
-            try:
-                native_payloads = package_signaling_inputs.prepare()
-            except (OSError, ValueError) as error:
-                sys.exit(f"native-signaling package inputs: {error}")
-        else:
-            ice_payloads = package_ice_inputs.prepare(build)
     # Validate both candidates and their selected shared inputs before creating any package or copying symbols.
     for windows in (False, True):
         binary = build / ("windows/bea.exe" if windows else "linux/bea")
-        if with_ice:
-            if with_native_signaling:
-                check_public(binary, windows, with_ice=True, with_native_signaling=True)
-            else:
-                check_public(binary, windows, with_ice=True)
-        else:
-            check_public(binary, windows)
+        check_public(binary, windows)
     for target in ("linux", "windows"):
         deps.require_sdl_receipt(target)
         deps.require_sdl_link_receipt(build, target)
-    out = a.out or WORK / "release" / (a.version + "-ice" if with_ice else a.version)
+    check_windows_pe_laa(build / "windows/bea.exe")
+    out = a.out or WORK / "release" / a.version
     (out / "symbols").mkdir(parents=True, exist_ok=True)
     made = []
     epoch = source_epoch()
@@ -1395,11 +1279,6 @@ def package(a):
         exe = "bea.exe" if windows else "bea"
         saved = out / "symbols" / (f"bea-{a.version}.exe" if windows else f"bea-{a.version}")
         shutil.copy2(src, saved)
-        ice_payload = ice_payloads["windows" if windows else "linux"] if with_ice else None
-        native_payload = native_payloads["windows" if windows else "linux"] if native_payloads else None
-        if with_ice:
-            package_ice_inputs.check_snapshot(saved, ice_payload["binaries"]["game"])
-            src = saved
         if not a.test:
             check_compiled_version(src, a.version)
         stripped = out / ("stage-" + exe)
@@ -1415,9 +1294,6 @@ def package(a):
             sys.exit(f"{launcher}: an updater test build (test key, test hooks); build the release launcher")
         saved_launcher = out / "symbols" / (f"onslaught-ce-{a.version}.exe" if windows else f"onslaught-ce-launch-{a.version}")
         shutil.copy2(launcher, saved_launcher)
-        if with_ice:
-            package_ice_inputs.check_snapshot(saved_launcher, ice_payload["binaries"]["launcher"])
-            launcher = saved_launcher
         if not a.test:
             check_compiled_version(launcher, a.version)
         lstripped = out / ("stage-" + launcher_name)
@@ -1427,56 +1303,9 @@ def package(a):
         files[f"{top}/{launcher_name}"] = (lstripped.read_bytes(), 0o755)
         lstripped.unlink()
         files.update({f"{top}/{k}": (v, 0o644) for k, v in licences(windows).items()})
-        with_text_chat = False
-        if with_ice and ice_payload and "source/libjuice-PROVENANCE.json" in ice_payload["files"]:
-            prov = json.loads(ice_payload["files"]["source/libjuice-PROVENANCE.json"].decode("utf-8"))
-            with_text_chat = bool(prov.get("build", {}).get("with_text_chat", with_native_signaling))
-        elif with_native_signaling:
-            with_text_chat = True
         files[f"{top}/THIRD-PARTY-NOTICES.txt"] = (notices(a.version, windows), 0o644)
         files[f"{top}/README.txt"] = (readme(a.version, windows), 0o644)
-        files[f"{top}/NOTICE.txt"] = (
-            notice(a.version, windows, with_ice=with_ice,
-                   with_native_signaling=with_native_signaling, with_text_chat=with_text_chat),
-            0o644,
-        )
-        if with_ice:
-            files.update({f"{top}/{name}": (data, 0o644) for name, data in ice_payload["files"].items()})
-            files[f"{top}/THIRD-PARTY-NOTICES.txt"] = (files[f"{top}/THIRD-PARTY-NOTICES.txt"][0] + b"\n" + ice_payload["notice"], 0o644)
-            files[f"{top}/NOTICE.txt"] = (files[f"{top}/NOTICE.txt"][0] + b"\nSee ICE-SOURCE-NOTICE.txt for libjuice source and licence options.\n", 0o644)
-            files[f"{top}/README.txt"] = (package_ice_inputs.readme(files[f"{top}/README.txt"][0]), 0o644)
-        if native_payload:
-            for name, data in native_payload["files"].items():
-                key = f"{top}/{name}"
-                if key in files:
-                    sys.exit("native-signaling input collides with an existing package file")
-                files[key] = (data, 0o644)
-            for name in ("THIRD-PARTY-NOTICES.txt", "NOTICE.txt"):
-                key = f"{top}/{name}"
-                files[key] = (files[key][0] + native_payload["notice"], files[key][1])
-            key = f"{top}/README.txt"
-            old_ice_banner = (
-                b"EXPERIMENTAL ICE-enabled package. The connection instructions below describe direct-IP mode.\n"
-                b"This build does not include a provider account, server address or TURN credentials.\n"
-            )
-            new_online_banner = (
-                b"EXPERIMENTAL Online Multiplayer & ICE-enabled package. See \"Online Multiplayer (Play Online)\" at the end of\n"
-                b"this file for lobby play, and \"Network game\" below for direct-IP mode. This build does not include a\n"
-                b"personal provider account or embedded TURN credentials; entering Play Online contacts the configured lobby server.\n"
-            )
-            readme_bytes = files[key][0].replace(old_ice_banner, new_online_banner, 1)
-            online_note = (
-                b"\nOnline Multiplayer (Play Online)\n"
-                b"- Main Menu > Multiplayer > Play Online (or press O) opens the 2 to 4 player online lobby browser,\n"
-                b"  room creation, 6-character join codes, lobby chat, ready/side/Battle Engine selection and profile.\n"
-                b"- Zero-account Ed25519 profiles are stored locally in your user folder (online-profile.key / .ini).\n"
-                b"- Entering Play Online contacts the configured lobby server (overridable via lobby_url= in ce.ini).\n"
-                b"- Matches use direct STUN peer-to-peer by default (which shares your IP with the host) and fall back\n"
-                b"  to Cloudflare Realtime TURN relay when needed, or strictly hide your IP with Relay Only enabled.\n"
-                b"- Direct LAN / IP two-player co-op remains available under Direct LAN / IP and Onslaught CE > Network Game.\n"
-                b"\nNative-signaling dependency source and license notices are included; see NATIVE-SIGNALING-SOURCE-NOTICE.txt.\n"
-            )
-            files[key] = (readme_bytes + online_note, files[key][1])
+        files[f"{top}/NOTICE.txt"] = (notice(a.version, windows), 0o644)
         shipped = list(WINDOWS_DLLS) if windows else [(d / so).resolve() for d, so in LINUX_LIBS]
         bad = [f"{f.name}: {l}" for f in shipped for l in machine_paths(f)]
         if bad:
@@ -1503,23 +1332,12 @@ def package(a):
                 files[f"{top}/lib/{so}"] = (set_elf32_runpath((d / so).resolve().read_bytes()), 0o755)
             files[f"{top}/onslaught-ce"] = (LAUNCHER.encode(), 0o755)
             files[f"{top}/preflight.sh"] = (PREFLIGHT.replace("@GLIBC@", GLIBC).encode(), 0o755)
-            native_elfs = []
-            if native_payload:
-                for soname, data in native_payload["libraries"].items():
-                    patched = set_elf32_runpath(data)
-                    key = f"{top}/lib/{soname}"
-                    if key in files:
-                        if files[key][0] != patched:
-                            sys.exit("native-signaling SDK library conflicts with an existing runtime")
-                    else:
-                        native_elfs.append(native_payload["paths"][soname])
-                    files[key] = (patched, 0o755)
-            needed = glibc_needed(list([src, launcher] + [(d / so).resolve() for d, so in LINUX_LIBS]) + native_elfs)
+            needed = glibc_needed([src, launcher] + [(d / so).resolve() for d, so in LINUX_LIBS])
             if needed != GLIBC:
                 sys.exit(f"{top}: the programs and libraries need glibc {needed}, but package.py's GLIBC (README.txt, "
                          f"preflight.sh, public/README.md and the release notes) says {GLIBC}")
             if deps.SYSROOT:
-                gaps = sysroot_gaps(list([src, launcher] + [(d / so).resolve() for d, so in LINUX_LIBS]) + native_elfs)
+                gaps = sysroot_gaps([src, launcher] + [(d / so).resolve() for d, so in LINUX_LIBS])
                 if gaps:
                     sys.exit(f"{top}: needs system library versions the Steam Runtime 3 sysroot does not have:\n  " + "\n  ".join(gaps))
             pkg = out / f"{top}.tar.gz"

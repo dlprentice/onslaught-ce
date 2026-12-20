@@ -12,31 +12,7 @@ extern "C" int PortCeRecordFeaturesAllowed(void) __attribute__((weak));
 extern bool PortCeLayer();
 extern bool PortRecording();
 extern bool PortCeMenus();
-extern bool PortCeExperimental(const char *mode) __attribute__((weak));
-extern bool CeCmdMapOn() __attribute__((weak));
-extern bool PortCeOneScreenMatch() __attribute__((weak));
-extern bool CeCmdMatch() __attribute__((weak));
-extern "C" int PortCeMultiBeActive(void) __attribute__((weak));
-extern "C" int PortCeSoloSkirmishActive(void) __attribute__((weak));
-extern "C" int PortCeSoloControlsActive(void) __attribute__((weak));
-extern "C" int PortCeBattleEngineIsLocalHuman(const void *be) __attribute__((weak));
-extern "C" int PortCeMultiBeIsAuxEngine(const void *be) __attribute__((weak));
-extern "C" int PortCeCarrierClashBeInStasis(const void *be) __attribute__((weak));
-extern "C" int PortCeLivingSandboxBeInStasis(const void *be) __attribute__((weak));
-extern "C" int PortCeFlagshipDuelBeInStasis(const void *be) __attribute__((weak));
-extern "C" bool PortCeEditorActive(void) __attribute__((weak));
-extern "C" bool PortCeMuseumVisitActive(void) __attribute__((weak));
-extern "C" bool PortCeCarrierClashActive(void) __attribute__((weak));
-extern "C" bool PortCeLivingSandboxActive(void) __attribute__((weak));
-extern "C" bool PortCeFlagshipDuelActive(void) __attribute__((weak));
-extern "C" bool PortCeTestBenchActive(void) __attribute__((weak));
 
-#ifndef CE_NETWORK_OFF
-extern "C" int CE_LockstepRequested(void);
-extern "C" int CE_LockstepActive(void);
-extern "C" int CE_WorldActive(void);
-extern "C" int PortCeOnlineMatchActive(void) __attribute__((weak));
-#endif
 
 namespace {
 
@@ -48,39 +24,9 @@ struct CeGamePolicyAccess : CGame
 	}
 };
 
-bool IsOneScreenMatch()
-{
-	return PortCeOneScreenMatch && PortCeOneScreenMatch();
-}
-
-bool IsOnlineSession()
-{
-#ifndef CE_NETWORK_OFF
-	return CeModeActive(CE_MODE_ONLINE_MATCH) ||
-	       CE_LockstepRequested() != 0 ||
-	       CE_LockstepActive() != 0 ||
-	       CE_WorldActive() != 0 ||
-	       (PortCeOnlineMatchActive && PortCeOnlineMatchActive() != 0);
-#else
-	return CeModeActive(CE_MODE_ONLINE_MATCH);
-#endif
-}
-
 bool IsCustomWorldOwnerActive()
 {
-	return CeModeActive(CE_MODE_EDITOR) ||
-	       CeModeActive(CE_MODE_MUSEUM_VISIT) ||
-	       CeModeActive(CE_MODE_BONUS_LEVEL) ||
-	       CeModeActive(CE_MODE_CARRIER_CLASH) ||
-	       CeModeActive(CE_MODE_LIVING_SANDBOX) ||
-	       CeModeActive(CE_MODE_FLAGSHIP_DUEL) ||
-	       CeModeActive(CE_MODE_TEST_BENCH) ||
-	       (PortCeEditorActive && PortCeEditorActive()) ||
-	       (PortCeMuseumVisitActive && PortCeMuseumVisitActive()) ||
-	       (PortCeCarrierClashActive && PortCeCarrierClashActive()) ||
-	       (PortCeLivingSandboxActive && PortCeLivingSandboxActive()) ||
-	       (PortCeFlagshipDuelActive && PortCeFlagshipDuelActive()) ||
-	       (PortCeTestBenchActive && PortCeTestBenchActive());
+	return CeModeActive(CE_MODE_BONUS_LEVEL);
 }
 
 } // namespace
@@ -91,11 +37,7 @@ bool CePolicyIsPureSinglePlayerCampaign()
 		return !GAME.IsMultiplayer() && GAME.GetNPlayers() <= 1;
 	if (GAME.IsMultiplayer() || GAME.GetNPlayers() != 1)
 		return false;
-	if (IsOnlineSession() || IsOneScreenMatch() || IsCustomWorldOwnerActive())
-		return false;
-	if (PortCeMultiBeActive && PortCeMultiBeActive())
-		return false;
-	if (PortCeSoloSkirmishActive && PortCeSoloSkirmishActive())
+	if (IsCustomWorldOwnerActive())
 		return false;
 	return true;
 }
@@ -107,37 +49,7 @@ uint32_t CePolicyActiveToggles()
 #else
 	if (!PortCeLayer())
 		return CE_TOGGLE_NONE;
-	uint32_t mask = CE_TOGGLE_NONE;
-	const bool online = IsOnlineSession();
-	const bool solo = (PortCeSoloSkirmishActive && PortCeSoloSkirmishActive() != 0);
-	const bool multiBe = (PortCeMultiBeActive && PortCeMultiBeActive() != 0);
-	if (solo)
-		mask |= CE_TOGGLE_SOLO_SKIRMISH;
-	if (multiBe)
-		mask |= CE_TOGGLE_MULTI_BE;
-	if (solo || multiBe)
-		mask |= CE_TOGGLE_AI_PILOTS;
-	// Commander & Play-Any-Unit are disallowed under Editor, Museum Visit, recordings, and Online Match v1,
-	// and stay strictly gated on their actual feature enablement (0 overhead when OFF).
-	const bool recordingFenced = PortRecording() && !(PortCeRecordFeaturesAllowed && PortCeRecordFeaturesAllowed());
-	const bool allowTactical = PortCeMenus() && !recordingFenced && !online &&
-	                           !CeModeActive(CE_MODE_EDITOR) && !(PortCeEditorActive && PortCeEditorActive()) &&
-	                           !CeModeActive(CE_MODE_MUSEUM_VISIT) && !(PortCeMuseumVisitActive && PortCeMuseumVisitActive());
-	if (allowTactical)
-	{
-		const bool singleViewportEligible = !GAME.IsMultiplayer() || IsOneScreenMatch() || solo;
-		const bool cmdEnabled = CeCmdMapOn ? CeCmdMapOn() : (PortCeExperimental && PortCeExperimental("commander"));
-		const bool playUnitEnabled = PortCeExperimental && PortCeExperimental("play_unit");
-		if (CeModeActive(CE_MODE_COMMANDER) || (cmdEnabled && singleViewportEligible))
-			mask |= CE_TOGGLE_COMMANDER;
-		if (CeModeActive(CE_MODE_PLAY_UNIT) || (playUnitEnabled && singleViewportEligible))
-			mask |= CE_TOGGLE_PLAY_UNIT;
-	}
-	if (!online && (mask & CE_TOGGLE_AI_PILOTS))
-		mask |= CE_TOGGLE_AI_STRATEGIST;
-	if (!CeModeActive(CE_MODE_MUSEUM_VISIT) && !(PortCeMuseumVisitActive && PortCeMuseumVisitActive()))
-		mask |= CE_TOGGLE_FLIGHT;
-	return mask;
+	return CE_TOGGLE_FLIGHT;
 #endif
 }
 
@@ -149,12 +61,6 @@ bool CePolicyIsSplitViewport()
 	if (!PortCeLayer())
 		return GAME.IsMultiplayer() != FALSE;
 	if (!GAME.IsMultiplayer())
-		return false;
-	if (IsOneScreenMatch() || IsOnlineSession())
-		return false;
-	if (PortCeSoloSkirmishActive && PortCeSoloSkirmishActive() != 0)
-		return false;
-	if (CeCmdMatch && CeCmdMatch() && (!CeCmdMapOn || CeCmdMapOn()))
 		return false;
 	if (CeGamePolicyAccess::FullscreenMultiplayer())
 		return false;
@@ -182,11 +88,7 @@ bool CePolicyHudScaleEligible()
 	return !GAME.IsMultiplayer() && ENGINE.GetNumViewpoints() == 1;
 #else
 	const bool singleView = !CePolicyIsSplitViewport() && ENGINE.GetNumViewpoints() == 1;
-#ifndef CE_NETWORK_OFF
-	return CE_LockstepRequested() != 0 || singleView;
-#else
 	return singleView;
-#endif
 #endif
 }
 
@@ -197,11 +99,6 @@ bool CePolicyFullDetailShading()
 #else
 	if (!PortCeLayer())
 		return !GAME.IsMultiplayer();
-#ifndef CE_NETWORK_OFF
-	// Keep retail multiplayer mirror-pass gating during active lockstep sessions so peer render passes never drift.
-	if (CE_LockstepRequested() || CE_LockstepActive())
-		return !GAME.IsMultiplayer();
-#endif
 	return !CePolicyIsSplitViewport();
 #endif
 }
@@ -231,14 +128,8 @@ CeAudioListenerMode CePolicyAudioListenerMode()
 
 bool CePolicyBeIsLocalHuman(const void *be)
 {
-#ifndef CE_VERSION
 	(void)be;
 	return true;
-#else
-	if (!PortCeLayer())
-		return true;
-	return PortCeBattleEngineIsLocalHuman ? (PortCeBattleEngineIsLocalHuman(be) != 0) : true;
-#endif
 }
 
 uint8_t CePolicyHumanControllerMask()
@@ -270,48 +161,28 @@ bool CePolicyAllowDualBindOnP0()
 		return !GAME.IsMultiplayer();
 	if (!GAME.IsMultiplayer())
 		return true;
-	return PortCeSoloControlsActive ? (PortCeSoloControlsActive() != 0) : !CePolicyIsSplitViewport();
+	return !CePolicyIsSplitViewport();
 #endif
 }
 
 bool CePolicyRequireP2Bindings()
 {
-	if (!PortCeLayer())
-		return GAME.IsMultiplayer() != FALSE;
-	if (IsOnlineSession() || IsOneScreenMatch() || (PortCeSoloSkirmishActive && PortCeSoloSkirmishActive()))
-		return false;
 	return GAME.IsMultiplayer() != FALSE;
 }
 
 bool CePolicyAllowPause()
 {
-#ifndef CE_NETWORK_OFF
-	if (CE_LockstepActive())
-		return false;
-#endif
 	return true;
 }
 
 bool CePolicyAllowRetry()
 {
-#ifndef CE_NETWORK_OFF
-	if (CE_LockstepActive())
-		return false;
-#endif
 	return true;
 }
 
 int CePolicyParticleSystemCap()
 {
-#ifndef CE_VERSION
 	return GAME.IsMultiplayer() ? 12 : 8;
-#else
-	if (!PortCeLayer())
-		return GAME.IsMultiplayer() ? 12 : 8;
-	if (PortCeMultiBeActive && PortCeMultiBeActive())
-		return 18;
-	return GAME.IsMultiplayer() ? 12 : 8;
-#endif
 }
 
 bool CePolicyUseEnhancedMorphAnims()
@@ -335,18 +206,6 @@ float CePolicyMorphAnimMultiplier(bool intoWalker, bool airborneTakeoff)
 
 CeDeathAction CePolicyDeathAction(const void *be)
 {
-#ifndef CE_VERSION
 	(void)be;
 	return CE_DEATH_RETAIL;
-#else
-	if (!PortCeLayer() || !be)
-		return CE_DEATH_RETAIL;
-	if ((PortCeCarrierClashBeInStasis && PortCeCarrierClashBeInStasis(be) != 0) ||
-	    (PortCeLivingSandboxBeInStasis && PortCeLivingSandboxBeInStasis(be) != 0) ||
-	    (PortCeFlagshipDuelBeInStasis && PortCeFlagshipDuelBeInStasis(be) != 0))
-		return CE_DEATH_STASIS_RESCUE;
-	if (PortCeMultiBeIsAuxEngine && PortCeMultiBeIsAuxEngine(be) != 0)
-		return CE_DEATH_AUX_RESPAWN;
-	return CE_DEATH_RETAIL;
-#endif
 }

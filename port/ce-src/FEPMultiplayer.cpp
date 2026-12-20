@@ -14,24 +14,10 @@
 extern int	gControlPreset;						// 00677d70 (the controls page's ApplyControlPreset)
 void		ApplyControlPreset(int preset);		// 00453780
 bool		AllControlBindingsSet(int index);	// 00456650 (FEPControls.cpp): FALSE while a configurable control has no input
-#ifndef BEA_SEALED /* ce: 0375 0382 */
-#ifdef CE_VERSION
-extern "C" int PortCeSoloSkirmishActive(void) __attribute__((weak));
-extern "C" bool PortCeMpOnlineOffered(void) __attribute__((weak));
-#endif
-#endif /* ce */
 
 // FUNCTION: 0x0051c980 init:ZERO_FVECTOR
 // FUNCTION: 0x0051c9a0 init:ID_FMATRIX
 
-#ifndef BEA_SEALED /* ce: 0380 */
-#ifndef CE_NETWORK_OFF
-#ifdef CE_VERSION
-extern "C" void PortCeOnlineUiMultiplayerProcess(int active) __attribute__((weak));
-extern "C" void PortCeOnlineUiMultiplayerRender(float transition) __attribute__((weak));
-#endif
-#endif
-#endif /* ce */
 //*********************************************************************************
 // The level in each grid cell, row by row (the switch at 0051ca89, table 0051cb68).
 static SINT	get_mp_level(SINT n)
@@ -148,7 +134,7 @@ void	CFEPMultiplayer::ButtonPressed(SINT button, float val)	// FUNCTION: 0x0051c
 		{
 #ifndef BEA_SEALED /* ce: 0382 */
 #ifdef CE_VERSION
-			if ((!AllControlBindingsSet(1)) && !(PortCeSoloSkirmishActive && PortCeSoloSkirmishActive()))
+			if (!AllControlBindingsSet(1))
 			{
 				if (gControlPreset == 1)
 				{
@@ -194,16 +180,6 @@ void	CFEPMultiplayer::ButtonPressed(SINT button, float val)	// FUNCTION: 0x0051c
 //*********************************************************************************
 void	CFEPMultiplayer::Process(EFEPState state)	// FUNCTION: 0x0051d020
 {
-#ifndef BEA_SEALED /* ce: 0380 */
-#ifndef CE_NETWORK_OFF
-#ifdef CE_VERSION
-	if ((state == FEPS_ACTIVE) && PortCeOnlineUiMultiplayerProcess)
-	{
-		PortCeOnlineUiMultiplayerProcess(1);
-	}
-#endif
-#endif
-#endif /* ce */
 	if (fabsf(mPos - mPosDest) > 1.f)
 	{
 		float delta = (mPosDest - mPos) / 4.f;
@@ -235,15 +211,7 @@ void	CFEPMultiplayer::Process(EFEPState state)	// FUNCTION: 0x0051d020
 	}
 
 	// the second player needs every control bound
-#ifndef BEA_SEALED /* ce: 0375 0382 */
-#ifdef CE_VERSION
-	if ((state == FEPS_ACTIVE) && (!AllControlBindingsSet(1)) && !(PortCeSoloSkirmishActive && PortCeSoloSkirmishActive()) && !(PortCeMpOnlineOffered && PortCeMpOnlineOffered()))
-#else
 	if ((state == FEPS_ACTIVE) && (!AllControlBindingsSet(1)))
-#endif
-#else
-	if ((state == FEPS_ACTIVE) && (!AllControlBindingsSet(1)))
-#endif /* ce */
 	{
 		if (gControlPreset == 1)
 		{
@@ -442,16 +410,6 @@ void	CFEPMultiplayer::Render(float transition, EFrontEndPage dest)
 	float	off = d * d * 3000.f;
 
 	render_mp_description(*this, ta, off, size);
-#ifndef BEA_SEALED /* ce: 0380 */
-#ifndef CE_NETWORK_OFF
-#ifdef CE_VERSION
-	if (PortCeOnlineUiMultiplayerRender)
-	{
-		PortCeOnlineUiMultiplayerRender(transition);
-	}
-#endif
-#endif
-#endif /* ce */
 	FRONTEND.GetCommonPage()->RenderHelpText(1, transition);
 	FRONTEND.DrawTitleBar(FET.GetText(FEX_MULTIPLAYER2), transition, dest);
 

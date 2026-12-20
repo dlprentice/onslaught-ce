@@ -3,20 +3,8 @@
 // WinMain (src/ltshell.cpp) with the command line rebuilt from argv, as Windows would pass it.
 #include "../common/runmode.h"
 #include "handles.h"
-#include "../common/mods.h"
 #include "../common/platform.h"
 #include "../common/feel.h"
-#ifdef CE_VERSION
-#include "../../game/ce_project.h"
-#include "../../game/ce_archive_scanner.h"
-extern "C" void PortCeSandboxSetCliOptIn(bool enabled);
-#endif
-#ifndef CE_NETWORK_OFF
-#include "../common/ce_netlobby.h"
-#if defined(CE_NETWORK_SIGNALING)
-#include "../../network/signaling_https.h"
-#endif
-#endif
 
 #include <SDL3/SDL.h>
 #include <stdio.h>
@@ -40,36 +28,6 @@ int main(int argc, char **argv)
 		printf("Onslaught CE V%s\n", CE_VERSION);
 		return 0;
 	}
-	if (argc > 1 && !strcmp(argv[1], "--check-mods"))	// the loader's startup checks and nothing else (mods.h)
-	{
-		PortPathsNamesOnly();
-		int status = PortModsCheck(argc - 2, argv + 2);
-		fflush(NULL);
-		_exit(status);
-	}
-	if (argc > 1 && !strcmp(argv[1], "--archive-scan"))	// crash-isolated retail mesh scanner (ce_archive_scanner.h)
-	{
-		PortPathsNamesOnly();
-		int status = PortCeArchiveScanCli(argc - 2, argv + 2);
-		fflush(NULL);
-		_exit(status);
-	}
-	for (int i = 1; i < argc; i++)
-	{
-		if (!strcmp(argv[i], "--sandbox-profile"))
-		{
-			PortCeSandboxSetCliOptIn(true);
-			break;
-		}
-	}
-#endif
-    if (!PortPathsProjectPreflight()) return 1;
-#ifndef CE_NETWORK_OFF
-#if defined(CE_NETWORK_SIGNALING)
-	// The pinned curl global lifecycle begins before any SDL/audio worker can
-	// start. Failure leaves the explicit signaling factory unavailable.
-	(void)CeInitializeSignalHttps();
-#endif
 #endif
 	PortPathsInit();
 	// dxvk-native finds its window system through this; SDL3 is the port's.
@@ -84,20 +42,10 @@ int main(int argc, char **argv)
 	}
 	size_t len = 1;
 	for (int i = 1; i < argc; i++)
-	{
-#ifdef CE_VERSION
-		if (!strcmp(argv[i], "--sandbox-profile"))
-			continue;
-#endif
 		len += strlen(argv[i]) + 1;
-	}
 	char *cmdline = (char *)calloc(1, len);
 	for (int i = 1; i < argc; i++)
 	{
-#ifdef CE_VERSION
-		if (!strcmp(argv[i], "--sandbox-profile"))
-			continue;
-#endif
 		if (cmdline[0])
 			strcat(cmdline, " ");
 		strcat(cmdline, argv[i]);
@@ -111,10 +59,6 @@ int main(int argc, char **argv)
 	unsetenv("BEA_CE_GAME_FOLDER_LOGGED");
 	PortRunModeNow();	// the run mode is decided once, here, and logged (runmode.h)
 	int rc = WinMain(GetModuleHandleA(NULL), NULL, cmdline, SW_SHOWNORMAL);
-#ifdef CE_VERSION
-	// The game's shell drops CSystem::Run's result and returns its last message's value, whichever way the level ended.
-	if (PortCeProjectRequested()) rc = PortCeProjectExitStatus();
-#endif
 	PortSessionSummary();
 #ifdef CE_VERSION
 	if (PortCeBugClipShutdown) PortCeBugClipShutdown();
@@ -133,12 +77,6 @@ int main(int argc, char **argv)
 	if (PORT_FEEL_ON()) PortFeelFlush();		// the frame-feel log (feel.h): _exit below runs no atexit handler
 	PortReplayAtExit();
 	fflush(NULL);
-#ifndef CE_NETWORK_OFF
-	// A network game's restart (ce_netlobby.h): into the game process after the lobby's Start, or back to the front end
-	// after the match. It replaces this process and returns only when nothing is due.
-	CE_LobbyAfterExit();
-	// The test-only exit hook runs last, right before _exit, after every other exit step has had its turn.
-#endif
 	if (PortExitHook)
 		PortExitHook(rc);
 	_exit(rc);

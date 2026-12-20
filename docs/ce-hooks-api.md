@@ -3,7 +3,7 @@
 
 This document is the contributor reference for the Community Edition (CE) **compiled C++ engine hook layer** (`port/game/ce_hooks.h`, `port/game/ce_hooks.cpp`, `port/game/ce_hooks_dispatch.h`, `port/game/ce_hooks_check.cpp`).
 
-> **Scope — compiled contributors vs. runtime mods:** `ce_hooks` is a **compile-time C++ extension surface** for contributors building Onslaught CE from source. Runtime schema-1 mods loaded from the player's `mods/` folder are **data-only** (asset, level, and text overrides); they cannot load native code or register hook handlers.
+> **Scope:** `ce_hooks` is a **compile-time C++ extension surface** for contributors building Onslaught CE from source. Runtime mods were retired in Onslaught CE v0.2.0 and moved to the upcoming 64-bit edition.
 
 ## 1. Versioning & Compatibility Contract
 
@@ -18,7 +18,7 @@ This document is the contributor reference for the Community Edition (CE) **comp
 
 - **Major version (`CE_HOOKS_API_VERSION_MAJOR`)**: increments on breaking signature, struct layout, enum value, or dispatch-contract changes.
 - **Minor version (`CE_HOOKS_API_VERSION_MINOR`)**: increments on backwards-compatible additions (new hook points or appended enum values).
-- **Compile-time verification**: `port/game/ce_hooks.cpp` asserts `CE_HOOKS_API_VERSION` and `CE_HOOKS_POINT_COUNT`, and `port/tools/ce_hooks_tests.py` verifies exact parity across the header, table, host stubs, weak test stubs, and `port/ce-src/` overlay sites.
+- **Compile-time verification**: `port/game/ce_hooks.cpp` asserts `CE_HOOKS_API_VERSION` and `CE_HOOKS_POINT_COUNT`, keeping the header, dispatch table, and `port/ce-src/` overlay sites in sync.
 - **Zero-overhead private builds**: when `CE_VERSION` is not defined, every `ce_hook_*` compiles to an empty/passthrough function (`ce_hook_key_capture` returns `false`, `ce_hook_command_push` returns `false`, `ce_hook_render_camera` returns `camera`, `ce_hook_hud_focus` returns `be`, `ce_hook_spawner_trigger` leaves `trigger->allow == true`).
 
 ## 2. Architecture & Invariants
@@ -29,7 +29,7 @@ Every engine touchpoint lives in a **numbered overlay block inside `port/ce-src/
 
 Every hook point and every handler row carries a tag (`CE_HOOK_SIM` or `CE_HOOK_RENDER`):
 
-- **`CE_HOOK_SIM`**: runs on the deterministic simulation or lifecycle cadence (identical across replays and lockstep peers). Handlers may read and write game state.
+- **`CE_HOOK_SIM`**: runs on the deterministic simulation or lifecycle cadence (identical across deterministic replays). Handlers may read and write game state.
 - **`CE_HOOK_RENDER`**: runs at frame rate or presentation boundaries. Handlers may read game state and draw or answer UI input, and **must never mutate simulation state**.
 
 Enforcement is two-layered:
@@ -44,8 +44,9 @@ Each table row declares:
 - **Slot (`int`)**: strictly ascending within a point (leave gaps like `10, 20, 30` so future handlers can insert cleanly without renumbering).
 - **Gate (`CeHookGate`)**:
   - `CE_GATE_VERSION`: active in every `CE_VERSION` build.
-  - `CE_GATE_LAYER`: active only while `PortCeLayer()` is true — automatically disabled during faithful replays, recordings, probes, and determinism sweeps (`BEA_PORT_CLOCK`, `BEA_PORT_TAPE`, `BEA_PORT_PROBES`, `BEA_PORT_RECORD`). **Use `CE_GATE_LAYER` for all gameplay/feature/mod hooks that must never perturb faithful replay parity.**
-- **Mode (`CeMode`, `port/game/ce_modes.h`)**: `CE_MODE_NONE` (always open) or a specific exclusive mode (`CE_MODE_EDITOR`, `CE_MODE_MUSEUM_VISIT`, `CE_MODE_BONUS_LEVEL`, `CE_MODE_COMMANDER`, `CE_MODE_PLAY_UNIT`, `CE_MODE_PROJECT`, `CE_MODE_CARRIER_CLASH`, `CE_MODE_LIVING_SANDBOX`, `CE_MODE_FLAGSHIP_DUEL`, `CE_MODE_ONLINE_MATCH`).
+  - `CE_GATE_LAYER`: active only while `PortCeLayer()` is true — automatically disabled during faithful replays, faithful recordings (`--record-faithful`), probes, and determinism sweeps (`BEA_PORT_CLOCK`, `BEA_PORT_TAPE`, `BEA_PORT_PROBES`, `BEA_PORT_RECORD` without `BEA_PORT_RECORD_CE=1`), while staying enabled for ordinary CE recordings (`--record`, which sets `BEA_PORT_RECORD_CE=1`). **Use `CE_GATE_LAYER` for all gameplay/feature hooks that must never perturb faithful replay parity.**
+  - **`PortCeSimulationAllowed()` (`port/platform/common/ce.cpp`) & `OrdinaryPlay()` (`port/game/ce_dodge_assist.cpp`)**: simulation-altering CE fixes such as `ce: 0410` and `ce: 0451` gate on `PortCeSimulationAllowed()`, which stays `false` under any recording, replay, tape, clock, probe, lockstep, or demo/attract mode (`-playabledemo`, `-autoconfigtest`, `-recorddemo`, `-playbackdemo`, `-stresstest`, `-attractmode`) — even if `BEA_PORT_CE_LAYER=1` is forced for visual overlays. Input-level assists that also run in ordinary CE recordings (`--record`) use `OrdinaryPlay()`, which mirrors those fences while honoring `BEA_PORT_RECORD_CE=1` only outside faithful runs and demos.
+- **Mode (`CeMode`, `port/game/ce_modes.h`)**: `CE_MODE_NONE` (always open) or a specific exclusive mode (`CE_MODE_BONUS_LEVEL`).
 
 ### 2.3 Dispatch Modes (`port/game/ce_hooks_dispatch.h`)
 
@@ -56,7 +57,7 @@ Each table row declares:
 | `POSITIONAL_INSERT` | Runs open rows in order; each row supplies a target index resolved via `CeHookPlace(count, position)` (`-1` or past end appends). |
 | `FILTER` | Runs open rows in order over shared mutable state (`char *dest` or `CeSpawnerTrigger *`); each handler sees earlier handlers' modifications. |
 | `COMMAND_APPLY` | Drains `CeHookCommandQueue` (capacity 64, queued via `ce_hook_command_push`, `kind != 0`), oldest first, broadcasting each command to open rows and clearing the queue. |
-| `OVERRIDE_CHAIN` | Runs every open row in **ascending slot order**, passing each returned value into the next handler (`value = fn(value, ...)`). Returning the input argument is a clean passthrough; when multiple handlers override the value, **last-writer-wins** applies unless the later handler explicitly yields on prior overrides (for example, on `render_camera`, slot `30` `multibe_camera` runs after slot `20` `playunit_camera` and slot `10` `commander_camera` and passes through whenever an earlier camera override, Commander, Play-Any-Unit, or FreeCam owns the view). |
+| `OVERRIDE_CHAIN` | Runs every open row in **ascending slot order**, passing each returned value into the next handler (`value = fn(value, ...)`). Returning the input argument is a clean passthrough; when multiple handlers override the value, **last-writer-wins** applies unless the later handler explicitly yields on prior overrides. |
 
 ## 3. Complete Hook Point Reference (25 Points)
 
@@ -90,74 +91,42 @@ Each table row declares:
 
 ### 3.1 Registered Built-in Handlers (25 Hook Points)
 
-The compiled dispatch table in `port/game/ce_hooks.cpp` wires the following built-in CE handlers (55 rows across 18 active hook points; 7 points are currently open for extension):
+The compiled dispatch table in `port/game/ce_hooks.cpp` wires the following built-in CE handlers (9 rows across 4 active hook points; 21 points are currently open for extension):
 
 | Point | Slot | Handler Name | Tag | Gate | Mode | Owner Module |
 |---|---|---|---|---|---|---|
 | `boot` | — | *(open — no built-in rows)* | `SIM` | — | — | — |
-| `exit` | `10` | `ai_strategist_shutdown` | `SIM` | `CE_GATE_VERSION` | `CE_MODE_NONE` | `port/game/ai/ce_ai_strategist_l3.cpp` |
-| `level_begin` | `10` | `multibe_level_begin` | `SIM` | `CE_GATE_LAYER` | `CE_MODE_NONE` | `port/game/ce_multibe.cpp` |
-| `level_begin` | `20` | `carrier_clash_level_begin` | `SIM` | `CE_GATE_LAYER` | `CE_MODE_NONE` | `port/game/ce_carrier_clash.cpp` |
-| `level_begin` | `30` | `living_sandbox_level_begin` | `SIM` | `CE_GATE_LAYER` | `CE_MODE_NONE` | `port/game/ce_sandbox_director.cpp` |
-| `level_begin` | `40` | `flagship_duel_level_begin` | `SIM` | `CE_GATE_LAYER` | `CE_MODE_NONE` | `port/game/ce_flagship_duel.cpp` |
+| `exit` | — | *(open — no built-in rows)* | `SIM` | — | — | — |
+| `level_begin` | — | *(open — no built-in rows)* | `SIM` | — | — | — |
 | `level_end` | `10` | `palette_close` | `SIM` | `CE_GATE_VERSION` | `CE_MODE_NONE` | `port/game/ce_palette.cpp` |
 | `level_end` | `20` | `console_level_end` | `SIM` | `CE_GATE_VERSION` | `CE_MODE_NONE` | `port/game/ce_palette.cpp` |
 | `level_end` | `30` | `photo_level_end` | `SIM` | `CE_GATE_VERSION` | `CE_MODE_NONE` | `port/game/ce_photo.cpp` |
-| `level_end` | `40` | `commander_level_end` | `SIM` | `CE_GATE_VERSION` | `CE_MODE_NONE` | `port/game/ce_cmdmap.cpp` |
-| `level_end` | `50` | `multibe_level_end` | `SIM` | `CE_GATE_VERSION` | `CE_MODE_NONE` | `port/game/ce_multibe.cpp` |
-| `level_end` | `70` | `carrier_clash_level_end` | `SIM` | `CE_GATE_VERSION` | `CE_MODE_NONE` | `port/game/ce_carrier_clash.cpp` |
-| `level_end` | `80` | `living_sandbox_level_end` | `SIM` | `CE_GATE_VERSION` | `CE_MODE_NONE` | `port/game/ce_sandbox_director.cpp` |
-| `level_end` | `85` | `flagship_duel_level_end` | `SIM` | `CE_GATE_VERSION` | `CE_MODE_NONE` | `port/game/ce_flagship_duel.cpp` |
 | `level_end` | `90` | `muspell_cockpit_level_end` | `SIM` | `CE_GATE_VERSION` | `CE_MODE_NONE` | `port/game/ce_muspell_cockpit.cpp` |
-| `level_end` | `92` | `player_hooks_level_end` | `SIM` | `CE_GATE_VERSION` | `CE_MODE_NONE` | `port/game/ce_player_hooks.cpp` |
-| `level_end` | `95` | `entity_handles_level_end` | `SIM` | `CE_GATE_VERSION` | `CE_MODE_NONE` | `port/game/ce_entity_handles.cpp` |
 | `tick_pre` | `10` | `gamepad_cycle` | `SIM` | `CE_GATE_VERSION` | `CE_MODE_NONE` | `port/game/ce_gamepad.cpp` |
-| `tick_pre` | `20` | `multibe_tick_pre` | `SIM` | `CE_GATE_LAYER` | `CE_MODE_NONE` | `port/game/ce_multibe.cpp` |
-| `tick_pre` | `30` | `carrier_clash_tick_pre` | `SIM` | `CE_GATE_LAYER` | `CE_MODE_NONE` | `port/game/ce_carrier_clash.cpp` |
-| `tick_pre` | `40` | `living_sandbox_tick_pre` | `SIM` | `CE_GATE_LAYER` | `CE_MODE_NONE` | `port/game/ce_sandbox_director.cpp` |
-| `tick_pre` | `50` | `flagship_duel_tick_pre` | `SIM` | `CE_GATE_LAYER` | `CE_MODE_NONE` | `port/game/ce_flagship_duel.cpp` |
 | `tick_post` | — | *(open — drains `ce_hook_command_push` queue)* | `SIM` | — | — | — |
 | `input_actions` | — | *(open — no built-in rows)* | `SIM` | — | — | — |
 | `key_capture` | `10` | `photo_key` | `RENDER` | `CE_GATE_VERSION` | `CE_MODE_NONE` | `port/game/ce_photo.cpp` |
 | `key_capture` | `20` | `palette_suppress_down` | `RENDER` | `CE_GATE_VERSION` | `CE_MODE_NONE` | `port/game/ce_palette.cpp` |
 | `key_capture` | `30` | `palette_open` | `RENDER` | `CE_GATE_VERSION` | `CE_MODE_NONE` | `port/game/ce_palette.cpp` |
-| `key_capture` | `40` | `commander_key` | `RENDER` | `CE_GATE_VERSION` | `CE_MODE_NONE` | `port/game/ce_cmdmap.cpp` |
-| `key_capture` | `50` | `living_sandbox_key` | `RENDER` | `CE_GATE_LAYER` | `CE_MODE_NONE` | `port/game/ce_sandbox_director.cpp` |
-| `draw_world` | `10` | `playunit_draw_world` | `RENDER` | `CE_GATE_VERSION` | `CE_MODE_NONE` | `port/game/ce_playunit.cpp` |
-| `draw_world` | `20` | `living_sandbox_draw_world` | `RENDER` | `CE_GATE_LAYER` | `CE_MODE_NONE` | `port/game/ce_sandbox_director.cpp` |
-| `draw_hud` | `10` | `multibe_draw_hud` | `RENDER` | `CE_GATE_LAYER` | `CE_MODE_NONE` | `port/game/ce_multibe.cpp` |
-| `draw_hud` | `20` | `carrier_clash_draw_hud` | `RENDER` | `CE_GATE_LAYER` | `CE_MODE_NONE` | `port/game/ce_carrier_clash.cpp` |
-| `draw_hud` | `30` | `living_sandbox_draw_hud` | `RENDER` | `CE_GATE_LAYER` | `CE_MODE_NONE` | `port/game/ce_sandbox_director.cpp` |
-| `draw_hud` | `40` | `flagship_duel_draw_hud` | `RENDER` | `CE_GATE_LAYER` | `CE_MODE_NONE` | `port/game/ce_flagship_duel.cpp` |
-| `draw_overlay` | `10` | `editor_overlay` | `RENDER` | `CE_GATE_VERSION` | `CE_MODE_NONE` | `port/game/ce_editor.cpp` |
-| `draw_overlay` | `20` | `carrier_clash_draw_overlay` | `RENDER` | `CE_GATE_LAYER` | `CE_MODE_NONE` | `port/game/ce_carrier_clash.cpp` |
-| `draw_overlay` | `30` | `flagship_duel_draw_overlay` | `RENDER` | `CE_GATE_LAYER` | `CE_MODE_NONE` | `port/game/ce_flagship_duel.cpp` |
-| `menu_rows` | `10` | `multibe_menu_rows` | `RENDER` | `CE_GATE_LAYER` | `CE_MODE_NONE` | `port/game/ce_multibe.cpp` |
+| `draw_world` | — | *(open — no built-in rows)* | `RENDER` | — | — | — |
+| `draw_hud` | — | *(open — no built-in rows)* | `RENDER` | — | — | — |
+| `draw_overlay` | — | *(open — no built-in rows)* | `RENDER` | — | — | — |
+| `menu_rows` | — | *(open — no built-in rows)* | `RENDER` | — | — | — |
 | `save_gate` | `10` | `career_snapshot_save` | `SIM` | `CE_GATE_VERSION` | `CE_MODE_NONE` | `port/game/ce_modes.cpp` / `port/game/ce_hooks.cpp` |
 | `audio_clock` | — | *(open — worker-thread-safe rows only)* | `RENDER` | — | — | — |
-| `render_camera` | `10` | `commander_camera` | `SIM` | `CE_GATE_VERSION` | `CE_MODE_NONE` | `port/game/ce_cmdmap.cpp` |
-| `render_camera` | `20` | `playunit_camera` | `SIM` | `CE_GATE_VERSION` | `CE_MODE_NONE` | `port/game/ce_playunit.cpp` |
-| `render_camera` | `30` | `multibe_camera` | `SIM` | `CE_GATE_LAYER` | `CE_MODE_NONE` | `port/game/ce_multibe.cpp` |
-| `hud_focus` | `10` | `multibe_hud_focus` | `RENDER` | `CE_GATE_LAYER` | `CE_MODE_NONE` | `port/game/ce_multibe.cpp` |
-| `unit_spawn` | `5` | `entity_handles_unit_spawn` | `SIM` | `CE_GATE_LAYER` | `CE_MODE_NONE` | `port/game/ce_entity_handles.cpp` |
-| `unit_spawn` | `10` | `multibe_unit_spawn` | `SIM` | `CE_GATE_LAYER` | `CE_MODE_NONE` | `port/game/ce_multibe.cpp` |
-| `unit_spawn` | `30` | `carrier_clash_unit_spawn` | `SIM` | `CE_GATE_LAYER` | `CE_MODE_NONE` | `port/game/ce_carrier_clash.cpp` |
-| `unit_spawn` | `40` | `living_sandbox_unit_spawn` | `SIM` | `CE_GATE_LAYER` | `CE_MODE_NONE` | `port/game/ce_sandbox_director.cpp` |
-| `unit_spawn` | `50` | `flagship_duel_unit_spawn` | `SIM` | `CE_GATE_LAYER` | `CE_MODE_NONE` | `port/game/ce_flagship_duel.cpp` |
-| `unit_destroyed` | `10` | `multibe_unit_destroyed` | `SIM` | `CE_GATE_LAYER` | `CE_MODE_NONE` | `port/game/ce_multibe.cpp` |
-| `unit_destroyed` | `30` | `carrier_clash_unit_destroyed` | `SIM` | `CE_GATE_LAYER` | `CE_MODE_NONE` | `port/game/ce_carrier_clash.cpp` |
-| `unit_destroyed` | `40` | `living_sandbox_unit_destroyed` | `SIM` | `CE_GATE_LAYER` | `CE_MODE_NONE` | `port/game/ce_sandbox_director.cpp` |
-| `unit_destroyed` | `50` | `flagship_duel_unit_destroyed` | `SIM` | `CE_GATE_LAYER` | `CE_MODE_NONE` | `port/game/ce_flagship_duel.cpp` |
-| `unit_destroyed` | `90` | `entity_handles_unit_destroyed` | `SIM` | `CE_GATE_LAYER` | `CE_MODE_NONE` | `port/game/ce_entity_handles.cpp` |
+| `render_camera` | — | *(open — no built-in rows)* | `SIM` | — | — | — |
+| `hud_focus` | — | *(open — no built-in rows)* | `RENDER` | — | — | — |
+| `unit_spawn` | — | *(open — no built-in rows)* | `SIM` | — | — | — |
+| `unit_destroyed` | — | *(open — no built-in rows)* | `SIM` | — | — | — |
 | `spawner_trigger` | — | *(open — no built-in rows)* | `SIM` | — | — | — |
-| `weapon_fire` | `10` | `multibe_weapon_fire` | `SIM` | `CE_GATE_LAYER` | `CE_MODE_NONE` | `port/game/ce_multibe.cpp` |
+| `weapon_fire` | — | *(open — no built-in rows)* | `SIM` | — | — | — |
 | `render_pass` | — | *(open — no built-in rows)* | `RENDER` | — | — | — |
-| `world_source` | `10` | `world_provider_source` | `SIM` | `CE_GATE_LAYER` | `CE_MODE_NONE` | `port/game/ce_world_provider.cpp` |
-| `projectile_intercept` | `10` | `sanctuary_projectile_intercept` | `SIM` | `CE_GATE_LAYER` | `CE_MODE_NONE` | `port/game/ce_sanctuary_citadel.cpp` |
+| `world_source` | — | *(open — no built-in rows)* | `SIM` | — | — | — |
+| `projectile_intercept` | — | *(open — no built-in rows)* | `SIM` | — | — | — |
 | `unit_damage` | — | *(open — no built-in rows)* | `SIM` | — | — | — |
-| `player_act` | `10` | `player_hooks_act` | `SIM` | `CE_GATE_LAYER` | `CE_MODE_NONE` | `port/game/ce_player_hooks.cpp` |
+| `player_act` | — | *(open — no built-in rows)* | `SIM` | — | — | — |
 
-> **Why certain legacy CE call sites intentionally remain direct:** Some older CE seams sit at distinct render-stage, write-fence, or control-flow boundaries that do not match the 25 hook sites (for example: `PortCeEditorKey` in `ltshell.cpp` plays UI cues via `CFrontEnd::PlaySound` (`rand()`) and applies editor mutations such as `actor->MoveTo` / `GAME.SetQuit`, which intentionally mutate state and therefore cannot sit behind `key_capture`'s `CE_HOOK_RENDER` simulation-digest guard in `CE_TEST_BUILD`; `PortCeMuseumHallDraw` in `CDXEngine::Render` draws opaque hall geometry before `mWater->Render()` and `WORLD.Render()` rather than in `draw_world`; `PortCeMuseumViewCapture` / `PortCeWorldViewCapture` capture projection matrices after `RENDERINFO.SetProjection` rather than at `CE_RENDER_PASS_PRE_WORLD`; `PortCeMuseumLabelsRender` draws inside `CHud::RenderBattleline` while `0366` suppresses combat overlays before `draw_hud`; `CePlayUnitHudOverlay` executes in the `GetShowHUD() == FALSE` branch of `CHud::Render`; and `PortCeEditorLevelEnd` / `PortCeMuseumVisitLevelEnd` tear down mode state before `CE_SessionBeginTeardown`). Those sites are preserved directly to guarantee exact write-fence, Z-ordering, matrix restoration, and mode invariants.
+> **Why certain direct CE call sites intentionally remain outside the 25-point table:** A few core CE seams sit at specialized simulation, resource-loading, or render-stage boundaries that do not map cleanly onto the 25 generic hook points (for example, `PortCeBonusBuildingDefenceLevel` in `Map.cpp` runs during terrain/water deserialization before level ticks begin, `PortCeDodgeAssistFilter` / `PortCeDodgeAssistEnd` run inside `CController` action mapping behind `OrdinaryPlay()`, and `PortCeMuspellCockpitBegin` / `PortCeMuspellCockpitEnd` bracket `CDXCockpit::Render()` to scope the P2 Muspell texture swap and LIFO restore). Keeping those call sites direct preserves exact write-fence, draw-order, and faithful-replay invariants.
 
 ### 3.2 New Data Payloads (v2.0)
 
@@ -192,7 +161,7 @@ struct CeRenderPass
     bool              mirror_pass;
 };
 ```
-- Fires twice per `CDXEngine::Render(viewpoint)` call (including mirror reflection passes, distinguishable via `pass->mirror_pass`, and any secondary render invocation such as Commander live view's `PortCeCmdRenderWorld`, which runs `Render(0)` an extra time).
+- Fires twice per `CDXEngine::Render(viewpoint)` call (including mirror reflection passes, distinguishable via `pass->mirror_pass`).
 - `CE_RENDER_PASS_PRE_WORLD` runs immediately after `PLATFORM.SetViewport(&mViewport[mCurrentViewpoint])`, before lights, sky, landscape, and things.
 - `CE_RENDER_PASS_POST_WORLD` runs immediately after `draw_fairly_late_stuff` (and therefore after `SCREENFX.Render()`, which alters D3D9 matrices/states), before `PLATFORM.EndScene()`. Handlers drawing 3D world geometry in `POST_WORLD` must restore world/view/projection matrices from `ENGINE.mWorldMatrices[pass->viewpoint]`, `ENGINE.mViewMatrices[pass->viewpoint]`, and `ENGINE.mProjectionMatrices[pass->viewpoint]` (or use `draw_world` instead, which runs right after those matrices are backed up and before cockpit/screen FX).
 
@@ -211,7 +180,7 @@ struct CeRenderPass
 
 - **Incremental mutations** (modifying individual fields in `dest`) compose freely across multiple active handlers.
 - **Whole-copy snapshot replacements** (`memcpy(dest, &snapshot, sizeof(CCareer))`) overwrite prior handlers' changes; only one whole-copy owner may be active during a save.
-- **Single whole-copy owner (`kSaveGate` slot `10`, `career_snapshot_save`)**: `port/game/ce_modes.cpp` holds the single `CeCareerSnapshotOwner` slot (`CeCareerSnapshotAcquire` / `Read` / `Release`). Every career-fenced world-owner mode (`CE_MODE_EDITOR`, `CE_MODE_MUSEUM_VISIT`, `CE_MODE_BONUS_LEVEL`, `CE_MODE_CARRIER_CLASH`, `CE_MODE_LIVING_SANDBOX`, `CE_MODE_FLAGSHIP_DUEL`, `CE_MODE_ONLINE_MATCH`) is strictly pairwise incompatible in `CeModesCompatible`, acquires its snapshot only while active, and releases it automatically in `CeModeEnd`. Slot `10` validates `target == CE_SAVE_CAREER`, non-NULL `career`/`dest`, and `size >= (int)sizeof(CCareer)`, then dispatches exclusively to the single active owner (`SaveHazardTests` in `port/tools/ce_hooks_tests.py` verifies single-owner exclusivity).
+- **Single whole-copy owner (`kSaveGate` slot `10`, `career_snapshot_save`)**: `port/game/ce_modes.cpp` holds the single `CeCareerSnapshotOwner` slot (`CeCareerSnapshotAcquire` / `Read` / `Release`). Every career-fenced world-owner mode (`CE_MODE_BONUS_LEVEL`) acquires its snapshot only while active, and releases it automatically in `CeModeEnd`. Slot `10` validates `target == CE_SAVE_CAREER`, non-NULL `career`/`dest`, and `size >= (int)sizeof(CCareer)`, then dispatches exclusively to the single active owner.
 - Higher `kSaveGate` slots (`>= 20`) are strictly for incremental field filters; never register a second whole-copy replacement handler.
 
 ## 5. Practical Examples
@@ -267,17 +236,14 @@ static void DrawTacticalPass(const CeRenderPass *pass)
 ## 6. Contributor Checklist: Adding a Hook Point or Handler
 
 1. **Adding a handler to an existing point**:
-   - Declare the handler in `port/game/ce_hooks.cpp` (use `__attribute__((weak))` with a null check only if standalone host drivers compile `ce_hooks.cpp` without your module, and confirm your strong definition links on Windows via `port/tools/windows_weak_link_tests.py`).
-   - Add a row in the point's `k<Point>[]` array with an ascending slot, matching `CE_HOOK_SIM`/`CE_HOOK_RENDER` tag, and `CE_GATE_LAYER` unless the feature must run in faithful replays.
-   - Update slot/order expectations in `port/tools/ce_hooks_tests.py`.
+   - Declare the handler in `port/game/ce_hooks.cpp` (register optional cross-module weak symbols in `port/game/ce_optional.inc` rather than ad-hoc weak declarations, and never include `ce_optional.inc` in the defining `.cpp` file so Windows COFF symbols stay strong).
+   - Add a row in the point's `k<Point>[]` array with an ascending slot, matching `CE_HOOK_SIM`/`CE_HOOK_RENDER` tag, and `CE_GATE_LAYER` unless the feature must run in faithful replays. Gate any simulation-altering behavior on `PortCeSimulationAllowed()`.
 2. **Adding a new hook point**:
    - Bump `CE_HOOKS_API_VERSION_MINOR` (or `MAJOR` if breaking) and `CE_HOOKS_POINT_COUNT` in `port/game/ce_hooks.h`.
-   - Add the declaration to `port/game/ce_hooks.h`, both CE and private definitions + table + `CE_HOOK_CHECK` to `port/game/ce_hooks.cpp`, inert host stub to `port/game/ce_hooks_host_stubs.h`, and weak test stub to `port/tools/tests/ce_weak_stubs.cpp`.
+   - Add the declaration to `port/game/ce_hooks.h`, both CE and private definitions + table + `CE_HOOK_CHECK` to `port/game/ce_hooks.cpp`, and the inert host stub to `port/game/ce_hooks_host_stubs.h`.
    - Edit the target file's materialized overlay in `port/ce-src/<File>.cpp` (copying from `src/<File>.cpp` if not yet present), wrapping the hook call in `#ifndef BEA_SEALED /* ce: 08XX */ ... #endif` (use block IDs in the `0800–0899` public PR range; never add SPDX headers inside `port/ce-src/`).
-   - Register the point in `POINTS`, `SITES`, `DISPATCH`, `TABLE_MUTANTS`, and runtime tests in `port/tools/ce_hooks_tests.py`.
-   - Run:
+   - Verify a clean build and zero static-analysis diagnostics before opening a PR:
      ```bash
-     python3 -B port/tools/ce_hooks_tests.py -v
-     python3 -B port/tools/ce_src_parity_tests.py
-     python3 -B port/tools/patch_control_body_tests.py
+     python3 port/build.py --public
+     python3 port/tools/ce_static_lint.py
      ```

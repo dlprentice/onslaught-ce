@@ -30,6 +30,8 @@ struct State {
   bool active = false, drawn = false, calling = false;
   std::thread::id owner;
   unsigned drawnAt = 0;
+  int careersCopied = 0, filesSkipped = 0;
+  bool optionsCopied = false;
   CeFullBackupPhase phase = CE_FULL_BACKUP_IDLE;
   CeFullBackupOutcome outcome = CE_FULL_BACKUP_OUT_NONE;
   std::string user, game, package, root, set;
@@ -46,6 +48,8 @@ void reset(State &s) {
   s.outcome = CE_FULL_BACKUP_OUT_NONE;
   s.drawn = s.calling = false;
   s.drawnAt = 0;
+  s.careersCopied = s.filesSkipped = 0;
+  s.optionsCopied = false;
   s.root.clear();
   s.set.clear();
 }
@@ -98,11 +102,11 @@ void words(const State &s, const char *&message, const char *&detail) {
   message = detail = "";
   switch (s.phase) {
   case CE_FULL_BACKUP_IDLE:
-    message = "Back up every career and your options.";
-    detail = "One new set in your backup folder. Your saves are only read.";
+    message = "Back up supported career files.";
+    detail = "CE checks both save folders. Some files may be skipped.";
     return;
   case CE_FULL_BACKUP_WORKING:
-    message = "Backing up every career and your options...";
+    message = "Creating a new backup set...";
     detail = "Each file is checked after it is written.";
     return;
   case CE_FULL_BACKUP_DONE:
@@ -112,8 +116,9 @@ void words(const State &s, const char *&message, const char *&detail) {
   case CE_FULL_BACKUP_OUT_NONE:
     return;
   case CE_FULL_BACKUP_OUT_COMPLETE:
-    message = "Backup verified. Your careers are unchanged.";
-    detail = "Saved as a new set in your backup folder.";
+    message = s.filesSkipped ? "Some save files were skipped."
+                             : "Backup verified. Your saves are unchanged.";
+    detail = "Check Backup Preview. Keep your original files.";
     return;
   case CE_FULL_BACKUP_OUT_UNCERTAIN:
     message = "Not confirmed: the new set may exist.";
@@ -250,6 +255,11 @@ void CeFullBackupUiPump(unsigned presentCount, bool (*permitted)()) {
                int(kind), presentCount, s.drawnAt);
   finish(s, kind);
   s.set = leaf(result.backupSet);
+  if (kind == CE_FULL_BACKUP_OUT_COMPLETE) {
+    s.careersCopied = result.careersCopied;
+    s.filesSkipped = result.filesSkipped;
+    s.optionsCopied = result.optionsCopied;
+  }
 }
 
 bool CeFullBackupUiAcknowledge() {
@@ -269,6 +279,9 @@ void CeFullBackupUiRead(CeFullBackupDisplay *out) {
     return;
   out->phase = s.phase;
   out->outcome = s.outcome;
+  out->careersCopied = s.careersCopied;
+  out->filesSkipped = s.filesSkipped;
+  out->optionsCopied = s.optionsCopied;
   const char *message = "", *detail = "";
   words(s, message, detail);
   std::snprintf(out->message, sizeof(out->message), "%s", message);

@@ -23,14 +23,11 @@
 
 extern "C" unsigned long long CE_ScreenshotTicks(void);		// ce_screenshot.cpp: SDL's milliseconds
 extern "C" int PortCeBugClipStatus(char *out, int n, int *outRecording, float *outFade) __attribute__((weak));
-extern "C" int PortCeEditorAllowsBugClipHotkey(void) __attribute__((weak));
 bool PortCeLayer();
 WCHAR *PortCeSaveErrorText();								// FrontEndText.cpp, patch 0137: TEXT_DB.GetString(FETX_SAVEERROR)
 
 extern "C" int PortCeKeytrapActive(void)
 {
-	if (PortCeEditorAllowsBugClipHotkey && PortCeEditorAllowsBugClipHotkey())
-		return 0;
 	return LT.GetKeytrap() != NULL ? 1 : 0;
 }
 
@@ -70,9 +67,6 @@ void PortCeSaveFailedNotice()
 	noteFrom = CE_ScreenshotTicks();
 	noteUntil = noteFrom + kShownMs;
 }
-
-// After the console (CDXEngine::PostRender), as the photo note: bottom centre, inside the window, scaled down to fit.
-void CePlayUnitRenderState() __attribute__((weak));		// ce_playunit.cpp: the held fire's state while a unit is driven (nothing otherwise)
 
 // After the console (CDXEngine::PostRender), as the photo note: in the message box's look (ce_overlay_box.h), above the HUD's
 // message bar (the HUD is drawn in a level, except in photo mode, where the low place is kept), shrunk to fit. The note's fade
@@ -195,7 +189,6 @@ void PortCeBugClipRender()
 
 void PortCeNoticeRender()
 {
-	if (CePlayUnitRenderState) CePlayUnitRenderState();
 	if (!note[0] || PortCePhotoSavedNext()) return;
 	CDXBitmapFont *font = PLATFORM.Font(FONT_SMALL);
 	if (!font) return;

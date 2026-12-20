@@ -11,7 +11,7 @@ const char *PortCeDodgeBindingConflict(int key);
 void PortCeDodgeStrafeNames(char *left,int leftSize,char *right,int rightSize);
 
 // Gameplay shortcuts share the ordinary Controls capture and the CE settings file.
-enum class CeControlAction { Dodge, TakeUnit, Commander };
+enum class CeControlAction { Dodge };
 int PortCeActionKey(CeControlAction action);
 bool PortCeActionStore(CeControlAction action, int key);
 const char *PortCeActionName(CeControlAction action);

@@ -1,8 +1,3 @@
-#ifndef BEA_SEALED /* ce: 0202 */
-#ifdef CE_VERSION
-#include "ce_project.h"
-#endif
-#endif /* ce */
 // Career.cpp: implementation of the CCareer class.
 //
 //////////////////////////////////////////////////////////////////////
@@ -191,12 +186,6 @@ BOOL CCareerNode::DoesBaseThingExist(int offset)
 //******************************************************************************************
 void CCareerNode::SetBaseThingExistTo(int offset, BOOL val)	// FUNCTION: 0x0041b770
 {
-#ifndef BEA_SEALED /* ce: 0202 */
-#ifdef CE_VERSION
-    if (!PortCeProjectCareerAllowed()) return;
-#endif
-
-#endif /* ce */
 	int i = offset >> 5 ;
 	int b = offset & 31 ;
 
@@ -444,12 +433,6 @@ BOOL CCareer::Later(	// FUNCTION: 0x0041bc60
 // update career from end level data stucture
 void CCareer::Update()	// FUNCTION: 0x0041bd00
 {
-#ifndef BEA_SEALED /* ce: 0202 */
-#ifdef CE_VERSION
-    if (!PortCeProjectCareerAllowed()) return;
-#endif
-
-#endif /* ce */
 	// the below should only happen when a level is won
 	if (END_LEVEL_DATA.mFinalState != GAME_STATE_LEVEL_WON)
 	{
@@ -609,12 +592,6 @@ int	CCareer::GetNumKilled(EKilledType type)	// FUNCTION: 0x0041c160
 //******************************************************************************************
 void CCareer::UpdateThingsKilled()	// FUNCTION: 0x0041c180
 {
-#ifndef BEA_SEALED /* ce: 0202 */
-#ifdef CE_VERSION
-    if (!PortCeProjectCareerAllowed()) return;
-#endif
-
-#endif /* ce */
 	// don't score on traning level
 	if (END_LEVEL_DATA.mWorldFinished == 100) return ;
 
@@ -761,12 +738,6 @@ SINT	CCareer::CountGoodies()	// FUNCTION: 0x0041c450
 //******************************************************************************************
 void CCareer::UpdateGoodieStates()	// FUNCTION: 0x0041c470
 {
-#ifndef BEA_SEALED /* ce: 0202 */
-#ifdef CE_VERSION
-    if (!PortCeProjectCareerAllowed()) return;
-#endif
-
-#endif /* ce */
 	SINT oc = CountGoodies();
 
 	BOOL jcl_fuck_me_its_late = (GetGoodieState(0) <= GS_INSTRUCTIONS);
@@ -1785,12 +1756,6 @@ BOOL	CCareer::GetSlot(int num)
 //******************************************************************************************	v
 void	CCareer::SetSlot(int num, BOOL val)	// FUNCTION: 0x004214e0
 {
-#ifndef BEA_SEALED /* ce: 0202 */
-#ifdef CE_VERSION
-    if (!PortCeProjectCareerAllowed()) return;
-#endif
-
-#endif /* ce */
 	if (num <0 || num >= MAX_CAREER_SLOTS*8)
 	{
 		LOG.AddMessage("Error: Outside slot range (%d) in call to SetSlot", num) ;

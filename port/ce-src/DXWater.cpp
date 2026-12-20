@@ -30,10 +30,9 @@
 #include "water.h"				// FUNCTION: 0x0055af90 init:ZERO_FVECTOR
 #include "mathsconst.h"			// FUNCTION: 0x0055afb0 init:ID_FMATRIX
 #include	"CLIParams.h"
-#ifndef BEA_SEALED /* ce: 0367 0402 */
+#ifndef BEA_SEALED /* ce: 0367 */
 #ifdef CE_VERSION
 #include "../platform/common/reflection_quality.h"
-extern "C" bool PortCeEditorSkipHeavyPasses(void) __attribute__((weak));	// patch 0402: ce_editor.cpp, disable mirror shader while paused editor skips mirror RTT
 #endif
 #endif /* ce */
 
@@ -531,17 +530,17 @@ struct SSunVertex
 //   pushes follow the stores (0055c889) and TEXTURE1 is scheduled in one region. With (float)sin/cos in the stores:
 //   10/10.
 #ifndef BEA_SEALED /* ce: 0232 */
-#ifndef CE_NETWORK_OFF
+#ifdef CE_VERSION
 float CeGroundWaterDrop();	// patch 0232 (game/ce_network_ground.cpp)
 #endif
 #endif /* ce */
 void CDXWater::Render(float wlevel)	// FUNCTION: 0x0055b6c0
 {
 #ifndef BEA_SEALED /* ce: 0232 */
-#ifndef CE_NETWORK_OFF
-	// The Building Defence ground in a co-op game lies at the water level, and the water plane drawn there z-fights with it into
-	// hard-edged smooth patches; patch 0232 draws it a little lower, under the ground, so the sea still shows beyond the map's
-	// edge. Drawing only: the water level and everything that reads it stay.
+#ifdef CE_VERSION
+	// The Building Defence ground (co-op or CE Bonus 856/858) lies at the water level, and the water plane drawn there z-fights
+	// with it into hard-edged smooth patches; patch 0232 draws it a little lower, under the ground, so the sea still shows beyond
+	// the map's edge. Drawing only: the water level and everything that reads it stay.
 	wlevel += CeGroundWaterDrop();
 #endif
 #endif /* ce */
@@ -564,9 +563,9 @@ void CDXWater::Render(float wlevel)	// FUNCTION: 0x0055b6c0
 	const bool ceF1Kill = PLATFORM.KeyOn(DIK_F1);
 #endif
 #endif /* ce */
-#ifndef BEA_SEALED /* ce: 0397 0402 */
+#ifndef BEA_SEALED /* ce: 0397 */
 #ifdef CE_VERSION
-	WATER_USE_SHADER = CePolicyFullDetailShading() && !(PortCeEditorSkipHeavyPasses && PortCeEditorSkipHeavyPasses()) &&
+	WATER_USE_SHADER = CePolicyFullDetailShading() &&
 		sPixelShader && sShader && ENGINE.GetLandscape() &&
 #else
 	WATER_USE_SHADER = !GAME.IsMultiplayer() && sPixelShader && sShader && ENGINE.GetLandscape() &&

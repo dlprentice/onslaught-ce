@@ -1,8 +1,3 @@
-#ifndef BEA_SEALED /* ce: 0202 */
-#ifdef CE_VERSION
-#include "ce_project.h"
-#endif
-#endif /* ce */
 // world.cpp: reconstructed from world.obj (0050a750..0050d86f); Stuart's release has no copy. The allocations'
 // __LINE__ values are the retail ones; the #line directives place them, because the retail file's layout is unknown.
 #include "common.h"
@@ -156,20 +151,9 @@ static inline void ClearScripts(CWorld *w)
 	w->mSet110.RemoveAll();
 }
 
-#ifndef BEA_SEALED /* ce: 0136 */
-#ifdef CE_VERSION
-extern "C" void PortCeScriptGuardClear(void) __attribute__((weak));
-extern "C" void PortCeScriptGuardRecordWorld(int level, bool base, bool modWorld) __attribute__((weak));
-#endif
-#endif /* ce */
 //******************************************************************************************
 void CWorld::Clear()	// FUNCTION: 0x0050ada0
 {
-#ifndef BEA_SEALED /* ce: 0136 */
-#ifdef CE_VERSION
-	if (PortCeScriptGuardClear) PortCeScriptGuardClear();
-#endif
-#endif /* ce */
 	delete INFLUENCEMAP;
 	INFLUENCEMAP = NULL;
 
@@ -385,12 +369,6 @@ ECollisionType CWorld::FindFirstThingToHitLine(CLine line, CThing *ignore,
 //******************************************************************************************
 BOOL CWorld::Load(SINT level, BOOL base)	// FUNCTION: 0x0050b520
 {
-#ifndef BEA_SEALED /* ce: 0202 */
-#ifdef CE_VERSION
-    if (!PortCeProjectBeginWorld(level, base != FALSE)) return FALSE;
-#endif
-
-#endif /* ce */
 	char	path[] = "data\\worlds\\";
 	char	name[200];
 	char	status[256];
@@ -398,31 +376,15 @@ BOOL CWorld::Load(SINT level, BOOL base)	// FUNCTION: 0x0050b520
 
 	sprintf(name, "%sworld%03d.wrd", path, level);
 
-#ifndef BEA_SEALED /* ce: 0136 */
-	// CE: a world body an enabled mod supplies as data\worlds\worldNNN.wrd (platform/common/mods.h) is this world's file even
-	// when the level archive holds its own. It is decided for the real world and the base world separately: the other one
-	// keeps its place in the archive. With no mod supplying the file nothing here changes.
-	extern bool PortModHas(const char *game_path);
-	BOOL	modWorld = PortModHas(name);
-
-#endif /* ce */
 	if (base)
 	{
-#ifndef BEA_SEALED /* ce: 0136 */
-		if ((!modWorld) && (mBaseWorldLevel == level) && (mBaseWorldResourcePos != -1))
-#else
 		if ((mBaseWorldLevel == level) && (mBaseWorldResourcePos != -1))
-#endif /* ce */
 		{
 			TRACE("Loading base world from resource file...\n");
 			strcpy(name, CResourceAccumulator::GetResourceFileName());
 			start = mBaseWorldResourcePos;
 		}
-#ifndef BEA_SEALED /* ce: 0136 */
-		else if (!modWorld)
-#else
 		else
-#endif /* ce */
 		{
 			mWorldResourcePos = -1;
 			mBaseWorldResourcePos = -1;
@@ -430,21 +392,13 @@ BOOL CWorld::Load(SINT level, BOOL base)	// FUNCTION: 0x0050b520
 	}
 	else
 	{
-#ifndef BEA_SEALED /* ce: 0136 */
-		if ((!modWorld) && (mWorldLevel == level) && (mWorldResourcePos != -1))
-#else
 		if ((mWorldLevel == level) && (mWorldResourcePos != -1))
-#endif /* ce */
 		{
 			TRACE("Loading world from resource file...\n");
 			strcpy(name, CResourceAccumulator::GetResourceFileName());
 			start = mWorldResourcePos;
 		}
-#ifndef BEA_SEALED /* ce: 0136 */
-		else if (!modWorld)
-#else
 		else
-#endif /* ce */
 		{
 			mWorldResourcePos = -1;
 			mBaseWorldResourcePos = -1;
@@ -453,16 +407,6 @@ BOOL CWorld::Load(SINT level, BOOL base)	// FUNCTION: 0x0050b520
 		CONSOLE.Status(status);
 	}
 
-#ifndef BEA_SEALED /* ce: 0136 */
-#ifdef CE_VERSION
-	if (PortCeScriptGuardRecordWorld)
-	{
-		char ceWorldKey[64];
-		sprintf(ceWorldKey, "%sworld%03d.wrd", path, level);
-		PortCeScriptGuardRecordWorld(level, base != FALSE, PortModHas(ceWorldKey));
-	}
-#endif
-#endif /* ce */
 	if (base)
 	{
 		sprintf(status, "Loading base world %d", level);
@@ -862,19 +806,6 @@ BOOL CWorld::LoadWorld(CDXMemBuffer *file, BOOL base, BOOL real)	// FUNCTION: 0x
 	for (SINT i = 0; i < num; i++)
 	{
 		CInitThing	*init = inits[i];
-#ifndef BEA_SEALED /* ce: 0202 0245 */
-#ifdef CE_VERSION
-        if (PortCeProjectPlacementActive()) {
-            int side = int(init->mAllegiance);
-            if (!PortCeProjectApplyPlacement(init->mName, sizeof(init->mName), base != FALSE,
-                                             &init->mPos.X, &init->mPos.Y, &init->mPos.Z,
-                                             dynamic_cast<CUnit *>(things[i]) ? &side : nullptr))
-                return FALSE;
-            init->mAllegiance = static_cast<EAllegiance>(side);
-        }
-#endif
-
-#endif /* ce */
 		if ((TargetOf(init) >= 0) && (TargetOf(init) < num))	// STAND-IN (inline-budget): the accessor (see above)
 			init->mTarget = (SINT)things[TargetOf(init)];
 		else
@@ -1021,14 +952,7 @@ BOOL CWorld::LoadWorld(CDXMemBuffer *file, BOOL base, BOOL real)	// FUNCTION: 0x
 			COccupancy::BuildStatic();
 		CONSOLE.SetLoadingFraction(1.0f);
 	}
-#ifndef BEA_SEALED /* ce: 0202 */
-	#ifdef CE_VERSION
-    if (!PortCeProjectEndWorld(base != FALSE)) return FALSE;
-#endif
-    return TRUE;
-#else
 	return TRUE;
-#endif /* ce */
 }
 
 //******************************************************************************************

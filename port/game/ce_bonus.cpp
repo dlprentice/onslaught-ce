@@ -51,27 +51,19 @@
 #include "game.h"
 #include "ce_modes.h"
 
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 bool	PortCeMenus();
-bool	PortModHas(const char *game_path);	// port/platform/common/mods.h: an active mod supplies this game path
 extern int gControlPreset __attribute__((weak));
 void	ApplyControlPreset(int preset) __attribute__((weak));
 bool	AllControlBindingsSet(int index) __attribute__((weak));
-extern "C" int	PortCeSoloSkirmishConfigured(void) __attribute__((weak));
-extern "C" void	PortCeCarrierClashCancel(void) __attribute__((weak));
-extern "C" void	PortCeLivingSandboxCancel(void) __attribute__((weak));
-extern "C" void	PortCeFlagshipDuelCancel(void) __attribute__((weak));
 
 namespace
 {
 const int	kBonusLevel = 201;
-const int	kLivingSandboxLevel = 700;
-const int	kCarrierClashLevel = 742;
-const int	kFlagshipDuel1PLevel = 788;
-const int	kFlagshipDuel2PLevel = 888;
 const int	kRaceFirst = 901, kRaceLast = 905;
 CCareer		*sCareer;		// the career as it was before the bonus level (raw bytes, as CCareer::Save keeps them)
 int			sLevel;			// the level the copy was taken for
@@ -80,19 +72,9 @@ bool		sReturning;		// the front end is showing its debriefing
 bool		sRaceReturning;	// the front end is back after a race (patch 0116 asks once)
 bool		sCoopReturning;	// the front end is back after a bonus co-op map (patch 0116 asks once)
 int			sReturnLevel;	// the bonus level the front end has come back from, for the CE page's list (0: none)
-bool		sModLevel;		// the level started is one an active mod adds (PortCeBonusStartModLevel)
-bool		sFlagshipDuel2P;// clean-room Flagship Duel (2P) started from Bonus Levels (not a mod)
 
 bool IsRace(int level) { return level >= kRaceFirst && level <= kRaceLast; }
-bool IsCoop(int level) { return level == 856 || level == 858 || sModLevel; }	// sModLevel is set only for a level ModLevel has admitted
-
-// Whether an active mod supplies the level's archive (an added level: the archives of the levels the game ships are never "added").
-bool ModLevel(int level)
-{
-	char path[64];
-	snprintf(path, sizeof path, "data/resources/%03d_res_PC.aya", level);
-	return level >= 850 && level <= 899 && PortModHas(path);
-}
+bool IsCoop(int level) { return level == 856 || level == 858; }
 }
 
 static CCareer *EnsureSnapshot()
@@ -104,17 +86,13 @@ static CCareer *EnsureSnapshot()
 
 // Starts a bonus level from the front end: 201 or a race (901-905) at once; 856 or 858 through the Multiplayer start page.
 // False when it cannot start (the CE menus are off, or no memory).
-static bool Start(int level, bool mod)
+static bool Start(int level)
 {
-	sModLevel = mod;
-	sFlagshipDuel2P = false;
 	if (!PortCeMenus() || (level != kBonusLevel && !IsCoop(level) && !IsRace(level)))
 		return false;
-	// 2P split-screen bonus levels (Building Defence & mod 2P maps): promote default 1P preset
-	// to 2P split-keyboard preset when Player 2 is unbound (matching FEPMultiplayer patch 0382),
-	// unless Solo Skirmish vs AI is configured (P2 is AI-piloted and needs no human bindings).
-	const bool soloSkirmish = (PortCeSoloSkirmishConfigured && PortCeSoloSkirmishConfigured() != 0);
-	if (level != kBonusLevel && !IsRace(level) && !soloSkirmish && AllControlBindingsSet && !AllControlBindingsSet(1))
+	// 2P split-screen bonus levels (Building Defence): promote default 1P preset
+	// to 2P split-keyboard preset when Player 2 is unbound (matching FEPMultiplayer patch 0382).
+	if (level != kBonusLevel && !IsRace(level) && AllControlBindingsSet && !AllControlBindingsSet(1))
 	{
 		if (&gControlPreset && gControlPreset == 1 && ApplyControlPreset)
 			ApplyControlPreset(2);
@@ -147,130 +125,28 @@ static bool Start(int level, bool mod)
 
 bool PortCeBonusStart(int level)
 {
-	return Start(level, false);
-}
-
-// Starts the standalone clean-room Carrier Clash bonus level (carrier archive 742, outside every career).
-// The caller (ce_frontend.cpp) runs PortCeCarrierClashBegin() preflight before invoking this helper.
-bool PortCeBonusStartCarrierClash()
-{
-	if (!PortCeMenus())
-		return false;
-	if (!EnsureSnapshot())
-		return false;
-	memcpy((void *)sCareer, (const void *)&CAREER, sizeof(CCareer));
-	sModLevel = false;
-	sFlagshipDuel2P = false;
-	sLevel = kCarrierClashLevel;
-	sActive = true;
-	sReturning = false;
-	sRaceReturning = false;
-	sCoopReturning = false;
-	sReturnLevel = 0;
-	FRONTEND.mSelectedLevel = kCarrierClashLevel;
-	FRONTEND.SetQuit(kCarrierClashLevel);
-	return true;
-}
-
-// Starts the standalone clean-room Living Sandbox bonus level (archive 700, outside every career).
-// The caller (ce_frontend.cpp) runs PortCeLivingSandboxBegin() preflight before invoking this helper.
-bool PortCeBonusStartLivingSandbox()
-{
-	if (!PortCeMenus())
-		return false;
-	if (!EnsureSnapshot())
-		return false;
-	memcpy((void *)sCareer, (const void *)&CAREER, sizeof(CCareer));
-	sModLevel = false;
-	sFlagshipDuel2P = false;
-	sLevel = kLivingSandboxLevel;
-	sActive = true;
-	sReturning = false;
-	sRaceReturning = false;
-	sCoopReturning = false;
-	sReturnLevel = 0;
-	FRONTEND.mSelectedLevel = kLivingSandboxLevel;
-	FRONTEND.SetQuit(kLivingSandboxLevel);
-	return true;
-}
-
-// Starts the standalone clean-room Flagship Duel (1P) bonus level (level 788 over donor 857, outside every career).
-bool PortCeBonusStartFlagshipDuel1P()
-{
-	if (!PortCeMenus())
-		return false;
-	if (!EnsureSnapshot())
-		return false;
-	memcpy((void *)sCareer, (const void *)&CAREER, sizeof(CCareer));
-	sModLevel = false;
-	sFlagshipDuel2P = false;
-	sLevel = kFlagshipDuel1PLevel;
-	sActive = true;
-	sReturning = false;
-	sRaceReturning = false;
-	sCoopReturning = false;
-	sReturnLevel = 0;
-	FRONTEND.mSelectedLevel = kFlagshipDuel1PLevel;
-	FRONTEND.SetQuit(kFlagshipDuel1PLevel);
-	return true;
-}
-
-// Starts the standalone clean-room Flagship Duel (2P) split-screen bonus level (level 888 via FEP_MULTIPLAYER_START).
-bool PortCeBonusStartFlagshipDuel2P()
-{
-	if (!PortCeMenus())
-		return false;
-	if (!EnsureSnapshot())
-		return false;
-	memcpy((void *)sCareer, (const void *)&CAREER, sizeof(CCareer));
-	sModLevel = false;
-	sFlagshipDuel2P = true;
-	sLevel = kFlagshipDuel2PLevel;
-	sActive = true;
-	sReturning = false;
-	sRaceReturning = false;
-	sCoopReturning = false;
-	sReturnLevel = 0;
-	FRONTEND.mSelectedLevel = kFlagshipDuel2PLevel;
-	FRONTEND.mFEPMultiplayer.mCY = 1; // Versus row: P1 Forseti vs P2 Muspell on FEP_MULTIPLAYER_START
-	FRONTEND.SetPage(FEP_MULTIPLAYER_START, 30);
-	return true;
-}
-
-// Whether an active mod supplies the level's archive: the page asks before it closes the CE page.
-bool PortCeBonusModLevelAvailable(int level)
-{
-	return PortCeMenus() && ModLevel(level);
-}
-
-// Starts a level an active mod adds (850 to 899) from the Mods page: through the Multiplayer start page, outside every career. False
-// when no active mod supplies the level, or the CE menus are off.
-bool PortCeBonusStartModLevel(int level)
-{
-	return ModLevel(level) && Start(level, true);
-}
-
-// The level that has just ended was a level a mod adds, started from the Mods page (a non-consuming question for patch 0250's
-// range test; PortCeBonusCoopReturning then consumes the answer): the front end is back and this module has put the career back.
-bool PortCeBonusModLevelPending()
-{
-	return sCoopReturning && sModLevel;
-}
-
-// The CE page has opened after such a level: its number, or 0 (once). The page opens the Mods page and not the Bonus Levels list.
-int PortCeBonusTakeModReturn()
-{
-	if (!sModLevel || !sReturnLevel)
-		return 0;
-	const int level = sReturnLevel;
-	sReturnLevel = 0;
-	return level;
+	return Start(level);
 }
 
 // A bonus co-op level is being played (the CE gamepad defaults run in it as in a solo level).
 bool PortCeBonusCoopRunning()
 {
-	return sActive && (IsCoop(sLevel) || sFlagshipDuel2P) && GAME.GetCurrentLevel() == sLevel;
+	return sActive && IsCoop(sLevel) && GAME.GetCurrentLevel() == sLevel;
+}
+
+// Building Defence bonus level (856 or 858) launched from the CE Bonus Levels list: returns 856/858 while that level is
+// loading/running, or 0 for plain retail, faithful -level 856, replays, and every other level.
+// Note: CMap::Deserialize runs during CGame::LoadResources() after RunLevel() sets mCurrentlyRunningLevel and BEFORE
+// LoadLevel() assigns mCurrentLevel, so we must check GetCurrentlyRunningLevelNum() rather than GetCurrentLevel().
+extern "C" uint32_t PortCeBonusBuildingDefenceLevel(void)
+{
+	if (!PortCeMenus() || !sActive)
+		return 0;
+	if (sLevel != 856 && sLevel != 858)
+		return 0;
+	if (GAME.GetCurrentlyRunningLevelNum() != sLevel)
+		return 0;
+	return (uint32_t)sLevel;
 }
 
 // CCareer::Save first copies the live object to dest. For an active bonus level, replace only that object in the output
@@ -340,8 +216,7 @@ bool PortCeBonusLevelEnd()
 	}
 	CAREER.SetScreenPosX(screenX);
 	CAREER.SetScreenPosY(screenY);
-	sFlagshipDuel2P = false;
-	sReturning = sLevel == kBonusLevel || sLevel == kFlagshipDuel1PLevel;	// a co-op level goes back to the Multiplayer page, as in retail
+	sReturning = sLevel == kBonusLevel;	// a co-op level goes back to the Multiplayer page, as in retail
 	sRaceReturning = IsRace(sLevel);	// a race goes back to the Onslaught CE page, with no save (patch 0116)
 	sCoopReturning = IsCoop(sLevel);	// so does a co-op map, instead of the Multiplayer page (patch 0116)
 	sReturnLevel = sLevel;				// the CE page opens on the Bonus Levels list, this level highlighted
@@ -355,12 +230,6 @@ void PortCeBonusBeforeConsoleLevel()
 {
 	if (!sActive || !sCareer || GAME.GetCurrentLevel() != sLevel || FRONTEND.mSelectedLevel != sLevel)
 		return;
-	if (sLevel == kCarrierClashLevel && PortCeCarrierClashCancel)
-		PortCeCarrierClashCancel();
-	if (sLevel == kLivingSandboxLevel && PortCeLivingSandboxCancel)
-		PortCeLivingSandboxCancel();
-	if ((sLevel == kFlagshipDuel1PLevel || sFlagshipDuel2P) && PortCeFlagshipDuelCancel)
-		PortCeFlagshipDuelCancel();
 	PortCeBonusLevelEnd();
 	sReturning = false;
 	sRaceReturning = false;
@@ -412,15 +281,12 @@ void PortCeBonusClearDebriefing()
 	sReturning = false;
 }
 
-// Backing out of the Multiplayer start page after entering from Bonus Levels (856/858/888) or Mods (850-899):
+// Backing out of the Multiplayer start page after entering from Bonus Levels (856/858):
 // clears the pending launch state and queues return highlight on the CE page instead of retail Multiplayer.
 extern "C" bool PortCeBonusCancelMpStart(void)
 {
-	if (!sActive || (!IsCoop(sLevel) && !sFlagshipDuel2P))
+	if (!sActive || !IsCoop(sLevel))
 		return false;
-	if (sFlagshipDuel2P && PortCeFlagshipDuelCancel)
-		PortCeFlagshipDuelCancel();
-	sFlagshipDuel2P = false;
 	sActive = false;
 	CeModeEnd(CE_MODE_BONUS_LEVEL);
 	sReturning = false;

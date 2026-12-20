@@ -1,17 +1,18 @@
 # Onslaught CE
 
-Status: preview. From 0.1.8 on it updates itself; from 0.1.7 or earlier, follow the [0.1.0–0.1.7 manual migration guide](docs/MIGRATION-0.1.7.md).
-Last updated: 2026-12-07
+Status: active LTS. From 0.1.8 on it updates itself; from 0.1.7 or earlier, follow the [0.1.0–0.1.7 manual migration guide](docs/MIGRATION-0.1.7.md).
+Last updated: 2026-12-20
 Summary: the native Linux and Windows port of *Battle Engine Aquila* — quick start, platform support, feature highlights, bug reporting, source build quick-start, licence, and related projects.
 
 Onslaught CE is a native port of *Battle Engine Aquila* (Lost Toys, 2003) for Linux (i686) and Windows (i686), built
 from the game's source code. **You need your own copy of the game.**
 
-This README tracks the source branch; the published preview release line is **0.1.17.x** (see
-[Releases](https://github.com/dlprentice/onslaught-ce/releases) for the latest download and per-version release notes).
-Experimental features are enabled by default in current preview builds and can be toggled in
-**Onslaught CE → Experimental Features** or `ce.ini`. Onslaught CE is an unofficial fan project and is not affiliated
-with or endorsed by the game's developer, publisher, or rights holders.
+This README tracks the source branch; the lean 32-bit LTS line (**v0.2.0**) focuses on the classic game, modern
+graphics, controls (Ground Dodge and Air Jet Roll), local 2P split screen, retail bonus levels, and career backups
+(see [Releases](https://github.com/dlprentice/onslaught-ce/releases) for the latest download and per-version release
+notes). Previous experimental modes are planned for the upcoming 64-bit edition; **v0.1.17.10** stays archived on GitHub
+and existing saves, `mods/`, and `projects/` folders are untouched. Onslaught CE is an unofficial fan project and is not
+affiliated with or endorsed by the game's developer, publisher, or rights holders.
 
 **Questions, feedback, or bug reports?** Start a thread in
 [Discussions](https://github.com/dlprentice/onslaught-ce/discussions) or open an issue via
@@ -23,11 +24,10 @@ where work goes across all Onslaught repositories).
 - **Players:** [Quick start](#quick-start), [Platform support](#platform-support), [Feature highlights](#feature-highlights),
   [Updates and privacy](#updates-and-privacy), [F9 bug clips & Report a problem](#f9-bug-clips-and-report-a-problem),
   [Known limitations](#known-limitations), and the full [Player Guide](docs/PLAYER-GUIDE.md) (controls, HUD & Video
-  Options, audio, cheats, bonus levels, museum, catalogue, mods, download verification, session recording, and faithfulness).
+  Options, audio, cheats, bonus levels, catalogue, download verification, session recording, and faithfulness).
 - **Upgrading from 0.1.0–0.1.7?** Read [docs/MIGRATION-0.1.7.md](docs/MIGRATION-0.1.7.md) first (do not start an old
   0.1.0–0.1.6 launcher).
-- **Modders & contributors:** [Mod Author Quickstart](docs/mod-author-quickstart.md),
-  [Mod Loader Specification](port/MODS.md), [CE Engine Hook API](docs/ce-hooks-api.md),
+- **Contributors:** [CE Engine Hook API](docs/ce-hooks-api.md),
   [Building from source](#building-from-source) ([full build guide](docs/BUILDING.md)),
   [port/README.md](port/README.md), and [CONTRIBUTING.md](CONTRIBUTING.md).
 
@@ -63,23 +63,19 @@ Careers and settings stay separate from the original game:
 
 ## Feature highlights
 
-Everything CE adds is under **Main Menu → Onslaught CE** (optional rows can be toggled in **Experimental Features** or
-`ce.ini`; faithful recordings and replays turn the CE layer off):
+Everything CE adds is under **Main Menu → Onslaught CE** (faithful recordings and replays turn the CE layer off):
 
 - **Widescreen & Video Options:** desktop resolution, 16:9+ 3D viewport with centred 4:3 menus, scaled HUD with 4:3 or
-  corner layout, live Windowed/Fullscreen switching without restarting, High-detail units and Extended terrain detail
-  with an 8 MiB terrain reserve, and optional Sharper Text.
-- **Bonus Levels:** Aquila Prototype (level 201), Building Defence (2P split-screen level 856), Carrier Clash, Flagship
-  Duel (1P and 2P), Living Sandbox (including Sanctuary Citadel), and Race Challenge 1–5 — none alters career progress.
-- **Controls & QoL:** single-press Dodge Button (Left Ctrl + move, or gamepad B + stick), gamepad and flight-stick
-  defaults ([port/controller-input.md](port/controller-input.md)), pause-safe atomic career saves, End-of-Level Stats,
+  corner layout, live Windowed/Fullscreen switching without restarting, High-detail units, optional 3D distant trees,
+  16x anisotropic filtering, Extended terrain detail with an 8 MiB terrain reserve, and optional Sharper Text.
+- **Bonus Levels:** Aquila Prototype (level 201), Building Defence (2P split-screen level 856), and Race Challenge 1–5
+  (levels 901–905) — none alters career progress.
+- **Controls & QoL:** single-press Dodge Button (Left Ctrl + move, or gamepad B + stick) for Walker ground dodges and
+  Jet barrel rolls / 180-degree backflips, customizable Dodge hotkey, gamepad and flight-stick defaults
+  ([port/controller-input.md](port/controller-input.md)), pause-safe atomic career saves, End-of-Level Stats,
   controller rumble, custom `.ogg` music playlists, Cheats toggles, and the restored single-player developer console (`` ` ``).
 - **Photo Mode & Extras:** HUD-free Photo Mode (`F11` or Pause Menu), PNG screenshots (`F12`), Service Record, Goodies
   Catalogue, Music Player, Lore, Career Backup/Restore, and installed asset **Catalogue** browsing.
-- **Mods (experimental):** schema-1 user-folder mods for replacement assets, world bodies, and custom multiplayer level
-  archives (`bea --check-mods`), plus `port/tools/mods.py` and the [Mod Author Quickstart](docs/mod-author-quickstart.md).
-- **In-progress prototypes:** Commander live view (`M`) & paused tactical map (`V`), Take Unit (`E`), Map Editor
-  (`F5`/`F6` draft preview), and walkable Grand Museum (all career-fenced).
 
 See [docs/PLAYER-GUIDE.md](docs/PLAYER-GUIDE.md) for complete usage, controls, settings, and faithfulness details.
 
@@ -95,7 +91,7 @@ checks off via **CE Settings → Check for Updates at Start** (`update_check=0` 
 
 ## F9 bug clips and Report a problem
 
-- **F9 Bug-Clip Recorder:** press **F9** during ordinary CE play (front end, gameplay, or Map Editor) to capture up to
+- **F9 Bug-Clip Recorder:** press **F9** during ordinary CE play (front end or gameplay) to capture up to
   60 seconds (or 64 MiB) of 20 FPS MJPEG video and 44.1 kHz stereo audio plus a scrubbed diagnostic `.txt` report,
   packaged into a single GitHub-ready `.zip` in `<user folder>/clips/` (`onslaught-ce-clip-YYYYMMDD-HHMMSS.zip`). Press
   **F9** again to stop early. Drag the `.zip` straight into a GitHub issue.
@@ -110,13 +106,11 @@ Full instructions live in [Player Guide — Report a problem](docs/PLAYER-GUIDE.
 
 ## Known limitations
 
-- Default public builds do not offer Internet multiplayer; explicit opt-in network/ICE builds include experimental 2 to 4 player co-op and versus play. Additional HUD options remain planned.
-- Windows checks cover Wine and a software-rendered Windows 11 VM, not physical Windows GPUs; Windows mods have been
-  exercised under Wine while physical Windows NTFS acceptance remains open.
+- Planned, not in this version yet: Internet multiplayer and additional HUD options.
+- Windows checks cover Wine and a software-rendered Windows 11 VM, not physical Windows GPUs.
 - Linux requires glibc 2.29+ and a 32-bit Vulkan 1.3 driver with dxvk 3.1's extensions; audio backend initialization alone
   does not prove audible playback, and only virtual gamepads/flight sticks have been tested.
-- Commander, Take Unit, Grand Museum, and Map Editor are incomplete prototypes still under active development.
-- v0.1.17.10 is the final 32-bit release for Experimental modes (Museum, Map Editor, Commander, Play Any Unit, Living Sandbox, Carrier Clash, Flagship Duel, and Mods); they retire in v0.2.0 and are planned for the upcoming 64-bit edition.
+- Previous experimental modes have moved to the upcoming 64-bit edition; v0.1.17.10 stays archived on GitHub, and existing saves, `mods/`, and `projects/` folders are untouched.
 - Released launchers 0.1.0–0.1.6 contain a startup cleanup hazard — never run them ([docs/MIGRATION-0.1.7.md](docs/MIGRATION-0.1.7.md)).
 
 See [Player Guide — Known limitations](docs/PLAYER-GUIDE.md#known-limitations) and the latest
@@ -130,11 +124,8 @@ copy of the game (`data/MissionScripts/onsldef.msl` and `data/MissionScripts/tex
 `config/game-data.sha256`; set `BEA_GAME_DIR` if not in Steam's default path).
 
 ```sh
-# 1. No-game baseline checks (no game files or dependency download needed)
-python3 port/tools/build_tests.py
-python3 port/tools/deps_tests.py
-python3 port/tools/package_readme_tests.py
-python3 port/tools/manual_update_package_tests.py
+# 1. Static source/hygiene check (no game files or dependency download needed)
+python3 port/tools/ce_static_lint.py
 
 # 2. Fetch/build pinned dependencies (~3.2 GiB) and compile both targets
 python3 port/tools/deps.py build
@@ -145,8 +136,8 @@ python3 port/build.py --public --target windows --ce-version dev
 python3 port/tools/package.py dev
 ```
 
-See **[docs/BUILDING.md](docs/BUILDING.md)** for WSL2 onboarding, `port/ce-src/` and repository layout, `--ce-version`,
-`audio_eof_tests.py`, experimental `--with-network` / `--with-ice` source builds, and local ICE review packages.
+See **[docs/BUILDING.md](docs/BUILDING.md)** for WSL2 onboarding, `port/ce-src/` and repository layout, and
+`--ce-version`.
 See [port/README.md](port/README.md) for compiler flags and subsystem ownership, and [CONTRIBUTING.md](CONTRIBUTING.md)
 for how pull requests are reviewed and imported.
 

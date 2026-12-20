@@ -168,19 +168,9 @@ struct SControlBinding
 };
 
 extern SControlBinding CONTROL_BINDINGS[];				// 008892d8
-#ifndef BEA_SEALED /* ce: 0375 */
-#ifdef CE_VERSION
-extern "C" int PortCeSoloControlsActive(void) __attribute__((weak));
-#endif
-#endif /* ce */
 
 class CController
 {
-#ifndef BEA_SEALED /* ce: 0065 */
-#ifndef CE_NETWORK_OFF
-	friend class CENetworkWorldAdapter;
-#endif
-#endif /* ce */
 public:
 					CController(IController* to_control, int padnumber, int configuration = 1);	// 0042d640
 	virtual			~CController();

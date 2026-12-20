@@ -200,6 +200,12 @@ every volume, position or 3D change fall on the same block in every run. The 10 
 coming while the game makes no call. The log says `onslaught-ce: audio virtual clock, no device` (`bea-port:` in a
 non-public build).
 
+The replay mixer checks for the end of a one-shot before reading the next sample. If the last sample
+fills a block exactly, the cursor stays at the end and `GetStatus` still reports playback until the next
+block. That block stops the voice and signals the stop once, before reading any more audio. This matches
+the reference replay clock. Ending the voice one block earlier can advance a campaign subtitle and change
+the events the game schedules. The live callback and timer still report completion in the final block.
+
 **The record-mode monitor.** With `BEA_AUDIO_MONITOR=1` (the launcher sets it for a recorded session), the virtual
 clock's mix is also played: `Mixer::Start` opens SDL's default device as a stream with no callback, and `Mix` pushes
 each block it made into it (`SDL_PutAudioStreamData`, return ignored). Data only flows from the mix to the device:

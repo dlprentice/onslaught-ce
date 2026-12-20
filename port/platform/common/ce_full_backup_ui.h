@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 // Back Up All Careers: the game/platform boundary of the Extras page that makes
-// one full backup set (every career and the options file, ce_career_restore.h).
+// one verified backup set (ce_career_restore.h).
 // Only plain records, fixed character arrays and function pointers cross it.
 //
 // Every call belongs to the game thread that called CeFullBackupUiOpen. The
@@ -35,6 +35,8 @@ struct CeFullBackupRequest {
 struct CeFullBackupDisplay {
   CeFullBackupPhase phase;
   CeFullBackupOutcome outcome;
+  int careersCopied, filesSkipped;
+  bool optionsCopied;
   char message[192], detail[192];
   char set[201]; // the new set's folder name (never a path), when one exists
 };

@@ -205,8 +205,7 @@ void words(const State &s, CeRestoreOffer offer, const char *&message,
       detail = "Select Verify Again. The set must be on a local disk.";
     } else if (offer == CE_RESTORE_OFFER_NO_FOLDER) {
       message = "Choose a backup folder first.";
-      detail = "Your careers are backed up before a restore. Set it in Back "
-               "Up Career.";
+      detail = "In Extras, open Back Up All Careers and select Choose Folder.";
     }
     return;
   case CE_RESTORE_PROPOSING:
@@ -219,7 +218,7 @@ void words(const State &s, CeRestoreOffer offer, const char *&message,
              "written.";
     return;
   case CE_RESTORE_WORKING:
-    message = "Backing up your careers first...";
+    message = "Checking your current saves...";
     detail = "Then the new career is added. This step cannot be cancelled.";
     return;
   case CE_RESTORE_DONE:

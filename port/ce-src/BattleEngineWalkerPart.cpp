@@ -369,14 +369,10 @@ void	CBattleEngineWalkerPart::Rotate(float vx)	// FUNCTION: 0x00413660
 	float	mult;
 	const SINT &playerIndex = mMainPart->mPlayer->GetNumber() - 1;	// STAND-IN (compiler-ids), see above
 #ifndef BEA_SEALED /* ce: 0065 0369 */
-#ifdef CE_NETWORK_OFF
 #ifdef CE_VERSION
 	SINT	type = CONTROL_BINDINGS[1].PlayerInput(playerIndex)->mType;
 #else
 	SINT	type = CONTROL_BINDINGS[1].mInput[playerIndex].mType;
-#endif
-#else
-	SINT	type = CE_WorldWalkerBindingType(playerIndex,CONTROL_BINDINGS[1].PlayerInput(playerIndex)->mType);
 #endif
 #else
 	SINT	type = CONTROL_BINDINGS[1].mInput[playerIndex].mType;
@@ -398,14 +394,10 @@ void	CBattleEngineWalkerPart::Pitch(float vy)	// FUNCTION: 0x004136e0
 	float	mult;
 	const SINT &playerIndex = mMainPart->mPlayer->GetNumber() - 1;	// STAND-IN (compiler-ids), see Rotate
 #ifndef BEA_SEALED /* ce: 0065 0369 */
-#ifdef CE_NETWORK_OFF
 #ifdef CE_VERSION
 	SINT	type = CONTROL_BINDINGS[1].PlayerInput(playerIndex)->mType;
 #else
 	SINT	type = CONTROL_BINDINGS[1].mInput[playerIndex].mType;
-#endif
-#else
-	SINT	type = CE_WorldWalkerBindingType(playerIndex,CONTROL_BINDINGS[1].PlayerInput(playerIndex)->mType);
 #endif
 #else
 	SINT	type = CONTROL_BINDINGS[1].mInput[playerIndex].mType;

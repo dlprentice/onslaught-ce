@@ -1,14 +1,3 @@
-#ifndef BEA_SEALED /* ce: 0206 0207 */
-#ifdef CE_VERSION
-#include "ce_editor.h"
-#include "ce_museum_visit.h"
-#endif
-#endif /* ce */
-#ifndef BEA_SEALED /* ce: 0189 */
-#ifndef CE_NETWORK_OFF
-#include "ce_network_lockstep.h"
-#endif
-#endif /* ce */
 #ifndef BEA_SEALED /* ce: 0114 */
 #if defined(CE_VERSION)
 void PortCeGamepadBeginCycle();
@@ -101,22 +90,6 @@ extern void CeLandscapeSyncWaterReflection(CDXLandscape *land);
 
 #include	"memorycard.h"
 #include	"Trees.h"
-#ifndef BEA_SEALED /* ce: 0377 0378 0381 0385 */
-#ifdef CE_VERSION
-extern "C" bool PortCeCarrierClashActive(void);
-extern "C" bool PortCeCarrierClashPreloadMeshes(void);
-extern "C" bool PortCeCarrierClashLoadRefused(void);
-extern "C" bool PortCeLivingSandboxActive(void);
-extern "C" bool PortCeLivingSandboxPreloadMeshes(void);
-extern "C" bool PortCeLivingSandboxLoadRefused(void);
-extern "C" bool PortCeLivingSandboxRescuePlayer(int playerNumber);
-extern "C" bool PortCeMuseumAuthoredMap(void);
-extern "C" bool PortCeSanctuarySkipOutdoorWorld(void);
-extern "C" bool PortCeFlagshipDuelActive(void);
-extern "C" bool PortCeFlagshipDuelPreloadMeshes(void);
-extern "C" bool PortCeFlagshipDuelLoadRefused(void);
-#endif
-#endif /* ce */
 
 
 #if TARGET==PS2
@@ -124,19 +97,8 @@ extern "C" bool PortCeFlagshipDuelLoadRefused(void);
 #include	"PS2Display.h"
 #endif
 
-#ifndef BEA_SEALED /* ce: 0082 */
-#ifndef CE_NETWORK_OFF
-#include "ce_network_boot.h"
-#endif
-#endif /* ce */
 #include	<string.h>
 #include	<stdio.h>
-#ifndef BEA_SEALED /* ce: 0067 0155 */
-#ifndef CE_NETWORK_OFF
-#include "ce_network_session.h"
-#include "ce_network_lockstep.h"
-#endif
-#endif /* ce */
 // FUNCTION: 0x0046bd20 init:ZERO_FVECTOR
 bool		CGame::mFirstInit = true;	WCHAR gWatermarkCoverA[50] = L"Your graphics card is not fully supported, please"; WCHAR gWatermarkCoverB[50] = L"Your graphics card is not fully supported, please";	// retail: 0062ba48, 0062baac (the watermark's covers; on one line to keep Stuart's line numbers)
 // FUNCTION: 0x0046bd40 init:ID_FMATRIX
@@ -145,7 +107,7 @@ bool		CGame::mFirstInit = true;	WCHAR gWatermarkCoverA[50] = L"Your graphics car
 #define GAME_COUNT_WHEN_WON 5.0f ;
 
 extern SINT	performing_stress_test;
-#ifndef BEA_SEALED /* ce: 0100 0102 0104 0108 0162 */
+#ifndef BEA_SEALED /* ce: 0100 0102 0104 0108 */
 #ifdef CE_VERSION
 // patch 0100: port/game/ce_palette.cpp
 void PortCeConsoleFrame();
@@ -155,7 +117,6 @@ bool PortCeDevStatsOn();	// patch 0102: port/game/ce_palette.cpp, ce_console_gam
 void PortCeDevStatsOut(const char *fmt, ...);
 void PortCeDevStatsDraw();
 #include "../game/ce_photo.h"	// patch 0108: CE photo mode (port/game/ce_photo.cpp)
-void PortCeCmdFrame();	// patch 0162: port/game/ce_cmdmap.cpp
 #include "../game/ce_debrief.h"	// patch 0104: the end-of-level statistics panel (port/game/ce_debrief.cpp)
 #endif
 #endif /* ce */
@@ -317,11 +278,6 @@ CGame::CGame()	// FUNCTION: 0x0046c210
 
 	mLevelStartTime=0.0f;
 }
-#ifndef BEA_SEALED /* ce: 0375 */
-#ifdef CE_VERSION
-extern "C" int PortCeSoloSkirmishActive(void) __attribute__((weak));
-#endif
-#endif /* ce */
 // FUNCTION: 0x0046c2b0 ??_GCGame@@UAEPAXI@Z
 //******************************************************************************************
 CGame::~CGame()	// FUNCTION: 0x0046c2d0
@@ -331,8 +287,7 @@ CGame::~CGame()	// FUNCTION: 0x0046c2d0
 #include "cylinder.h"
 #ifndef BEA_SEALED /* ce: 0235 0387 */
 #ifdef CE_VERSION
-bool PortCeOneScreenMatch();	// patch 0235: port/game/ce_cmdmatch.cpp, a Commander match shown on one screen
-#define CE_ONE_SCREEN() (PortCeOneScreenMatch() || (GAME.IsMultiplayer() && !CePolicyIsSplitViewport()))
+#define CE_ONE_SCREEN() (GAME.IsMultiplayer() && !CePolicyIsSplitViewport())
 #else
 #define CE_ONE_SCREEN() false
 #endif
@@ -386,7 +341,6 @@ BOOL CGame::Init()	// FUNCTION: 0x0046c360
 }
 #ifndef BEA_SEALED /* ce: 0401 */
 #ifdef CE_VERSION
-extern "C" int PortCeMultiBeActive(void) __attribute__((weak));
 static BOOL sCeAuxLivesTouched[MAX_PLAYERS];
 static BOOL sCeP2ScriptLivesSet;
 #endif
@@ -443,6 +397,14 @@ BOOL CGame::InitRestartLoop()	// FUNCTION: 0x0046c430
 	mSecondaryObjectives.SetAll(CMissionObjective()) ;
 
 	mQuit = QT_NONE;
+#ifndef BEA_SEALED /* ce: 0450 */
+#ifdef CE_VERSION
+	// The loading screen can dispatch close before this reset. The CE shell stops pumping
+	// after a close, so preserve its request for the normal level teardown.
+	extern bool PortCeQuitRequested();
+	if (PortCeQuitRequested()) mQuit = QT_QUIT_TO_FRONTEND;
+#endif
+#endif /* ce */
 
 	DEBUGMARKERS.Initialise();
 
@@ -640,21 +602,7 @@ void CGame::Shutdown()	// FUNCTION: 0x0046c990
 #include "ce_hooks.h"	// Port: the CE hook points (port/game/ce_hooks.h)
 #endif /* ce */
 void	CGame::ShutdownRestartLoop()	// FUNCTION: 0x0046ca70
-#ifndef BEA_SEALED /* ce: 0206 0207 */
-{
-#ifdef CE_VERSION
-	PortCeEditorLevelEnd();
-	PortCeMuseumVisitLevelEnd();
-#endif
-	
-#else
 {	
-#endif /* ce */
-#ifndef BEA_SEALED /* ce: 0151 */
-#ifndef CE_NETWORK_OFF
-	mQuit = (EQuitType)CE_SessionBeginTeardown(mQuit);
-#endif
-#endif /* ce */
 #ifndef BEA_SEALED /* ce: 0061 */
 #ifdef CE_VERSION
 	PortSessionLog(PORT_SESSION_GAME, false, "leave level=%d phase=%d quit=%d", mCurrentLevel, (int)mGameState, (int)mQuit);
@@ -730,11 +678,6 @@ void	CGame::ShutdownRestartLoop()	// FUNCTION: 0x0046ca70
 	CONSOLE.SetLoadingFraction(0.2f);
 
 	WORLD.Shutdown();
-#ifndef BEA_SEALED /* ce: 0067 */
-#ifndef CE_NETWORK_OFF
-	CE_SessionAfterWorldShutdown();
-#endif
-#endif /* ce */
 	SOUND.SetGameSoundsMasterVolume(1.0f);
 
 	CONSOLE.SetLoadingFraction(0.3f);
@@ -790,16 +733,6 @@ BOOL CGame::LoadResources(	// FUNCTION: 0x0046cd30
 	{
 		// Only load resource files if we're not compiling them!
 		CResourceAccumulator::ReadResources(aLevel);
-#ifndef BEA_SEALED /* ce: 0377 0378 0385 */
-#ifdef CE_VERSION
-		if (PortCeCarrierClashActive())
-			PortCeCarrierClashPreloadMeshes();
-		if (PortCeLivingSandboxActive())
-			PortCeLivingSandboxPreloadMeshes();
-		if (PortCeFlagshipDuelActive())
-			PortCeFlagshipDuelPreloadMeshes();
-#endif
-#endif /* ce */
 	}
  
 	if (inLoadedSounds)
@@ -872,15 +805,7 @@ BOOL CGame::LoadLevel( SINT aLevel )	// FUNCTION: 0x0046cdf0
 		return FALSE;
 	}
 
-#ifndef BEA_SEALED /* ce: 0126 */
-#ifdef CE_NETWORK_OFF
 	if (WORLD.IsMultiplayer())
-#else
-	if (WORLD.IsMultiplayer() || CE_LockstepCoopPlayers())	// port: lockstep co-op plays a solo level with two players
-#endif
-#else
-	if (WORLD.IsMultiplayer())
-#endif /* ce */
 		mPlayers=2;
 	else
 		mPlayers=1;
@@ -989,11 +914,6 @@ BOOL CGame::PostLoadProcess()	// FUNCTION: 0x0046d040
 				
 				it.mPos = FVector( xpos, ypos, 0.0f );
 				it.mPlayerNumber = mPlayer[ i ]->GetNumber();
-#ifndef BEA_SEALED /* ce: 0126 */
-#ifndef CE_NETWORK_OFF
-				CE_LockstepPartnerStart(i, &it);	// port: lockstep co-op's second player starts beside the first
-#endif
-#endif /* ce */
 				
 				start->Init( &it );
 				mPlayer[ i ]->AssignBattleEngine( start->GetPlayerObject() );
@@ -1044,12 +964,6 @@ BOOL CGame::PostLoadProcess()	// FUNCTION: 0x0046d040
 #endif
 #else
 
-#endif /* ce */
-#ifndef BEA_SEALED /* ce: 0206 0207 */
-	#ifdef CE_VERSION
-	if (PortCeEditorActive() && !PortCeEditorAfterLoad()) return FALSE;
-	if (PortCeMuseumVisitActive() && !PortCeMuseumVisitAfterLoad()) return FALSE;
-#endif
 #endif /* ce */
 	return TRUE;
 }
@@ -1275,21 +1189,10 @@ SINT	CGame::GetIntroFMV()
 //******************************************************************************************
 void	CGame::RunIntroFMV()	// FUNCTION: 0x0046d890
 {
-#ifndef BEA_SEALED /* ce: 0206 0207 */
-#ifdef CE_VERSION
-	if (PortCeEditorActive() || PortCeMuseumVisitActive()) return;
-#endif
-
-#endif /* ce */
 	SINT	fmv = GetIntroFMV();
 
 	if (fmv != -1)
 	{
-#ifndef BEA_SEALED /* ce: 0377 0378 0385 */
-#ifdef CE_VERSION
-		if (PortCeCarrierClashActive() || PortCeLivingSandboxActive() || PortCeFlagshipDuelActive()) return;
-#endif
-#endif /* ce */
 		char foo[300];
 
 		MakeCutsceneName(foo, fmv);	// retail
@@ -1320,12 +1223,6 @@ void	CGame::RunIntroFMV()	// FUNCTION: 0x0046d890
 //******************************************************************************************
 void	CGame::RunOutroFMV()	// FUNCTION: 0x0046d9f0
 {
-#ifndef BEA_SEALED /* ce: 0206 0207 */
-#ifdef CE_VERSION
-	if (PortCeEditorActive() || PortCeMuseumVisitActive()) return;
-#endif
-
-#endif /* ce */
 #ifdef E3BUILD
 	return;
 #endif
@@ -1333,11 +1230,6 @@ void	CGame::RunOutroFMV()	// FUNCTION: 0x0046d9f0
 	if ((performing_stress_test == 1) || (performing_stress_test == 2))
 		return;
 
-#ifndef BEA_SEALED /* ce: 0377 0378 0385 */
-#ifdef CE_VERSION
-	if (PortCeCarrierClashActive() || PortCeLivingSandboxActive() || PortCeFlagshipDuelActive()) return;
-#endif
-#endif /* ce */
 	// did I win?
 	if ((mQuit == QT_QUIT_TO_FRONTEND) && (END_LEVEL_DATA.mFinalState == GAME_STATE_LEVEL_WON))
 	{
@@ -1460,14 +1352,6 @@ void	CGame::PlayMusicForCurrentLevel()	// FUNCTION: 0x0046dc00
 #endif /* ce */
 EQuitType	CGame::RestartLoopRunLevel(SINT aLevel)	// FUNCTION: 0x0046dc30
 {
-#ifndef BEA_SEALED /* ce: 0206 0207 */
-#ifdef CE_VERSION
-	const bool ceEditorAuthoring = PortCeEditorActive() || PortCeMuseumVisitActive();
-#else
-	const bool ceEditorAuthoring = false;
-#endif
-
-#endif /* ce */
 	if( !mFirstTimeRound )
 		CONSOLE.SetLoadingRange( 0.f, 80.f );
 
@@ -1480,12 +1364,6 @@ EQuitType	CGame::RestartLoopRunLevel(SINT aLevel)	// FUNCTION: 0x0046dc30
 #endif
 #else
 		ShutdownRestartLoop();
-#endif /* ce */
-#ifndef BEA_SEALED /* ce: 0377 0378 0385 */
-#ifdef CE_VERSION
-		if (PortCeCarrierClashLoadRefused() || PortCeLivingSandboxLoadRefused() || PortCeFlagshipDuelLoadRefused())
-			return QT_QUIT_TO_FRONTEND;
-#endif
 #endif /* ce */
 		return QT_LOAD_ERROR;
 	}
@@ -1504,40 +1382,14 @@ EQuitType	CGame::RestartLoopRunLevel(SINT aLevel)	// FUNCTION: 0x0046dc30
 #else
 		ShutdownRestartLoop();
 #endif /* ce */
-#ifndef BEA_SEALED /* ce: 0377 0378 0385 */
-#ifdef CE_VERSION
-		if (PortCeCarrierClashLoadRefused() || PortCeLivingSandboxLoadRefused() || PortCeFlagshipDuelLoadRefused())
-			return QT_QUIT_TO_FRONTEND;
-#endif
-#endif /* ce */
 		return QT_LOAD_ERROR;
 	}
 
 
-#ifndef BEA_SEALED /* ce: 0067 */
-#ifndef CE_NETWORK_OFF
-	if (!CE_SessionAfterLoad())
-	{
-		return (EQuitType)CE_SessionGameAbortLoad();
-	}
-
-#endif
-#endif /* ce */
 	static int lTime = 0;
 	char buf[256];
 	sprintf(buf,"Post Load %d",lTime++);
-#ifndef BEA_SEALED /* ce: 0084 */
-#ifdef CE_NETWORK_OFF
 	MEM_MANAGER.DumpMemory(buf);	// retail (0046dd37)
-#else
-	// Optional retail diagnostic writes outside authored data. A requested network process skips
-	// the call before its allocator/dump flag changes; the normal offline call and counter remain.
-	if (!CE_BootRequested())
-		MEM_MANAGER.DumpMemory(buf);	// retail (0046dd37)
-#endif
-#else
-	MEM_MANAGER.DumpMemory(buf);	// retail (0046dd37)
-#endif /* ce */
 
 	if (GetIntroFMV()!=-1)
 	{
@@ -1602,12 +1454,6 @@ EQuitType	CGame::RestartLoopRunLevel(SINT aLevel)	// FUNCTION: 0x0046dc30
 	CONSOLE.SetLoadingFraction(0.6f);
 
 	// Execute startup script (on every level load... ^-^;;)
-#ifndef BEA_SEALED /* ce: 0146 */
-#ifndef CE_NETWORK_OFF
-	int ce_script = CE_BootAutomaticScript();
-	if (ce_script < 0) return (EQuitType)CE_SessionGameAbortLoad();
-#endif
-#endif /* ce */
 #ifndef BEA_SEALED /* ce: 0100 */
 #ifdef CE_VERSION
 	// Patch 0100: the CE layer never runs a script file (its commands are unbounded and include bind); replays,
@@ -1615,15 +1461,7 @@ EQuitType	CGame::RestartLoopRunLevel(SINT aLevel)	// FUNCTION: 0x0046dc30
 	if (!PortCeLayer())
 #endif
 #endif /* ce */
-#ifndef BEA_SEALED /* ce: 0146 0206 */
-#ifdef CE_NETWORK_OFF
-	(ceEditorAuthoring ? (void)0 : CONSOLE.Exec("autoexec.con"));	
-#else
-	if (ce_script > 0) (ceEditorAuthoring ? (void)0 : CONSOLE.Exec("autoexec.con"));	
-#endif
-#else
 	CONSOLE.Exec("autoexec.con");	
-#endif /* ce */
 
 	CONSOLE.SetLoadingFraction(0.7f);
 
@@ -1693,18 +1531,7 @@ EQuitType	CGame::RestartLoopRunLevel(SINT aLevel)	// FUNCTION: 0x0046dc30
 	ce_hook_level_begin(aLevel);	// CE hook point (port/game/ce_hooks.h): per attempt, before the pre-run ticks
 #endif /* ce */
 
-#ifndef BEA_SEALED /* ce: 0067 */
-#ifdef CE_NETWORK_OFF
 	PreRun() ;
-#else
-	if (!CE_SessionPreparePlay())
-	{
-		return (EQuitType)CE_SessionGameAbortLoad();
-	}
-#endif
-#else
-	PreRun() ;
-#endif /* ce */
 
 	if (!PLAYABLE_DEMO)
 		CONSOLE.SetLoadingFraction(1.0f);
@@ -1838,11 +1665,6 @@ EQuitType	CGame::RestartLoopRunLevel(SINT aLevel)	// FUNCTION: 0x0046dc30
 	}
 #endif
 
-#ifndef BEA_SEALED /* ce: 0067 */
-#ifndef CE_NETWORK_OFF
-	mQuit = (EQuitType)CE_SessionBeginTeardown(mQuit);
-#endif
-#endif /* ce */
 	// out fill out structure before we start deleting things
 	FillOutEndLevelData() ;
 
@@ -1860,11 +1682,6 @@ EQuitType	CGame::RestartLoopRunLevel(SINT aLevel)	// FUNCTION: 0x0046dc30
 		SAFE_DELETE(mCurrentCamera[i]);
 	}
 
-#ifndef BEA_SEALED /* ce: 0206 */
-#ifdef CE_VERSION
-	mQuit = static_cast<EQuitType>(PortCeEditorResolveQuit(mQuit));
-#endif
-#endif /* ce */
 	return mQuit ;
 }
 
@@ -1872,11 +1689,6 @@ EQuitType	CGame::RestartLoopRunLevel(SINT aLevel)	// FUNCTION: 0x0046dc30
 //******************************************************************************************
 EQuitType	CGame::RunLevel(SINT aLevel)	// FUNCTION: 0x0046e240
 {
-#ifndef BEA_SEALED /* ce: 0067 */
-#ifndef CE_NETWORK_OFF
-	if (!CE_SessionConfigureLevel(aLevel)) { CE_SessionAfterWorldShutdown(); return QT_LOAD_ERROR; }
-#endif
-#endif /* ce */
 	mRestarting = FALSE ;
 	extern bool pause_for_showing_controls;
 	if (PLAYABLE_DEMO)
@@ -1918,11 +1730,6 @@ EQuitType	CGame::RunLevel(SINT aLevel)	// FUNCTION: 0x0046e240
 	if( !Init() )
 	{
 		Shutdown();
-#ifndef BEA_SEALED /* ce: 0067 */
-#ifndef CE_NETWORK_OFF
-		CE_SessionAfterWorldShutdown();
-#endif
-#endif /* ce */
 		return QT_LOAD_ERROR;
 	}	
 
@@ -1936,9 +1743,6 @@ EQuitType	CGame::RunLevel(SINT aLevel)	// FUNCTION: 0x0046e240
 #ifndef BEA_SEALED /* ce: 0381 */
 #ifdef CE_VERSION
 		Shutdown();
-#ifndef CE_NETWORK_OFF
-		CE_SessionAfterWorldShutdown();
-#endif
 #endif
 #endif /* ce */
 		return QT_LOAD_ERROR;
@@ -2007,18 +1811,6 @@ EQuitType	CGame::RunLevel(SINT aLevel)	// FUNCTION: 0x0046e240
 		}
 		else if (mQuit == QT_LOAD_ERROR)
 		{
-#ifndef BEA_SEALED /* ce: 0207 */
-#ifdef CE_VERSION
-			// A refused museum load (no usable exhibit, no dry ground, changed resources) is not fatal: the visit ends as a quit to the front
-			// end, which restores the career and says why on the Onslaught CE page. Any other load error keeps the original's fatal path.
-			if (PortCeMuseumVisitLoadRefused())
-			{
-				mQuit = QT_QUIT_TO_FRONTEND;
-				play_level = FALSE;
-			}
-			else
-#endif
-#endif /* ce */
 			CONSOLE.FatalError(FALSE, 0xf5, -1);	// retail (0046e443)
 		}
 		else
@@ -2040,13 +1832,6 @@ void CGame::Render( SINT num_renders )	// FUNCTION: 0x0046e460
 #ifndef BEA_SEALED /* ce: 0208 */
 	CeModelQualityBeginFrame(); // One snapshot covers mirror and all player views.
 #endif /* ce */
-#ifndef BEA_SEALED /* ce: 0065 0067 */
-#ifndef CE_NETWORK_OFF
-	CE_SessionBeforeRender();
-	if (CE_SessionActive() && mQuit != QT_NONE) return;
-	if (!CE_WorldCanRender()) return;
-#endif
-#endif /* ce */
 #ifndef BEA_SEALED /* ce: 0210 */
 	CeTerrainRenderFrameScope ceTerrainFrame;
 #endif /* ce */
@@ -2062,16 +1847,15 @@ void CGame::Render( SINT num_renders )	// FUNCTION: 0x0046e460
 	// Update time
 	float new_time=(EVENT_MANAGER.GetTime()+(GetFrameRenderFraction()*CLOCK_TICK))/CLOCK_TICK;
 
-#ifndef BEA_SEALED /* ce: 0367 0381 0397 0402 */
+#ifndef BEA_SEALED /* ce: 0367 */
 #ifdef CE_VERSION
 	CeWaterReflectionBeginFrame();
-	if (CePolicyFullDetailShading() && !PortCeMuseumAuthoredMap() && !PortCeSanctuarySkipOutdoorWorld() &&
+	if (CePolicyFullDetailShading() &&
 		EXTRA_GEFORCE_FX_FEATURES.mValue && ENGINE.GetLandscape() &&
 		ENGINE.GetLandscape()->mMirrorTexture && ENGINE.GetLandscape()->mDepthSurface && !gMirrorPass)
 	{
 		CeLandscapeSyncWaterReflection(ENGINE.GetLandscape());
 		if (ENGINE.GetLandscape()->mMirrorTexture && ENGINE.GetLandscape()->mDepthSurface &&
-			!PortCeEditorSkipHeavyPasses() &&
 			CeWaterReflectionActiveRes() > 0u &&
 			mirror.Begin(ENGINE.GetLandscape()->mMirrorTexture))
 		{
@@ -2161,15 +1945,7 @@ void CGame::Render( SINT num_renders )	// FUNCTION: 0x0046e460
 		mRenderRecord[mCurrentRR].rendernumber=num_renders;
 	#endif
 
-#ifndef BEA_SEALED /* ce: 0065 */
-#ifdef CE_NETWORK_OFF
 		if (!mFullscreenMultiplayer)
-#else
-		if (!mFullscreenMultiplayer && !CE_WorldActive())
-#endif
-#else
-		if (!mFullscreenMultiplayer)
-#endif /* ce */
 			ENGINE.SetNumViewpoints(mPlayers);
 		else
 			ENGINE.SetNumViewpoints(1);
@@ -2178,15 +1954,7 @@ void CGame::Render( SINT num_renders )	// FUNCTION: 0x0046e460
 
 		if (mWinLoseScreenAlpha != 255)	// retail: nothing behind an opaque win/lose screen (0046e5c8)
 		{
-#ifndef BEA_SEALED /* ce: 0065 */
-#ifdef CE_NETWORK_OFF
 		if ((mPlayers==1) || (mFullscreenMultiplayer))
-#else
-		if ((mPlayers==1) || (mFullscreenMultiplayer) || CE_WorldActive())
-#endif
-#else
-		if ((mPlayers==1) || (mFullscreenMultiplayer))
-#endif /* ce */
 		{
 			// Fullscreen singleplayer
 			viewport.Width=fullscreen.Width;
@@ -2199,15 +1967,7 @@ void CGame::Render( SINT num_renders )	// FUNCTION: 0x0046e460
 			PollMouseMotion();
 			if (mPlayer[0]->GetBattleEngine())
 				mPlayer[0]->GetBattleEngine()->UpdateMouseLookAngles();
-#ifndef BEA_SEALED /* ce: 0065 */
-#ifdef CE_NETWORK_OFF
 			ENGINE.SetViewpoint(0,GetCamera(0),&viewport,GetPlayer(0));
-#else
-			ENGINE.SetViewpoint(0,CE_WorldViewCamera(0),&viewport,CE_WorldViewPlayerPtr(0));
-#endif
-#else
-			ENGINE.SetViewpoint(0,GetCamera(0),&viewport,GetPlayer(0));
-#endif /* ce */
 			ENGINE.Render(0);
 		}
 		else if (mPlayers==2)
@@ -2297,16 +2057,7 @@ void CGame::Render( SINT num_renders )	// FUNCTION: 0x0046e460
 
 		// We have to draw the "help your controller's unplugged" messages on top of everything.
 		RECONNECT_INTERFACE[0].Render(ENGINE.GetViewportForViewpoint(0), mController[0], FALSE);
-#ifndef BEA_SEALED /* ce: 0375 */
-#ifdef CE_VERSION
-		if (!GAME.IsMultiplayer() || !(PortCeSoloSkirmishActive && PortCeSoloSkirmishActive()))
-			RECONNECT_INTERFACE[1].Render(ENGINE.GetViewportForViewpoint(1), mController[1], FALSE);
-#else
 		RECONNECT_INTERFACE[1].Render(ENGINE.GetViewportForViewpoint(1), mController[1], FALSE);
-#endif
-#else
-		RECONNECT_INTERFACE[1].Render(ENGINE.GetViewportForViewpoint(1), mController[1], FALSE);
-#endif /* ce */
 #ifndef BEA_SEALED /* ce: 0370 */
 #ifdef CE_VERSION
 		for (SINT ceRecIdx = 2; ceRecIdx < mPlayers && ceRecIdx < MAX_PLAYERS; ceRecIdx++)
@@ -2345,11 +2096,6 @@ void CGame::Update()	// FUNCTION: 0x0046e910
 { PORT_UPDATE_HOOK();
 #else
 {
-#endif /* ce */
-#ifndef BEA_SEALED /* ce: 0147 */
-#ifndef CE_NETWORK_OFF
-	if (!CE_SessionBeforeUpdate()) return;
-#endif
 #endif /* ce */
 #ifndef BEA_SEALED /* ce: 0305 */
 	ce_hook_tick_pre();	// CE hook point (port/game/ce_hooks.h)
@@ -2440,12 +2186,6 @@ void CGame::Update()	// FUNCTION: 0x0046e910
 		for (int i=0;i<mPlayers;i++)
 		{
 			if (!mController[i]) continue;
-#ifndef BEA_SEALED /* ce: 0375 */
-#ifdef CE_VERSION
-			if (i == 1 && PortCeSoloSkirmishActive && PortCeSoloSkirmishActive())
-				continue;
-#endif
-#endif /* ce */
 
 			if (RECONNECT_INTERFACE[i].Process(mController[i], true))
 				something_reconnected = true;
@@ -2453,24 +2193,10 @@ void CGame::Update()	// FUNCTION: 0x0046e910
 
 		// If we've just reconnected something, we could unpause the game. Unless we're in the pause menu of course.
 		if (something_reconnected && mController[0]->GetToControl() == mPlayer[0] && IsPaused() &&
-#ifndef BEA_SEALED /* ce: 0375 */
-#ifdef CE_VERSION
-			RECONNECT_INTERFACE[0].GetState() == CReconnectInterface::OK &&
-			((PortCeSoloSkirmishActive && PortCeSoloSkirmishActive()) || RECONNECT_INTERFACE[1].GetState() == CReconnectInterface::OK))
-		{
-			if (GAME.IsMultiplayer() && !(PortCeSoloSkirmishActive && PortCeSoloSkirmishActive()))
-#else
 			RECONNECT_INTERFACE[0].GetState() == CReconnectInterface::OK &&
 			RECONNECT_INTERFACE[1].GetState() == CReconnectInterface::OK)
 		{
 			if (GAME.IsMultiplayer() )
-#endif
-#else
-			RECONNECT_INTERFACE[0].GetState() == CReconnectInterface::OK &&
-			RECONNECT_INTERFACE[1].GetState() == CReconnectInterface::OK)
-		{
-			if (GAME.IsMultiplayer() )
-#endif /* ce */
 			{
 				if (mController[1]->GetToControl() == mPlayer[1])
 				{
@@ -2506,19 +2232,8 @@ void CGame::Update()	// FUNCTION: 0x0046e910
 		// ensures that control events to battle engine happen at the start of the frame
 		for (int i=0;i<mPlayers;i++)
 		{
-#ifndef BEA_SEALED /* ce: 0375 */
-#ifdef CE_VERSION
-			if (i == 1 && PortCeSoloSkirmishActive && PortCeSoloSkirmishActive())
-				continue;
-#endif
-#endif /* ce */
 			if (mController[i])
 			{
-#ifndef BEA_SEALED /* ce: 0065 */
-#ifndef CE_NETWORK_OFF
-				if (CE_WorldControllerFlush(i)) continue;
-#endif
-#endif /* ce */
 				// retail: a walker on the ground locks the mouse's pitch axes (0046eb83)
 				if (mPlayer[i]->GetBattleEngine())
 					gMouseAxisLocked[i] = mPlayer[i]->GetBattleEngine()->IsWalkerOnGroundOrObject();
@@ -2545,15 +2260,7 @@ void CGame::Update()	// FUNCTION: 0x0046e910
 	{
 		for (int i=0;i<mPlayers;i++)
 		{
-#ifndef BEA_SEALED /* ce: 0065 */
-#ifdef CE_NETWORK_OFF
 			if (mController[i])
-#else
-			if (mController[i] && !CE_WorldControllerFlush(i))
-#endif
-#else
-			if (mController[i])
-#endif /* ce */
 				mController[i]->Flush();
 		}
 	}
@@ -2619,26 +2326,10 @@ void CGame::Update()	// FUNCTION: 0x0046e910
 		// retail: the count holds while a controller is disconnected (0046ec88)
 		if ((mEndLevelCount <= CLOCK_TICK) &&
 			((RECONNECT_INTERFACE[0].GetState() != CReconnectInterface::OK) ||
-#ifndef BEA_SEALED /* ce: 0375 */
-#ifdef CE_VERSION
-			 (GAME.IsMultiplayer() && !(PortCeSoloSkirmishActive && PortCeSoloSkirmishActive()) && (RECONNECT_INTERFACE[1].GetState() != CReconnectInterface::OK))))
-#else
 			 (GAME.IsMultiplayer() && (RECONNECT_INTERFACE[1].GetState() != CReconnectInterface::OK))))
-#endif
-#else
-			 (GAME.IsMultiplayer() && (RECONNECT_INTERFACE[1].GetState() != CReconnectInterface::OK))))
-#endif /* ce */
 			mEndLevelCount = CLOCK_TICK;
 
-#ifndef BEA_SEALED /* ce: 0377 */
-#ifdef CE_VERSION
-		if (((mCurrentLevel == 741 || mCurrentLevel == 742) && !PortCeCarrierClashActive()) || mEndLevelCount < 0)
-#else
 		if (mCurrentLevel == 741 || mCurrentLevel == 742 || mEndLevelCount < 0)
-#endif
-#else
-		if (mCurrentLevel == 741 || mCurrentLevel == 742 || mEndLevelCount < 0)
-#endif /* ce */
 		{
 			SetQuit( QT_QUIT_TO_FRONTEND );
 		}
@@ -2688,14 +2379,6 @@ void CGame::Update()	// FUNCTION: 0x0046e910
 				GAMEINTERFACE.SetNotAvailable(1);
 				GAMEINTERFACE.SetNotAvailable(2);
 				GAMEINTERFACE.SetNotAvailable(5);
-#ifndef BEA_SEALED /* ce: 0230 */
-#ifndef CE_NETWORK_OFF
-				// Port (patch 0230): in a network game Retry would restart this player alone, so the end screen offers Quit only
-				// (an action that cannot work is absent, not a trap); ce_network_lockstep.cpp turns a retry into a return anyway.
-				if (CE_SessionActive())
-					GAMEINTERFACE.SetNotAvailable(3);
-#endif
-#endif /* ce */
 				GAMEINTERFACE.SetRenderBackgroud(false);
 				GAMEINTERFACE.SetYBoxoffset(70);
 				if (IsFreeCameraOn(0)==TRUE) ToggleFreeCameraOff(0) ;
@@ -2744,12 +2427,6 @@ void CGame::Update()	// FUNCTION: 0x0046e910
 //******************************************************************************************
 void	CGame::PreRun()
 {
-#ifndef BEA_SEALED /* ce: 0206 */
-#ifdef CE_VERSION
-	if (PortCeEditorActive() && !PortCeEditorPlaying()) return;
-#endif
-
-#endif /* ce */
 	if (!CLIPARAMS.mBuildResources)
 	{
 		// runs the game for a defined time ( in mPreRunTime attribute )
@@ -2763,12 +2440,6 @@ void	CGame::PreRun()
 //******************************************************************************************
 void	CGame::MainLoop()	// FUNCTION: 0x0046eee0
 {
-#ifndef BEA_SEALED /* ce: 0206 */
-#ifdef CE_VERSION
-	PortCeEditorFrame();
-#endif
-
-#endif /* ce */
 
 #if ENABLE_PROFILER==1
 	CProfiler::ResetAll();
@@ -2800,11 +2471,10 @@ void	CGame::MainLoop()	// FUNCTION: 0x0046eee0
 	//quit early???
 	if (qt != QT_NONE)
 		return;
-#ifndef BEA_SEALED /* ce: 0100 0108 0162 */
+#ifndef BEA_SEALED /* ce: 0100 0108 */
 #ifdef CE_VERSION
 	PortCeConsoleFrame();	// patch 0100: a film the CE console asked for plays between frames
 	PortCePhotoFrame();		// patch 0108
-	PortCeCmdFrame();		// patch 0162
 #endif
 #endif /* ce */
 
@@ -2827,11 +2497,6 @@ void	CGame::MainLoop()	// FUNCTION: 0x0046eee0
 		CalcRenderFrameFraction();
 		
 		Update();
-#ifndef BEA_SEALED /* ce: 0120 */
-#ifndef CE_NETWORK_OFF
-		CE_SessionAfterUpdate();	// port (lockstep co-op): the tick ends here, before sound, landscape and rendering
-#endif
-#endif /* ce */
 		
 		// incase something went wrong in update (like reset a level) 
 		if (mQuit == QT_QUIT_TO_FRONTEND || mQuit == QT_USER_QUIT_TO_FRONTEND)
@@ -2847,20 +2512,6 @@ void	CGame::MainLoop()	// FUNCTION: 0x0046eee0
 	//                   unpredictably)
 
 	int i;
-#ifndef BEA_SEALED /* ce: 0127 */
-#ifndef CE_NETWORK_OFF
-	// port (lockstep co-op): a peer draws one view (CE_WorldViewPlayer) as viewpoint 0; a solo level has one landscape view
-	if (CE_LockstepActive())
-	{
-		if (CCamera *ce_cam = CE_WorldViewCamera(0))
-		{
-			ENGINE.mCurrentViewpoint=0;
-			ENGINE.UpdatePos(ce_cam);
-		}
-	}
-	else
-#endif
-#endif /* ce */
 	for (i=0;i<mPlayers;i++)
 	{
 		if (GetCamera(i))
@@ -2962,15 +2613,7 @@ void	CGame::MainLoop()	// FUNCTION: 0x0046eee0
 			PLATFORM.Flip(TRUE);
 		}
 	}
-#ifndef BEA_SEALED /* ce: 0155 */
-#ifdef CE_NETWORK_OFF
 	while ((PLATFORM.GetSysTimeFloat() - mBaseTime) < mFrameLength);
-#else
-	while (((PLATFORM.GetSysTimeFloat() - mBaseTime) < mFrameLength) || CE_LockstepTestExtraRender(num_renders));	// port (lockstep co-op, tests): this peer may draw more frames per tick
-#endif
-#else
-	while ((PLATFORM.GetSysTimeFloat() - mBaseTime) < mFrameLength);
-#endif /* ce */
 	
 /*
 #if TARGET == XBOX
@@ -3148,21 +2791,8 @@ void CGame::DeclareLevelWon()	// FUNCTION: 0x0046f2f0
 	}
 
 	mGameState = GAME_STATE_LEVEL_WON ;
-#ifndef BEA_SEALED /* ce: 0189 */
-#ifndef CE_NETWORK_OFF
-    CE_LockstepCampaignOutcome(CE_CAMPAIGN_OUTCOME_WIN);
-#endif
-#endif /* ce */
 
-#ifndef BEA_SEALED /* ce: 0377 */
-#ifdef CE_VERSION
-	if ((mCurrentLevel != 741 && mCurrentLevel != 742) || PortCeCarrierClashActive())
-#else
 	if (mCurrentLevel != 741 && mCurrentLevel != 742 )
-#endif
-#else
-	if (mCurrentLevel != 741 && mCurrentLevel != 742 )
-#endif /* ce */
 	{
 		mEndLevelCount = GAME_COUNT_WHEN_WON;
 	}
@@ -3222,11 +2852,6 @@ void	CGame::MPDeclareGameDrawn()	// FUNCTION: 0x0046f3e0
 //******************************************************************************************
 void CGame::DeclareLevelLost(int message, BOOL player_died)	// FUNCTION: 0x0046f430
 {
-#ifndef BEA_SEALED /* ce: 0123 */
-#ifndef CE_NETWORK_OFF
-	if (CE_LockstepTestNoLoss()) return;	// port: test-only (BEA_LOCKSTEP_NO_LOSS), a long lockstep run keeps playing
-#endif
-#endif /* ce */
 	mLevelLostReason = message ;
 
 	if (message)
@@ -3236,19 +2861,9 @@ void CGame::DeclareLevelLost(int message, BOOL player_died)	// FUNCTION: 0x0046f
 		LOG.AddMessage("Level lost message = '%s'", c ) ;
 	}
 
-#ifndef BEA_SEALED /* ce: 0378 */
-#ifdef CE_VERSION
-	if (PortCeLivingSandboxActive()) return;
-#endif
-#endif /* ce */
 	if (mGameState > GAME_STATE_PLAYING) return ;
 	
 	mGameState = GAME_STATE_LEVEL_LOST ;
-#ifndef BEA_SEALED /* ce: 0189 */
-#ifndef CE_NETWORK_OFF
-    CE_LockstepCampaignOutcome(CE_CAMPAIGN_OUTCOME_LOSS);
-#endif
-#endif /* ce */
 	mEndLevelCount = GAME_COUNT_WHEN_LOST_OR_DRAW ;
 
 	// Turn off the rumble on all the controllers
@@ -3274,11 +2889,9 @@ void CGame::DeclareLevelLost(int message, BOOL player_died)	// FUNCTION: 0x0046f
 //******************************************************************************************
 void CGame::DeclarePlayerDead(int number)	// FUNCTION: 0x0046f550
 {
-#ifndef BEA_SEALED /* ce: 0370 0378 */
+#ifndef BEA_SEALED /* ce: 0370 */
 #ifdef CE_VERSION
 	if (number < 1 || number > MAX_PLAYERS || !mPlayer[number-1] || !mPlayer[number-1]->GetBattleEngine())
-		return;
-	if (PortCeLivingSandboxActive() && PortCeLivingSandboxRescuePlayer(number))
 		return;
 #endif
 #endif /* ce */
@@ -3910,11 +3523,6 @@ void CGame::HandleEvent(CEvent* event)	// FUNCTION: 0x0046ff10
 }
 
 //******************************************************************************************
-#ifndef BEA_SEALED /* ce: 0370 */
-#ifdef CE_VERSION
-extern "C" int PortCeMultiBeVersusCheckOutOfLives(int slot) __attribute__((weak));
-#endif
-#endif /* ce */
 void CGame::RespawnPlayer(
 	SINT	inNumber)	// FUNCTION: 0x00470120 ?RespawnPlayer@CGame@@QAEXH@Z
 {
@@ -3984,16 +3592,7 @@ void CGame::RespawnPlayer(
 				case 0:
 					if (mPlayer1Lives==0)
 					{
-#ifndef BEA_SEALED /* ce: 0370 */
-#ifdef CE_VERSION
-						if (!PortCeMultiBeVersusCheckOutOfLives || !PortCeMultiBeVersusCheckOutOfLives(0))
-							MPDeclarePlayerWon(2);
-#else
 						MPDeclarePlayerWon(2);
-#endif
-#else
-						MPDeclarePlayerWon(2);
-#endif /* ce */
 						spawn=FALSE;
 					}
 					break;
@@ -4001,16 +3600,7 @@ void CGame::RespawnPlayer(
 				case 1:
 					if (mPlayer2Lives==0)
 					{
-#ifndef BEA_SEALED /* ce: 0370 */
-#ifdef CE_VERSION
-						if (!PortCeMultiBeVersusCheckOutOfLives || !PortCeMultiBeVersusCheckOutOfLives(1))
-							MPDeclarePlayerWon(1);
-#else
 						MPDeclarePlayerWon(1);
-#endif
-#else
-						MPDeclarePlayerWon(1);
-#endif /* ce */
 						spawn=FALSE;
 					}
 					break;
@@ -4019,8 +3609,7 @@ void CGame::RespawnPlayer(
 				case 2:
 					if (mPlayerLives[2]==0)
 					{
-						if (!PortCeMultiBeVersusCheckOutOfLives || !PortCeMultiBeVersusCheckOutOfLives(2))
-							MPDeclarePlayerWon(2);
+						MPDeclarePlayerWon(2);
 						spawn=FALSE;
 					}
 					break;
@@ -4028,8 +3617,7 @@ void CGame::RespawnPlayer(
 				case 3:
 					if (mPlayerLives[3]==0)
 					{
-						if (!PortCeMultiBeVersusCheckOutOfLives || !PortCeMultiBeVersusCheckOutOfLives(3))
-							MPDeclarePlayerWon(1);
+						MPDeclarePlayerWon(1);
 						spawn=FALSE;
 					}
 					break;
@@ -4724,24 +4312,6 @@ void	CGame::DrawGameStuff()	// FUNCTION: 0x004714c0
 		PLATFORM.DrawDebugText( 450, 460, 0xff7f7f7f, "Shadows out of date.", 0L );
 	}*/
 
-#ifndef BEA_SEALED /* ce: 0145 */
-#ifndef CE_NETWORK_OFF
-	// Port (network session): while the other player is silent, its countdown at the top of the screen in the game's
-	// own shadowed font (CE_SessionNotice is empty outside a running network session).
-	if (*CE_SessionNotice())
-	{
-		char	notice[96];
-		snprintf(notice, sizeof(notice), "%s", CE_SessionNotice());
-		bool	front = gInFrontEnd;
-		gInFrontEnd = true;
-		SIZE	extent;
-		PLATFORM.Font(FONT_NORMAL)->GetTextExtent(ToWCHAR(notice), &extent);
-		PLATFORM.Font(FONT_NORMAL)->DrawTextShadowed(320.f - float(extent.cx) * 0.5f, 80, 0xffffd040, ToWCHAR(notice));
-		gInFrontEnd = front;
-	}
-
-#endif
-#endif /* ce */
 	// more hacks
 
 	if (mGameState > GAME_STATE_PLAYING && mGameState < GAME_STATE_QUIT && mEndLevelCount >= 0.049f)
@@ -4789,29 +4359,8 @@ void	CGame::DrawGameStuff()	// FUNCTION: 0x004714c0
 
 		RENDERINFO.SetFogEnabled(false);
 
-#ifndef BEA_SEALED /* ce: 0065 */
-#ifndef CE_NETWORK_OFF
-		if (CE_WorldActive() && (mGameState == GAME_STATE_PLAYER_1_WON || mGameState == GAME_STATE_PLAYER_2_WON || mGameState == GAME_STATE_GAME_DRAWN))
-		{
-			draw_end_level_darkener(alpha);
-			BOOL localWon = CE_WorldLocalWon((int)mGameState) != 0;
-			DWORD text = mGameState == GAME_STATE_GAME_DRAWN ? JCL_DRAW : localWon ? FETX_VICTORY : FETX_DEFEAT;
-			SIZE extent;
-			PLATFORM.Font(FONT_NORMAL)->GetTextExtent(TEXT_DB.GetString(text), &extent);
-			PLATFORM.Font(FONT_NORMAL)->DrawTextShadowed(320.f - float(extent.cx) * 0.5f, 50, 0xffffffff, TEXT_DB.GetString(text));
-		}
-#endif
-#endif /* ce */
 		// erghh this is a hack.. what do we want?????
-#ifndef BEA_SEALED /* ce: 0065 */
-#ifdef CE_NETWORK_OFF
 		if (mGameState == GAME_STATE_PLAYER_1_WON)
-#else
-		if (!CE_WorldActive() && mGameState == GAME_STATE_PLAYER_1_WON)
-#endif
-#else
-		if (mGameState == GAME_STATE_PLAYER_1_WON)
-#endif /* ce */
 		{
 			draw_end_level_darkener(alpha);
 
@@ -4830,15 +4379,7 @@ void	CGame::DrawGameStuff()	// FUNCTION: 0x004714c0
 #endif /* ce */
 		}
 
-#ifndef BEA_SEALED /* ce: 0065 */
-#ifdef CE_NETWORK_OFF
 		if (mGameState == GAME_STATE_PLAYER_2_WON)
-#else
-		if (!CE_WorldActive() && mGameState == GAME_STATE_PLAYER_2_WON)
-#endif
-#else
-		if (mGameState == GAME_STATE_PLAYER_2_WON)
-#endif /* ce */
 		{
 			draw_end_level_darkener(alpha);
 
@@ -4857,15 +4398,7 @@ void	CGame::DrawGameStuff()	// FUNCTION: 0x004714c0
 #endif /* ce */
 		}
 
-#ifndef BEA_SEALED /* ce: 0065 */
-#ifdef CE_NETWORK_OFF
 		if (mGameState == GAME_STATE_GAME_DRAWN)
-#else
-		if (!CE_WorldActive() && mGameState == GAME_STATE_GAME_DRAWN)
-#endif
-#else
-		if (mGameState == GAME_STATE_GAME_DRAWN)
-#endif /* ce */
 		{
 			draw_end_level_darkener(alpha);
 
@@ -5249,8 +4782,6 @@ BOOL CGame::DoWeWantMesh(char *mesh)	// FUNCTION: 0x00472570
 	extern bool PortRecording();
 	if (PortCeLayer() && !PortRecording() && mesh && mesh[0])
 	{
-		if (PortCeLivingSandboxActive() || PortCeCarrierClashActive() || PortCeFlagshipDuelActive())
-			return(TRUE);
 		if (IsMultiplayer() && stricmp(mesh, "cockpit2b.msh") == 0)
 			return(TRUE);
 	}
@@ -5301,7 +4832,7 @@ void CGame::SetPlayerLives(	// FUNCTION: 0x00472620
 #ifndef BEA_SEALED /* ce: 0370 0401 */
 #ifdef CE_VERSION
 		mPlayerLives[0]=inLives;
-		if (mPlayers > 2 || (PortCeMultiBeActive && PortCeMultiBeActive()))
+		if (mPlayers > 2)
 		{
 			if (inLives < 0 || !sCeAuxLivesTouched[2])
 				mPlayerLives[2]=inLives;
@@ -5320,7 +4851,7 @@ void CGame::SetPlayerLives(	// FUNCTION: 0x00472620
 #ifdef CE_VERSION
 		mPlayerLives[1]=inLives;
 		sCeP2ScriptLivesSet=TRUE;
-		if ((mPlayers > 2 || (PortCeMultiBeActive && PortCeMultiBeActive())) &&
+		if (mPlayers > 2 &&
 			(inLives < 0 || !sCeAuxLivesTouched[3]))
 			mPlayerLives[3]=inLives;
 #endif
@@ -5481,57 +5012,6 @@ void	CGame::RollCredits()	// FUNCTION: 0x004726b0
 
 // Inline functions from headers that this object emits; its vtables and matched code place them.
 // FUNCTION: 0x00472890 ?ReceiveButtonAction@CGameCreditControlHandler@@UAEXPAVCController@@HM@Z
-#ifndef BEA_SEALED /* ce: 0067 */
-#ifndef CE_NETWORK_OFF
-
-// The fixed session bridge lives beside the real callers. It does not create actors or mission events.
-class CENetworkSession
-{
-public:
-    static void PreRun() { GAME.PreRun(); }
-    static int QuitCode() { return GAME.mQuit; }
-    static void RebaseRenderClock()
-    {
-        GAME.mBaseTime = PLATFORM.GetSysTimeFloat();
-        GAME.mFrameTime = GAME.mFrameTime2 = GAME.mBaseTime;
-        GAME.CalcRenderFrameFraction();
-    }
-    static int AbortLoad()
-    {
-        EQuitType quit = GAME.mQuit == QT_NONE ? QT_LOAD_ERROR : GAME.mQuit;
-        quit = (EQuitType)CE_SessionBeginTeardown(quit);
-        GAME.SetQuit(quit);
-        for (int i = 0; i < MAX_PLAYERS; ++i)
-        {
-            SAFE_DELETE(GAME.mPlayer[i]);
-            SAFE_DELETE(GAME.mCurrentCamera[i]);
-        }
-        return quit;
-    }
-};
-extern "C" void CE_SessionGamePreRun() { CENetworkSession::PreRun(); }
-extern "C" int CE_SessionGamePump()
-{
-    // The normal platform loop blocks on GetMessage while inactive. A load/start barrier must retain its own
-    // monotonic deadline even when minimized, so only drain a bounded batch of this window's queued messages.
-    MSG message;
-    for (unsigned budget = 0; budget < 64 && PeekMessage(&message, NULL, 0U, 0U, PM_REMOVE); ++budget)
-    {
-        if (message.message == WM_QUIT) { GAME.SetQuit(QT_QUIT_TO_SYSTEM); return 1; }
-        TranslateMessage(&message);
-        DispatchMessage(&message);
-    }
-    if (LT.WantsToQuit()) { GAME.SetQuit(QT_QUIT_TO_SYSTEM); return 1; }
-    return 0;
-}
-extern "C" void CE_SessionGameIdle() { Sleep(1); }
-extern "C" int CE_SessionGameQuitCode() { return CENetworkSession::QuitCode(); }
-extern "C" void CE_SessionGameSetQuit(int quit) { GAME.SetQuit((EQuitType)quit); }
-extern "C" uint32_t CE_SessionGameTick() { return EVENT_MANAGER.GetFrameCount(); }
-extern "C" void CE_SessionGameRebaseRenderClock() { CENetworkSession::RebaseRenderClock(); }
-extern "C" int CE_SessionGameAbortLoad() { return CENetworkSession::AbortLoad(); }
-#endif
-#endif /* ce */
 #ifndef BEA_SEALED /* ce: 0370 */
 
 #ifdef CE_VERSION

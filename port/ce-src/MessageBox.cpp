@@ -1,12 +1,3 @@
-#ifndef BEA_SEALED /* ce: 0277 */
-#include "ce_hud_reservation.h"
-extern "C" unsigned PortPresentCount(void);
-#ifdef CE_VERSION
-extern "C" std::uint64_t PortCeCmdWorldViewToken();
-#else
-#define PortCeCmdWorldViewToken() ((std::uint64_t)0)
-#endif
-#endif /* ce */
 // MessageBox.cpp: the in-game message box, the radio messages shown with the speaker's portrait while their voice
 // plays (reconstructed from MessageBox.obj, 004b6bb0..004b8cda; Stuart's release has no copy). A message's voice is
 // an .ogg file read on a worker thread (COggLoader) and played when the load finishes.
@@ -22,11 +13,6 @@ extern "C" std::uint64_t PortCeCmdWorldViewToken();
 #include	"thing.h"
 #include	"SoundManager.h"
 #include	"CLIParams.h"
-#ifndef BEA_SEALED /* ce: 0121 */
-#ifndef CE_NETWORK_OFF
-#include	"ce_network_lockstep.h"	// port (lockstep co-op): a message ends by its text, not this PC's audio
-#endif
-#endif /* ce */
 #include	"Platform.h"
 #include	"console.h"
 #include	"frontend.h"
@@ -38,7 +24,6 @@ extern "C" std::uint64_t PortCeCmdWorldViewToken();
 #include	"game.h"
 #ifndef BEA_SEALED /* ce: 0235 0387 */
 #ifdef CE_VERSION
-bool PortCeOneScreenMatch();	// patch 0235: port/game/ce_cmdmatch.cpp, a Commander match shown on one screen
 #define CE_SPLIT_HUD() CePolicyIsSplitViewport()	// the HUD of a split screen: not single-viewport MP or a match's one screen
 #else
 #define CE_SPLIT_HUD() GAME.IsMultiplayer()
@@ -502,11 +487,6 @@ void	CMessageBox::AddMessage(CMessage *message)	// FUNCTION: 0x004b7ca0
 //*********************************************************************************
 void	CMessageBox::PlayPendingSamples()	// FUNCTION: 0x004b7d90
 {
-#ifndef BEA_SEALED /* ce: 0124 */
-#ifndef CE_NETWORK_OFF
-	CE_LockstepCrtHold hold;	// lockstep co-op: the voice's decode draws never reach the shared stream
-#endif
-#endif /* ce */
 	if (GAME.IsPaused())
 		return;
 	if (GAME.GetGameState() > GAME_STATE_PLAYING)
@@ -554,11 +534,6 @@ void	CMessageBox::StartMessage()	// FUNCTION: 0x004b7ea0
 		return;
 	}
 
-#ifndef BEA_SEALED /* ce: 0124 */
-#ifndef CE_NETWORK_OFF
-	CE_LockstepVoiceFile(NULL);	// lockstep co-op: this message has no voice length until its file is read below
-#endif
-#endif /* ce */
 #ifndef BEA_SEALED /* ce: 0090 */
 #ifdef CE_VERSION
 	PortCeTutorialRadioStart(mCurrent->mStringId);
@@ -569,16 +544,6 @@ void	CMessageBox::StartMessage()	// FUNCTION: 0x004b7ea0
 	if (sound)
 	{
 		sprintf(mVoiceName, "%s\\messagebox\\%s", TEXT.GetLanguageName(), sound);
-#ifndef BEA_SEALED /* ce: 0124 */
-#ifndef CE_NETWORK_OFF
-		if (CE_LockstepActive())	// lockstep co-op: the voice's length from its file, whether or not this PC has sound
-		{
-			char voice[260];
-			sprintf(voice, "data\\sounds\\%s.ogg", mVoiceName);
-			CE_LockstepVoiceFile(voice);
-		}
-#endif
-#endif /* ce */
 		CMessage *message = mCurrent;
 		if (SOUND.IsInitialised())
 		{
@@ -648,16 +613,7 @@ void	CMessageBox::AdvanceReveal()	// FUNCTION: 0x004b8020
 		return;
 	}
 
-#ifndef BEA_SEALED /* ce: 0121 0124 */
-#ifdef CE_NETWORK_OFF
 	if ((mCurrent->mFinishedPlaying != TRUE) && (EVENT_MANAGER.GetTime() - mStartTime <= 12.f))
-#else
-	// lockstep co-op: until the voice has had its length (both peers read it from the same file), not until this PC's audio says so
-	if ((CE_LockstepActive() ? EVENT_MANAGER.GetTime() - mStartTime < 0.2f + CE_LockstepVoiceSeconds() : mCurrent->mFinishedPlaying != TRUE) && (EVENT_MANAGER.GetTime() - mStartTime <= 12.f))
-#endif
-#else
-	if ((mCurrent->mFinishedPlaying != TRUE) && (EVENT_MANAGER.GetTime() - mStartTime <= 12.f))
-#endif /* ce */
 	{
 		EVENT_MANAGER.AddEvent(0.038f, MESSAGE_BOX_REVEAL, this);
 		return;
@@ -712,14 +668,6 @@ CDXTexture	*CMessageBox::GetPortraitTexture(int n)	// FUNCTION: 0x004b82a0
 
 void	CMessageBox::RenderBattleLinePulse(float x, float y, int a)	// FUNCTION: 0x004b82b0
 {
-#ifndef BEA_SEALED /* ce: 0277 */
-    const std::uint64_t ceDialogueOwner = PortCeCmdWorldViewToken();
-    CeHudReservationScope ceDialogueBounds(ceDialogueOwner,
-        ceDialogueOwner ? PortPresentCount() : 0,
-        ceDialogueOwner ? PLATFORM.GetWindowWidth() : 0,
-        ceDialogueOwner ? PLATFORM.GetWindowHeight() : 0);
-
-#endif /* ce */
 	if (mCurrent)
 	{
 		int		seed = mRandom.mValue;
@@ -867,14 +815,6 @@ extern float	gMessageTextY;
 // two byte stores.
 void	CMessageBox::RenderOverlay(int a)	// FUNCTION: 0x004b8850
 {
-#ifndef BEA_SEALED /* ce: 0277 */
-    const std::uint64_t ceDialogueOwner = PortCeCmdWorldViewToken();
-    CeHudReservationScope ceDialogueBounds(ceDialogueOwner,
-        ceDialogueOwner ? PortPresentCount() : 0,
-        ceDialogueOwner ? PLATFORM.GetWindowWidth() : 0,
-        ceDialogueOwner ? PLATFORM.GetWindowHeight() : 0);
-
-#endif /* ce */
 	if (GAME.IsGameFinished())
 	{
 		StopCurrentPlayingSound();

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 // Optional keyboard and gamepad shortcut for the walker's four ground
 // dodges. Movement comes from the player's actual bindings. The shortcut
 // sends ordinary actions through the controller; the walker decides to dash.
@@ -13,6 +14,7 @@
 #include "ltshell.h"
 #include "BattleEngine.h"
 #include "BattleEngineWalkerPart.h"
+#include "BattleEngineJetPart.h"
 #include "ce_dodge_assist.h"
 #include "ce_dodge_binding.h"
 #include <initializer_list>
@@ -29,7 +31,6 @@
 extern "C" int CE_BootRequested(void) __attribute__((weak));
 extern "C" int CE_SessionActive(void) __attribute__((weak));
 extern "C" int CE_SettingGetBool(const char *key, int def);
-bool PortCeExperimental(const char *mode);
 bool PortCeLayer();
 bool PortRecording();
 int PortCeGamepadOn(int pad, int button);		// ce_gamepad.cpp
@@ -43,8 +44,11 @@ const char *const kFenced[] = {"BEA_PORT_CLOCK", "BEA_PORT_TAPE", "BEA_PORT_PROB
 struct State
 {
 	CeDodge::PlanarAssist mAssist;
+	CeDodge::JetRollAssist mJetRoll;
 	CeDodge::Walker	mWalker;
 	const void		*mOf;									// the walker the assist's copy of the walker's memory is of
+	const void		*mJetOf;								// the jet part the jet assist's copy is of
+	int				mLastEngineState;						// last observed Battle Engine state (for morph reset)
 	bool			mActive;								// the last update found the assist eligible for this pad
 	bool			mHaveWalker;
 	float			mFirstAt;								// for the session log
@@ -126,6 +130,59 @@ CBattleEngine *Driven(CController *controller)
 CBattleEngineWalkerPart *WalkerOf(CBattleEngine *engine)
 {
 	return engine && engine->GetState() == BATTLE_ENGINE_STATE_WALKER ? engine->GetWalkerPart() : NULL;
+}
+
+CBattleEngineJetPart *JetOf(CBattleEngine *engine)
+{
+	return engine && engine->GetState() == BATTLE_ENGINE_STATE_JET ? engine->GetJetPart() : NULL;
+}
+
+bool JetAcceptsX(CBattleEngine *engine)
+{
+	CBattleEngineJetPart *jet = JetOf(engine);
+	return jet && !engine->IsDying() && engine->GetIsPoweredUp() && !jet->GetIsDoingSpecialAirMove();
+}
+
+bool JetAcceptsY(CBattleEngine *engine)
+{
+	CBattleEngineJetPart *jet = JetOf(engine);
+	return jet && !engine->IsDying() && engine->GetIsPoweredUp() &&
+		engine->GetEnergy() > 0.f && !jet->GetIsDoingSpecialAirMove();
+}
+
+bool CanJetManoeuvre(CBattleEngine *engine)
+{
+	CBattleEngineJetPart *jet = JetOf(engine);
+	if (!jet || engine->IsDying() || !engine->GetIsPoweredUp())
+		return false;
+	if (jet->GetIsDoingSpecialAirMove() || engine->GetEnergy() <= 0.f)
+		return false;
+	return engine->GetVelocity().MagnitudeSq() > CeDodge::JetRollAssist::MinVelocitySq();
+}
+
+bool OfThisJet(State &s, CBattleEngine *engine)
+{
+	if (!engine || engine->IsDying())
+	{
+		s.mJetRoll.ResetJet();
+		s.mJetOf = NULL;
+		s.mLastEngineState = 0;
+		return false;
+	}
+	const int state = engine->GetState();
+	if (s.mLastEngineState != 0 && s.mLastEngineState != state)
+	{
+		s.mJetRoll.ResetJet();
+		s.mAssist.Cancel();
+	}
+	s.mLastEngineState = state;
+	const void *jet = engine->GetJetPart();
+	if (jet != s.mJetOf)
+	{
+		if (s.mJetOf) s.mJetRoll.ResetJet();
+		s.mJetOf = jet;
+	}
+	return true;
 }
 
 // What StrafeLeft and StrafeRight take: they return at once in the air and during a dash.
@@ -214,8 +271,7 @@ bool PortCeDodgeBindingAvailable() { return OrdinaryPlay(); }
 
 bool PortCeActionEnabled(CeControlAction action)
 {
-	if (action == CeControlAction::TakeUnit) return PortCeExperimental("play_unit");
-	if (action == CeControlAction::Commander) return PortCeExperimental("commander");
+	(void)action;
 	return CE_SettingGetBool("dodge_button", 1) != 0;
 }
 
@@ -223,24 +279,7 @@ const char *PortCeDodgeBindingConflict(int key) { return PortCeActionConflict(Ce
 
 const char *PortCeActionConflict(CeControlAction action, int key)
 {
-	for (auto other : {CeControlAction::Dodge, CeControlAction::TakeUnit, CeControlAction::Commander}) {
-		if (other == action) continue;
-		// Disabled optional modes do not occupy their default key.
-		if (PortCeActionKey(other) == key && PortCeActionEnabled(other))
-			return other == CeControlAction::TakeUnit ? "Take Unit" : other == CeControlAction::Commander ? "Commander view" : "Dodge modifier";
-	}
-	// Keep Commander navigation and orders usable after a custom assignment.
-	if (action == CeControlAction::Commander) {
-		switch (key) {
-		case DIK_TAB: case DIK_A: case DIK_C: case DIK_W: case DIK_S: case DIK_D:
-		case DIK_Q: case DIK_E: case DIK_R: case DIK_F: case DIK_V: case DIK_SPACE:
-		case DIK_B: case DIK_H: case DIK_X: case DIK_HOME: case DIK_DELETE:
-		case DIK_UP: case DIK_LEFT: case DIK_RIGHT: case DIK_DOWN:
-		case DIK_LSHIFT: case DIK_RSHIFT: case DIK_LCONTROL: case DIK_RCONTROL:
-			return "Commander controls";
-		}
-		if (key >= DIK_1 && key <= DIK_0) return "Commander groups";
-	}
+	(void)action;
 	if (key == 0x29) return "Console";
 	if (!KeyBound(key)) return nullptr;
     for (SControlBinding *b=CONTROL_BINDINGS;b->mId!=-1;++b)
@@ -329,6 +368,16 @@ int PortCeDodgeAssistFilter(CController *controller, int pad, int button, float 
 	}
 	const int side = button == BUTTON_MECH_FORWARD ? -2 : button == BUTTON_MECH_BACKWARD ? 2 :
 		button == BUTTON_MECH_STRAFE_LEFT ? -1 : 1;
+	if (engine && !WalkerOf(engine) && JetOf(engine) != NULL)
+	{
+		if (!OfThisJet(s, engine)) return 0;
+		if (!active)
+		{
+			s.mJetRoll.FollowJet(side, value, EVENT_MANAGER.GetTime(), JetAcceptsX(engine), JetAcceptsY(engine));
+			return 0;
+		}
+		return s.mJetRoll.RealJet(side, value, EVENT_MANAGER.GetTime(), JetAcceptsX(engine), JetAcceptsY(engine)) ? 1 : 0;
+	}
 	if (!active)
 	{
 		s.mAssist.Follow(side, value, EVENT_MANAGER.GetTime(), s.mWalker, CanDodge(engine));
@@ -354,30 +403,69 @@ int PortCeDodgeAssistEnd(CController *controller, int pad, int keyDown, int *ids
 		s.mAssist.Reset();
 		s.mOf = NULL;
 	}
+	if (ordinary && GAME.GetGameState() != GAME_STATE_PLAYING)
+	{
+		s.mJetRoll.ResetJet();
+		s.mJetOf = NULL;
+		s.mLastEngineState = 0;
+	}
 	u.mEligible = engine && SettingOn();
 	s.mActive = u.mEligible;
 	CeDodge::Tap taps[CeDodge::kMaxTaps];
 	if (!u.mEligible)
 	{
 		s.mAssist.Step(u, taps);									// cancels what was under way
+		s.mJetRoll.CancelJet();
 		return 0;
 	}
+	OfThisJet(s, engine);
 	u.mNow = EVENT_MANAGER.GetTime();
 	u.mDodgeDown = keyDown != 0 || PadDodgeDown(pad);
 	u.mCanDodge = CanDodge(engine);
 	u.mAccepts = CanDodge(engine);
-	if (!s.mHaveWalker || u.mDodgeDown || s.mAssist.Waiting())
+	const bool isJet = !WalkerOf(engine) && JetOf(engine) != NULL;
+	int count = 0;
+	if (isJet)
 	{
-		ReadWalker(&s.mWalker);
-		s.mHaveWalker = true;
+		s.mAssist.Cancel();
+		CeDodge::JetUpdate ju = {};
+		ju.mEligible = true;
+		ju.mCanManoeuvre = CanJetManoeuvre(engine);
+		ju.mAcceptsX = JetAcceptsX(engine);
+		ju.mAcceptsY = JetAcceptsY(engine);
+		ju.mDodgeDown = u.mDodgeDown;
+		ju.mNow = u.mNow;
+		count = s.mJetRoll.StepJet(ju, taps);
 	}
-	u.mWalker = s.mWalker;
-	const int count = s.mAssist.Step(u, taps);
+	else
+	{
+		s.mJetRoll.CancelJet();
+		if (!s.mHaveWalker || u.mDodgeDown || s.mAssist.Waiting())
+		{
+			ReadWalker(&s.mWalker);
+			s.mHaveWalker = true;
+		}
+		u.mWalker = s.mWalker;
+		count = s.mAssist.Step(u, taps);
+	}
 	for (int k = 0; k < count; ++k)
 	{
 		ids[k] = taps[k].mSide == -2 ? BUTTON_MECH_FORWARD : taps[k].mSide == 2 ? BUTTON_MECH_BACKWARD :
 			taps[k].mSide < 0 ? BUTTON_MECH_STRAFE_LEFT : BUTTON_MECH_STRAFE_RIGHT;
 		hard[k] = taps[k].mHard ? 1 : 0;
+	}
+	if (isJet)
+	{
+		if (count && s.mJetRoll.Waiting())
+		{
+			s.mFirstAt = u.mNow;
+			s.mSide = s.mJetRoll.Side();
+		}
+		else if (count)
+			PortSessionLog(PORT_SESSION_GAME, false, "dodge button: jet %s, %d ms between the two pushes",
+				s.mSide == 2 ? "backflip loop" : s.mSide < 0 ? "barrel roll left" : "barrel roll right",
+				(int)((u.mNow - s.mFirstAt) * 1000.f + 0.5f));
+		return count;
 	}
 	if (count && s.mAssist.Waiting())
 	{

@@ -185,6 +185,14 @@ enum CeWorldSourceStage
 	CE_WORLD_SRC_CHUNK_POLICY  = 1,
 	CE_WORLD_SRC_READ_BYTES    = 2
 };
+enum CeWorldChunkPolicy
+{
+	CE_CHUNK_RETAIL = 0,
+	CE_CHUNK_SKIP,
+	CE_CHUNK_SKIP_IF_DAMAGE_LOADED,
+	CE_CHUNK_SKIP_AND_INSTALL,
+	CE_CHUNK_DESERIALIZE_AND_INSTALL
+};
 struct CeWorldSourceReq
 {
 	CeWorldSourceStage	stage;

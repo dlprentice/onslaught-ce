@@ -25,15 +25,9 @@
 #include	"game.h"
 #include	"Hud.h"
 #include	"engine.h"
-#ifndef BEA_SEALED /* ce: 0285 */
-#ifdef CE_VERSION
-#include "ce_playunit.h"	// patch 0285: the driven unit's HUD focus
-#endif
-#endif /* ce */
 #include	"mathsconst.h"	// FUNCTION: 0x0053bc40 init:ZERO_FVECTOR
 #ifndef BEA_SEALED /* ce: 0235 0387 */
 #ifdef CE_VERSION
-bool PortCeOneScreenMatch();	// patch 0235: port/game/ce_cmdmatch.cpp, a Commander match shown on one screen
 #define CE_SPLIT_HUD() CePolicyIsSplitViewport()	// the HUD of a split screen: not single-viewport MP or a match's one screen
 #else
 #define CE_SPLIT_HUD() GAME.IsMultiplayer()
@@ -189,26 +183,6 @@ void CDXCompass::DrawThreats(CBattleEngine *be)
 	palette[1] = 0x2222;
 	palette[2] = 0x2444;
 	palette[3] = 0x2666;
-#ifndef BEA_SEALED /* ce: 0285 */
-#ifdef CE_VERSION
-	CePlayUnitHudFocus ceFocus;
-	if (CePlayUnitHudFocusOf(&ceFocus))
-	{
-		if (ceFocus.allegiance == 1)
-		{
-			palette[1] = 0x5621;
-			palette[2] = 0x7b41;
-			palette[3] = 0x9f72;
-		}
-		else
-		{
-			palette[1] = 0x5146;
-			palette[2] = 0x727a;
-			palette[3] = 0x94af;
-		}
-	}
-#endif
-#endif /* ce */
 	mByteSprite->DrawFrame(0, 0, 15);
 
 	CRadarWarningReceiver *rwr = be->GetRadarWarningReceiver();
@@ -267,17 +241,6 @@ void CDXCompass::Unknown53c510(CBattleEngine *be)	// FUNCTION: 0x0053c510
 {
 	int		health = gCompassInnerWidth * 150 / 360 - SINT(be->GetLife() * (gCompassInnerWidth * 150 / 360 - gCompassInnerWidth * 60 / 360) / be->GetInitialLife());
 	int		energy = gCompassInnerWidth * 225 / 360 + SINT(be->GetEnergy() * (gCompassInnerWidth * 360 / 360 - gCompassInnerWidth * 225 / 360) / be->GetMaxEnergy());
-#ifndef BEA_SEALED /* ce: 0285 */
-#ifdef CE_VERSION
-	CePlayUnitHudFocus ceFocus;
-	const bool ceFocused = CePlayUnitHudFocusOf(&ceFocus);	// patch 0285: the driven unit's life on the health arc; no energy arc
-	if (ceFocused)
-		health = gCompassInnerWidth * 150 / 360 - SINT(ceFocus.life * (gCompassInnerWidth * 150 / 360 - gCompassInnerWidth * 60 / 360) / ceFocus.fullLife);
-	const BOOL ceEnergyShown = HUD.IsComponentVisible(1) && !ceFocused;
-#else
-	const BOOL ceEnergyShown = HUD.IsComponentVisible(1);
-#endif
-#endif /* ce */
 
 	D3DLOCKED_RECT	lr;
 	if (FAILED(mRingTexture2[mUnknown3c10]->GetTexture()->LockRect(0, &lr, NULL, D3DLOCK_NOSYSLOCK)))
@@ -291,23 +254,6 @@ void CDXCompass::Unknown53c510(CBattleEngine *be)	// FUNCTION: 0x0053c510
 	SBarColour	h0 = { 3, 3, 3 };
 	SBarColour	e0 = { 3, 3, 3 };
 	SBarColour	e = { 1, 1, 8 };
-#ifndef BEA_SEALED /* ce: 0285 */
-#ifdef CE_VERSION
-	if (ceFocused)
-	{
-		if (ceFocus.allegiance == 1)
-		{
-			h.r = 12; h.g = 5; h.b = 1;
-			h0.r = 4; h0.g = 2; h0.b = 2;
-		}
-		else
-		{
-			h.r = 2; h.g = 10; h.b = 12;
-			h0.r = 2; h0.g = 3; h0.b = 4;
-		}
-	}
-#endif
-#endif /* ce */
 
 	int		view = (be->GetPlayer()->GetNumber() != 1);
 	if (health < mLastHealthEnd[view])
@@ -339,11 +285,7 @@ void CDXCompass::Unknown53c510(CBattleEngine *be)	// FUNCTION: 0x0053c510
 
 	if (!HUD.IsComponentVisible(0))
 		h0.r = h0.g = h0.b = h.r = h.g = h.b = 0;
-#ifndef BEA_SEALED /* ce: 0285 */
-	if (!ceEnergyShown)
-#else
 	if (!HUD.IsComponentVisible(1))
-#endif /* ce */
 		e0.r = e0.g = e0.b = e.r = e.g = e.b = 0;
 
 	for (int n = gCompassInnerHeight - 2; n; n--)
@@ -358,11 +300,7 @@ void CDXCompass::Unknown53c510(CBattleEngine *be)	// FUNCTION: 0x0053c510
 			hbg += alpha;
 			hbar += alpha;
 		}
-#ifndef BEA_SEALED /* ce: 0285 */
-		if (ceEnergyShown)
-#else
 		if (HUD.IsComponentVisible(1))
-#endif /* ce */
 		{
 			ebg += alpha;
 			ebar += alpha;
@@ -415,11 +353,7 @@ void CDXCompass::Render(CBattleEngine *be)
 	RENDERINFO.SetWorld(pos, m);
 
 #ifndef BEA_SEALED /* ce: 0150 0235 */
-#ifdef CE_NETWORK_OFF
 	if (CE_SPLIT_HUD())
-#else
-	if ((CE_SPLIT_HUD() && !CE_WorldActive()))
-#endif
 #else
 	if (GAME.IsMultiplayer())
 #endif /* ce */
@@ -450,11 +384,7 @@ void CDXCompass::Render(CBattleEngine *be)
 
 	int		which;
 #ifndef BEA_SEALED /* ce: 0065 0235 */
-#ifdef CE_NETWORK_OFF
 	if (CE_SPLIT_HUD())
-#else
-	if ((CE_SPLIT_HUD() && !CE_WorldActive()))
-#endif
 #else
 	if (GAME.IsMultiplayer())
 #endif /* ce */
@@ -470,12 +400,6 @@ void CDXCompass::Render(CBattleEngine *be)
 	LT.GetDevice()->DrawPrimitive(D3DPT_TRIANGLESTRIP, 0, 80);
 
 	float	yaw = -be->GetInterpolatedEulerOrientation().mYaw;
-#ifndef BEA_SEALED /* ce: 0285 */
-#ifdef CE_VERSION
-	CePlayUnitHudFocus ceFocus;
-	if (CePlayUnitHudFocusOf(&ceFocus)) yaw = -ceFocus.yaw;	// patch 0285
-#endif
-#endif /* ce */
 	m.Row[0] = FVector((float)cos(yaw), -(float)sin(yaw), 0);
 	m.Row[1] = FVector((float)sin(yaw), (float)cos(yaw), 0);
 	m.Row[2] = FVector(0, 0, 1);
@@ -508,11 +432,7 @@ void CDXCompass::Render(CBattleEngine *be)
 	CCompass::Render(be);
 
 #ifndef BEA_SEALED /* ce: 0065 0235 */
-#ifdef CE_NETWORK_OFF
 	if (CE_SPLIT_HUD())
-#else
-	if ((CE_SPLIT_HUD() && !CE_WorldActive()))
-#endif
 #else
 	if (GAME.IsMultiplayer())
 #endif /* ce */

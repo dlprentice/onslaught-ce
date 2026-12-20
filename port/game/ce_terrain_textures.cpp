@@ -18,7 +18,6 @@
 #include "../platform/common/portlog.h"
 
 extern CTweakSLONG LANDSCAPE_LOWRES;
-extern "C" bool PortCeWorldViewCaptureSuspended();
 
 namespace {
 static const int kMaxViews = 4;
@@ -381,10 +380,8 @@ bool CeTerrainTexturesBeginView(int viewpoint, const FVector &camPos, const FVec
     view.active = false;
     for (int l = 0; l < kCeTerrainMaxLevels; ++l) view.drawCount[l] = 0;
 
-    // Never touch expanded caches in Normal/faithful mode, low-res mode, mirror reflection
-    // passes, or the unseen cockpit pass under Commander view.
-    if (!CeTerrainQualityExtended() || mirrorPass || LANDSCAPE_LOWRES.mValue != 0 ||
-        PortCeWorldViewCaptureSuspended()) {
+    // Never touch expanded caches in Normal/faithful mode, low-res mode, or mirror reflection passes.
+    if (!CeTerrainQualityExtended() || mirrorPass || LANDSCAPE_LOWRES.mValue != 0) {
         return false;
     }
     if (!gAttempted) PrepareResources();

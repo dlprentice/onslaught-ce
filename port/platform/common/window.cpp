@@ -1,11 +1,3 @@
-#ifndef CE_NETWORK_OFF
-#include "private_ui_input.h"
-#endif
-#ifndef CE_NETWORK_OFF
-#include "../../game/ce_network_chat_ui.h"
-// port/game/ce_network_ring.cpp; weak, so the input checks that compile this file alone need no stand-in
-extern "C" int PortCeNetRingEvent(const union SDL_Event *event) __attribute__((weak));
-#endif
 // SPDX-License-Identifier: GPL-3.0-only
 // port/platform/common/window.cpp: the game's window and message loop on SDL3, on both targets. The game registers a
 // class and creates its window (d3dapp.cpp); here that is an SDL window, and SDL's events become the messages the
@@ -19,19 +11,14 @@ extern "C" int PortCeNetRingEvent(const union SDL_Event *event) __attribute__((w
 #include <SDL3/SDL.h>
 #include <stdio.h>
 #include <stdlib.h>
-#ifndef CE_NETWORK_OFF
 #include <limits.h>
 #include <float.h>
-#endif
 #include <string.h>
 
 #include "platform.h"
 #include "feel.h"
 #include "testhooks.h"
-#ifndef CE_NETWORK_OFF
-#include "../../game/ce_network_session.h"
 #include "input_activity.h"
-#endif
 extern "C" unsigned PortPresentCount(void);	// d3d9hooks.cpp
 extern "C" void PortAudioSetFocused(int focused) __attribute__((weak));	// dsound.cpp
 #ifdef CE_VERSION
@@ -42,10 +29,8 @@ extern "C" int PortCeKeytrapActive(void) __attribute__((weak));			// ce_notice.c
 extern "C" void PortCeRetryDisplayInput();	// repair a refused menu capture release on the normal input pump
 #endif
 bool PortDinputOwnsMouseEvent(Uint64 timestamp);	// dinput.cpp: current capture and queued events from completed captures
-#ifndef CE_NETWORK_OFF
 void PortDinputDiagnosticMouseEvent(SDL_Window *source, const SDL_Event *event, bool queued);
 void PortDinputDiagnosticMouseEnd(SDL_Window *source);
-#endif
 bool PortRecordInputSpace(unsigned slots);	// replay.cpp: fail capture before deferring an unrepresentable input
 
 #if defined(_WIN32)
@@ -121,9 +106,6 @@ bool IsDispatchedPointerMessage(UINT m)
 // BEA_PORT_INPUT_LOG: keys down and up (scan code, keycode, virtual key), drops, synthetic releases, focus.
 bool InputLog()
 {
-#ifndef CE_NETWORK_OFF
-    if (PortPrivateUiConfigured()) return false;
-#endif
 	static int on = -1;
 	if (on < 0)
 		on = getenv("BEA_PORT_INPUT_LOG") ? 1 : 0;
@@ -140,16 +122,10 @@ bool Post(HWND h, UINT msg, WPARAM w, LPARAM l)
 		// full: drop, as a saturated Windows queue would; a dropped key-up must not leave a key held (gReleasePending)
 		static unsigned drops;
 		if (InputLog() || drops < 8)
-#ifdef CE_NETWORK_OFF
-			fprintf(stderr, PORT_LOG_PREFIX "input: queue full, message %04x (%08lx, %08lx) dropped\n", msg, (unsigned long)w, (unsigned long)l);
-#else
 			// Message types can identify individual button actions, while payloads may contain keys or coordinates.
 			fprintf(stderr, PORT_LOG_PREFIX "input: queue full, message dropped (drop=%u)\n", drops + 1u);
-#endif
 		drops++;
-#ifndef CE_NETWORK_OFF
 		if (PortInputActivity::MouseMessage(msg)) PortInputActivity::Count(PortInputActivity::DROPPED);
-#endif
 		gReleasePending = true;
 		return false;
 	}
@@ -161,21 +137,10 @@ bool Post(HWND h, UINT msg, WPARAM w, LPARAM l)
 	m.time = (DWORD)SDL_GetTicks();
 	m.pt.x = m.pt.y = 0;
 	gTail = next;
-#ifndef CE_NETWORK_OFF
 	if (PortInputActivity::MouseMessage(msg)) PortInputActivity::Count(PortInputActivity::QUEUED);
-#endif
 	return true;
 }
 
-#ifndef CE_NETWORK_OFF
-// Ordinary WndProc/key-trap filtering edits only the selected field. Private
-// characters never visit KeyEvent's record/dump path, and retain queue pressure.
-bool PrivateUiCharacter(void* context, unsigned char character) {
-    if ((gTail + 1) % 256 == gHead) return false;
-    return Post(static_cast<HWND>(context), WM_CHAR, character, 0);
-}
-
-#endif
 // The player's mouse movement, coalesced as Windows does (WM_MOUSEMOVE is made from the latest position when the queue
 // is read, never one per hardware report): a move that follows an unread move replaces it.
 void PostMouseMove(HWND h, WPARAM w, LPARAM l)
@@ -187,9 +152,7 @@ void PostMouseMove(HWND h, WPARAM w, LPARAM l)
 		{
 			last.lParam = l;
 			last.time = (DWORD)SDL_GetTicks();
-#ifndef CE_NETWORK_OFF
 			PortInputActivity::Count(PortInputActivity::COALESCED);
-#endif
 			return;
 		}
 	}
@@ -272,9 +235,7 @@ bool Pop(MSG *out, bool remove)
 	if (remove)
 	{
 		gHead = (gHead + 1) % 256;
-#ifndef CE_NETWORK_OFF
 		if (PortInputActivity::MouseMessage(out->message)) PortInputActivity::Count(PortInputActivity::DEQUEUED);
-#endif
 		// Only a release in the menus sets the wait, and only the batch's end clears it (a mouse message that waits, or an empty
 		// queue): a key or any other message handed out after the release does not end it.
 		if (IsButtonRelease(out->message) && PortUiMouseMenu(PortDinputOwnsMouseEvent(0) ? 1 : 0))
@@ -476,15 +437,6 @@ extern "C" int PortPointerNow(int *x, int *y)
 	if (!gPointerNow[2]) return 0;
 	*x = gPointerNow[0]; *y = gPointerNow[1];
 	return gPointerNow[2];
-}
-#endif
-#ifndef CE_NETWORK_OFF
-extern "C" void PortCeNetRingMousePoint(float x, float y, int *menuX, int *menuY)
-{
-	const LPARAM point = MouseLParam(x, y);
-	*menuX = int(LOWORD(point));
-	*menuY = int(HIWORD(point));
-	PortUiMouseMenuPoint(menuX, menuY);
 }
 #endif
 
@@ -735,7 +687,6 @@ void KeyEvent(const SDL_KeyboardEvent &e, HWND h)
 extern "C" char LT[];	// PCLTShell (ltshell.cpp): KeyDown[256] at +0x330e4, as retail's (gdb on the Linux build)
 
 // Turns pending SDL events into messages.
-#ifndef CE_NETWORK_OFF
 struct DiagnosticMouseToken
 {
 	unsigned present, button;
@@ -851,7 +802,7 @@ bool DiagnosticMousePair(const char *text, unsigned button, unsigned pressed)
 
 // Configuration only: explicit network boot may snapshot the same choice before admission.
 // Normal play still observes it at the first Pump. Completion never clears the configured history.
-bool gWindowAutomationReady, gWindowAutomationConfigured;
+bool gWindowAutomationReady;
 int gWindowFakeState;
 const char *gWindowFakeKeys;
 void InitWindowAutomationConfig()
@@ -859,11 +810,9 @@ void InitWindowAutomationConfig()
 	if (gWindowAutomationReady) return;
 	gWindowFakeState = getenv("BEA_PORT_FAKE_CLICK") ? 1 : 2;
 	gWindowFakeKeys = getenv("BEA_PORT_FAKE_KEYS");
-	gWindowAutomationConfigured = gWindowFakeState == 1 || (gWindowFakeKeys && *gWindowFakeKeys);
 	gWindowAutomationReady = true;
 }
 
-#endif
 // Authored keys on a wall-clock timeline (feel.h's script): the events BEA_PORT_FAKE_KEYS' numeric token makes, by time. A key whose time has come is
 // pushed as an SDL event and marked held, as a real key is when the system reports it: asked at the event pump and, between the game's pumps, wherever
 // the input is refreshed (PortPumpInput), so that a scripted key is as early for code that reads the keyboard's state (PortKeyHeldNow) as a real one.
@@ -892,12 +841,6 @@ void Pump()
 {
 	if (gPortTestHooks) gPortTestHooks->frame();		// testhooks.h: null in every build but a --test-kit one
 	if (PORT_FEEL_ON()) PortFeelPump();		// frame-feel measurement (feel.h): the first pump after a Present starts a pass
-#ifndef CE_NETWORK_OFF
-#if defined(CE_NETWORK_TEXT)
-    PortCeChatFrame();
-#endif
-
-#endif
 	// A faked minimize's restore (BEA_PORT_FAKE_KEYS' hPRESENT:SECONDS, below): once its time is up the window is restored and has focus again, even while the game is waiting in GetMessage
 	// for it (no Present comes while it waits).
 	static Uint64 fakeRestoreAt;
@@ -911,19 +854,11 @@ void Pump()
 		g.type = SDL_EVENT_WINDOW_FOCUS_GAINED;
 		SDL_PushEvent(&g);
 	}
-#ifndef CE_NETWORK_OFF
 	InitWindowAutomationConfig();
 	PortInputActivity::Pulse(Sdl(MainWindow()));
-#endif
 	// BEA_PORT_FAKE_CLICK=SECONDS:X,Y (a test switch): after SECONDS, one left click at window point X,Y, through the
 	// same event path as the player's mouse.
-#ifdef CE_NETWORK_OFF
-	static int fakeState = 0;
-	if (fakeState == 0)
-		fakeState = getenv("BEA_PORT_FAKE_CLICK") ? 1 : 2;
-#else
 	int &fakeState = gWindowFakeState;
-#endif
 	if (fakeState == 1)
 	{
 		float secs = 0, fx = 0, fy = 0;
@@ -943,22 +878,14 @@ void Pump()
 	// checks): once PRESENT Presents have completed, an SDL key event through the same path as the player's keyboard
 		// (x: the key goes up in SDL's state but its event is lost; r: a key-down with the repeat flag, as a held key's auto-repeat); kPRESENT:SDLSCAN:MOD a key-down with modifier state MOD
 	// (hex SDL_Keymod) and its key-up; mPRESENT:DX:DY a relative mouse movement; aPRESENT:X:Y a mouse movement to window
-#ifdef CE_NETWORK_OFF
-	// point X,Y; bPRESENT:BUTTON:d|u[:X:Y] a mouse button (at window point X,Y);
-#else
 	// point X,Y; bPRESENT:BUTTON:d|u[:X:Y] a mouse button (at window point X,Y). Acquired devices additionally receive
 	// authored mickeys once and paired button levels; physical state is additive, and replay/record keeps priority.
 	// A device press needs its explicit up within 256 valid ordered tokens/3600 Presents; no unpaired final hold.
-#endif
 	// sPRESENT:N:SDLSCAN a key-down, N mouse movements and the key-up, all queued before one pump (a backlog; wPRESENT:N:SDLSCAN
 	// the same with N zero wheel steps, which are not coalesced);
 	// cPRESENT:SCAN logs the game's KeyDown[SCAN] (hex PC scan code);
 	// hPRESENT:SECONDS the window loses focus and is minimized, and is restored and focused again after SECONDS of real time: the player's Alt-Tab out of a fullscreen game and back.
-#ifdef CE_NETWORK_OFF
-	static const char *fakeKeys = getenv("BEA_PORT_FAKE_KEYS");
-#else
 	const char *&fakeKeys = gWindowFakeKeys;
-#endif
 	if (fakeKeys && *fakeKeys)
 	{
 		unsigned present = 0, sc = 0, raw = 0, n = 0;
@@ -993,14 +920,10 @@ void Pump()
 			f.type = SDL_EVENT_MOUSE_MOTION;
 			f.motion.xrel = (float)mdx;
 			f.motion.yrel = (float)mdy;
-#ifdef CE_NETWORK_OFF
-			SDL_PushEvent(&f);
-#else
 			bool queued = SDL_PushEvent(&f);
 			DiagnosticMouseToken token{};
 			bool valid = ParseDiagnosticMouseToken(fakeKeys, &token) && token.kind == 'm';
 			PortDinputDiagnosticMouseEvent(Sdl(MainWindow()), &f, queued && valid);
-#endif
 			used = true;
 		}
 		else if (sscanf(fakeKeys, "b%u:%u:%c", &present, &sc, &ud) == 3 && PortPresentCount() >= present)
@@ -1016,15 +939,11 @@ void Pump()
 				f.button.x = ax;
 				f.button.y = ay;
 			}
-#ifdef CE_NETWORK_OFF
-			SDL_PushEvent(&f);
-#else
 			bool queued = SDL_PushEvent(&f);
 			DiagnosticMouseToken token{};
 			bool paired = ParseDiagnosticMouseToken(fakeKeys, &token) && token.kind == 'b' &&
 				(token.edge == 'u' || DiagnosticMousePair(fakeKeys, token.button, token.present));
 			PortDinputDiagnosticMouseEvent(Sdl(MainWindow()), &f, queued && paired);
-#endif
 			used = true;
 		}
 		else if (sscanf(fakeKeys, "k%u:%u:%x", &present, &sc, &raw) == 3 && PortPresentCount() >= present)
@@ -1108,9 +1027,7 @@ void Pump()
 				PortFeelNote(note);
 			}
 			fakeKeys = next ? next + 1 : "";
-#ifndef CE_NETWORK_OFF
 			if (!*fakeKeys) PortDinputDiagnosticMouseEnd(Sdl(MainWindow()));
-#endif
 		}
 	}
 	FeelScriptedKeys();
@@ -1155,13 +1072,6 @@ void Pump()
 		}
 		else if (!SDL_PollEvent(&e))
 			break;
-#ifndef CE_NETWORK_OFF
-		if (PortCeNetRingEvent && PortCeNetRingEvent(&e)) continue;	// a network mission's ring: Escape or Start, and its own keys while open
-#if defined(CE_NETWORK_TEXT)
-        if (PortCeChatEvent(&e)) continue;
-#endif
-
-#endif
 		// Hold at most one dequeued event and leave the SDL tail untouched. Normal input keeps the existing pump;
 		// after capture failure, the same bounded record-mode delivery resumes when the next Present frees space.
 		unsigned slots = e.type == SDL_EVENT_KEY_UP ? 1 :
@@ -1297,9 +1207,7 @@ void Pump()
 			KeyEvent(e.key, h);
 			break;
 		case SDL_EVENT_MOUSE_MOTION:
-#ifndef CE_NETWORK_OFF
 			PortInputActivity::Count(PortInputActivity::MOTION);
-#endif
 			if (PortRecording())
 			{
 				// record mode: DirectInput-style movement and the window message, one of which the tape keeps
@@ -1308,14 +1216,10 @@ void Pump()
 				break;
 			}
 			if (PortDinputOwnsMouseEvent(e.common.timestamp))
-#ifndef CE_NETWORK_OFF
 			{
 				PortInputActivity::Count(PortInputActivity::CAPTURE_SUPPRESSED);
-#endif
 				break;	// exclusive DirectInput owns game mouse input; recording makes the same choice at Present
-#ifndef CE_NETWORK_OFF
 			}
-#endif
 #ifdef CE_VERSION
 			if (PointerStillSinceWindowChange())
 				break;	// the window moved under a resting pointer (PortHoldPointerForWindowChange)
@@ -1325,9 +1229,7 @@ void Pump()
 		case SDL_EVENT_MOUSE_BUTTON_DOWN:
 		case SDL_EVENT_MOUSE_BUTTON_UP:
 		{
-#ifndef CE_NETWORK_OFF
 			PortInputActivity::Count(PortInputActivity::BUTTON);
-#endif
 			int bit = e.button.button == SDL_BUTTON_LEFT ? 0 : e.button.button == SDL_BUTTON_RIGHT ? 1 : e.button.button == SDL_BUTTON_MIDDLE ? 2 : -1;
 			bool down = e.type == SDL_EVENT_MOUSE_BUTTON_DOWN;
 			if (PortRecording())
@@ -1359,14 +1261,10 @@ void Pump()
 				break;
 			}
 			if (PortDinputOwnsMouseEvent(e.common.timestamp))
-#ifndef CE_NETWORK_OFF
 			{
 				PortInputActivity::Count(PortInputActivity::CAPTURE_SUPPRESSED);
-#endif
 				break;
-#ifndef CE_NETWORK_OFF
 			}
-#endif
 			if (bit >= 0 && !down && gMouseHeld[bit].released && !gMouseHeld[bit].down)
 			{
 				gMouseHeld[bit].released = false;
@@ -1406,9 +1304,7 @@ void Pump()
 			break;
 		}
 		case SDL_EVENT_MOUSE_WHEEL:
-#ifndef CE_NETWORK_OFF
 			PortInputActivity::Count(PortInputActivity::WHEEL);
-#endif
 			if (PortRecording())
 			{
 				PortRecordWheel(e.wheel.y);
@@ -1416,14 +1312,10 @@ void Pump()
 				break;
 			}
 			if (PortDinputOwnsMouseEvent(e.common.timestamp))
-#ifndef CE_NETWORK_OFF
 			{
 				PortInputActivity::Count(PortInputActivity::CAPTURE_SUPPRESSED);
-#endif
 				break;	// otherwise the window message and DirectInput both add this wheel delta
-#ifndef CE_NETWORK_OFF
 			}
-#endif
 			Post(h, WM_MOUSEWHEEL, MAKEWPARAM(MouseButtons(), (short)(e.wheel.y * WHEEL_DELTA)), 0);
 			break;
 		default:
@@ -1431,9 +1323,6 @@ void Pump()
 		}
 	}
 	Reconcile();
-#ifndef CE_NETWORK_OFF
-    PortPrivateUiPump(PortPresentCount(), PrivateUiCharacter, MainWindow());
-#endif
 }
 }
 
@@ -1555,16 +1444,12 @@ extern "C" BOOL WINAPI PortDestroyWindow(HWND h)
 	Window *w = Find(h);
 	if (!w)
 		return FALSE;
-#ifndef CE_NETWORK_OFF
 	SDL_Event destroyed{};
 	destroyed.type = SDL_EVENT_WINDOW_DESTROYED;
 	PortDinputDiagnosticMouseEvent(w->sdl, &destroyed, true);
-#endif
 	if (w->proc)
 		w->proc(h, WM_DESTROY, 0, 0);
-#ifndef CE_NETWORK_OFF
 	PortInputActivity::Pulse(w->sdl, true);
-#endif
 	SDL_DestroyWindow(w->sdl);
 	*w = gWindows[--gNumWindows];
 	if (gNumWindows == 0)
@@ -1658,9 +1543,7 @@ extern "C" LRESULT WINAPI PortDispatchMessageA(const MSG *msg)
 	Window *w = Find(msg->hwnd);
 	if (w && w->proc)
 	{
-#ifndef CE_NETWORK_OFF
 		if (PortInputActivity::MouseMessage(msg->message)) PortInputActivity::Count(PortInputActivity::DISPATCHED);
-#endif
 		struct DispatchedPointerScope
 		{
 			bool prevActive;
@@ -2068,36 +1951,6 @@ extern "C" int PortKeyHeldNow(unsigned dik)
 	const bool *state = SDL_GetKeyboardState(&n);
 	return state && (int)s < n ? (state[s] ? 1 : 0) : -1;
 }
-#ifndef CE_NETWORK_OFF
-
-// Query only this process's main SDL window. The compatibility GetForegroundWindow shim is not a focus test.
-extern "C" uint32_t CE_SessionWindowStatus()
-{
-    SDL_Window *window = PortMainSdlWindow();
-    if (!window) return CE_SESSION_NO_WINDOW;
-    SDL_WindowFlags flags = SDL_GetWindowFlags(window);
-    uint32_t reasons = (flags & SDL_WINDOW_INPUT_FOCUS) ? 0u : CE_SESSION_UNFOCUSED;
-    if (flags & SDL_WINDOW_MINIMIZED) reasons |= CE_SESSION_MINIMIZED;
-    if (flags & SDL_WINDOW_HIDDEN) reasons |= CE_SESSION_HIDDEN;
-    return reasons;
-}
-
-// No event emission, SDL calls or timing; boot and the ordinary owner share configuration only.
-extern "C" void CE_NetWindowAutomationPrepare(void) { InitWindowAutomationConfig(); }
-extern "C" int CE_NetWindowAutomationIdle(void)
-{
-	if (!gWindowAutomationReady) return -1;
-#ifdef CE_NET_TEST_AUTOMATION
-	// Private network test builds only (build.py --test-automation, refused with --public): authored SDL input through
-	// the player's event path is allowed so two-process gameplay can be driven. Tapes, probes and dumps stay refused.
-	return 1;
-#else
-	return !gWindowAutomationConfigured && gWindowFakeState == 2 &&
-		(!gWindowFakeKeys || !*gWindowFakeKeys) ? 1 : 0;
-#endif
-}
-
-#endif
 
 // testhooks.h: null unless a --test-kit build's own files set it; the held-key table as a plain read.
 PortTestHooks *gPortTestHooks = nullptr;

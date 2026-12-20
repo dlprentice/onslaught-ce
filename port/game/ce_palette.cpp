@@ -41,9 +41,6 @@ extern "C" int CE_SettingIs(const char *key, const char *value);
 extern "C" int CE_SettingGetBool(const char *key, int def);
 
 bool PortCeLayer();
-extern "C" bool PortCeMuseumVisitActive(void) __attribute__((weak));	// ce_museum_visit.cpp (absent from a test harness that does not link the museum)
-extern "C" bool PortCeEditorActive(void) __attribute__((weak));			// ce_editor.cpp (absent from standalone console tests)
-extern bool PortCeEditorPlaying() __attribute__((weak));				// ce_editor.cpp (absent from standalone console tests)
 bool PortRecording();
 extern WORD gCharScanCode;
 
@@ -103,7 +100,6 @@ bool Allowed()
 	else if (!PortCeLayer()) return false;
 	if (CE_BootRequested && CE_BootRequested()) return false;
 	if (CE_SessionActive && CE_SessionActive()) return false;
-	if (PortCeEditorActive && PortCeEditorActive() && !(PortCeEditorPlaying && PortCeEditorPlaying())) return false;
 	if (PLAYABLE_DEMO || CLIPARAMS.mAutoConfigTest || CLIPARAMS.mRecordDemo || CLIPARAMS.mPlaybackDemo ||
 		CLIPARAMS.mStressTest || CLIPARAMS.mAttractMode || FRONTEND.IsRunning()) return false;
 	if (GAME.GetGameState() != GAME_STATE_PLAYING || GAME.IsMultiplayer() || GAME.GetNPlayers() != 1 ||
@@ -412,24 +408,8 @@ void CmdRemoteOff(int, Arg *)
 	else Out("Remote camera off.");
 }
 
-// A museum visit has no level to leave for, to win or to lose: those commands would end it, or load a world the visit refuses.
-bool MuseumRefuses(const char *what)
-{
-	if (!PortCeMuseumVisitActive || !PortCeMuseumVisitActive()) return false;
-	Out("The museum has no %s. Leave it from the pause menu.", what);
-	return true;
-}
-
-bool EditorRefuses(const char *what)
-{
-	if (!PortCeEditorActive || !PortCeEditorActive()) return false;
-	Out("The map editor has no %s. Press F5 to return to the editor.", what);
-	return true;
-}
-
 void CmdMap(int argc, Arg *argv)
 {
-	if (MuseumRefuses("other level") || EditorRefuses("other level")) return;
 	int level = 0;
 	if (argc != 2 || !ParseInt(argv[1], &level)) { Out("Usage: map <level>, for example map 200."); return; }
 	if (!CampaignLevel(level)) { Out("%s is not a campaign level.", argv[1]); return; }
@@ -438,8 +418,8 @@ void CmdMap(int argc, Arg *argv)
 	JumpToLevel(level);
 }
 
-void CmdWin(int, Arg *) { if (MuseumRefuses("level to win") || EditorRefuses("level to win")) return; Out("Level won."); Close(); Win(); }
-void CmdLose(int, Arg *) { if (MuseumRefuses("level to lose") || EditorRefuses("level to lose")) return; Out("Level lost (the original's lose command gives no reason)."); Close(); Lose(); }
+void CmdWin(int, Arg *) { Out("Level won."); Close(); Win(); }
+void CmdLose(int, Arg *) { Out("Level lost (the original's lose command gives no reason)."); Close(); Lose(); }
 
 void CmdGamma(int argc, Arg *argv)
 {

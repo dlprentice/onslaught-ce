@@ -1,9 +1,9 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* port/updater/ce_report.h: what the launcher (ce_launch.c) and the game (port/platform/common/ce.cpp) share for
- * "Report a problem": the per-user folder, the OS name, the newest session tape, and the pre-filled GitHub issue page;
+ * "Report a problem": the user folder, OS name, local recording lookup and GitHub issue draft;
  * and the one safe way to change a line of ce.ini (ce_ini_write).
- * Header only, valid C and C++; the includer has SDL3 (SDL_OpenURL). Nothing is sent: the page opens in the player's
- * browser with the text filled in, and the player decides whether to submit it. */
+ * Header only, valid C and C++; the includer has SDL3 (SDL_OpenURL). GitHub sees the URL with the version, build
+ * and OS when the browser opens it. The player decides whether to submit the draft. */
 #ifndef CE_REPORT_H
 #define CE_REPORT_H
 
@@ -242,51 +242,28 @@ static inline void ce_url_encode(const char *in, char *out, size_t n)
 	out[o] = 0;
 }
 
-/* The pre-filled issue page (bug_report.md's sections), naming the version, the build, the OS and the files to attach. */
+/* Keep local paths and recording names out of the URL. The launcher displays the folder locally. */
 static inline void ce_report_url(const char *version, const char *build, const char *user, char *out, size_t n)
 {
-	char os[256], log[4096], tape[4096], clip[4096], shortlog[4096], shorttape[4096], shortclip[4096], body[8192], title[256];
+	char os[256], body[2048], title[256];
 	char ebody[3 * sizeof body], etitle[3 * sizeof title];
+	(void)user;
 	ce_os_name(os, sizeof os);
-	snprintf(log, sizeof log, "%s%sonslaught-ce.log", user,
-#ifdef _WIN32
-			 "\\"
-#else
-			 "/"
-#endif
-	);
-	ce_short_path(log, shortlog, sizeof shortlog);
-	int haveTape = ce_latest_tape(user, tape, sizeof tape);
-	if (haveTape) ce_short_path(tape, shorttape, sizeof shorttape);
-	int haveClip = ce_latest_clip(user, clip, sizeof clip);
-	int clipIsZip = 0;
-	if (haveClip)
-	{
-		ce_short_path(clip, shortclip, sizeof shortclip);
-		size_t cl = strlen(shortclip);
-		clipIsZip = (cl > 4 && !strcmp(shortclip + cl - 4, ".zip"));
-	}
 	snprintf(body, sizeof body,
-			 "**What happened**\n\n\n\n"
-			 "**Steps to reproduce**\n\n1. \n\n"
+			 "**What happened**\n\nWhat did you expect, and what happened instead?\n\n"
+			 "**Steps to reproduce**\n\n1. Which level or menu did you start from?\n2. What did you do next?\n\n"
 			 "**Does the original game do the same?**\n\nYes, no, or not checked.\n\n"
 			 "**How did you run it?**\n\nNative Linux, native Windows, or under Wine or Proton (which version?).\n\n"
-			 "**Files**\n\n"
-			 "Please attach the logs that exist: `%s`, plus `onslaught-ce.old.log`, `onslaught-ce.concurrent-1.log` and "
-			 "`onslaught-ce.concurrent-2.log` from the same folder. Drag them into this box.\n"
-			 "%s%s%s"
-			 "%s%s%s\n"
+			 "**Diagnostics (optional)**\n\n"
+			 "A written report is enough. If useful, paste only a short, reviewed log excerpt from the affected run. "
+			 "Remove names, paths and personal details. Keep full logs, clips, screenshots, tapes, game files and saves private. "
+			 "If you recorded the problem, mention it here without attaching files.\n\n"
+			 "Check the start time in `onslaught-ce.log` or, in the same folder, `onslaught-ce.old.log`, "
+			 "`onslaught-ce.concurrent-1.log` or `onslaught-ce.concurrent-2.log`.\n\n"
 			 "**System**\n\n"
 			 "- Onslaught CE V%s" CE_VERSION_NOTE ", build %s\n"
-			 "- %s\n",
-			 shortlog,
-			 haveTape ? "Optional, if you recorded the session: mention that `" : "",
-			 haveTape ? shorttape : "",
-			 haveTape ? "` and its `.json` exist (do not drag raw `.tape` files directly; a maintainer will agree a route).\n" : "",
-			 haveClip ? (clipIsZip ? "Optional, if you captured a clip (F9): drag `" : "Optional, if you captured a clip (F9): zip `") : "",
-			 haveClip ? shortclip : "",
-			 haveClip ? (clipIsZip ? "` straight into this box (it bundles the video and scrubbed report).\n"
-			                       : "` and its `.txt` report before attaching (GitHub does not accept raw `.avi` files).\n") : "",
+			 "- %s\n"
+			 "- Graphics card and driver\n",
 			 version, build && *build ? build : "unknown", os);
 	snprintf(title, sizeof title, "Problem: (describe it in a few words) [V%s]", version);
 	ce_url_encode(body, ebody, sizeof ebody);
@@ -829,9 +806,31 @@ static inline int ce_make_settings_dirs(const char *path)
  * produces a longer one. */
 #define CE_INI_MAX_BYTES (1u << 20)
 
+/* The launcher stops reading at a NUL, and a broken section header disables the
+ * experimental modes. Check the exact bytes about to be edited, after any BOM.
+ * Unknown settings, comments, non-ASCII text and ordinary old files are fine. */
+static inline int ce_ini_well_formed(const char *t, size_t len)
+{
+	if (len && memchr(t, 0, len)) return 0;
+	for (size_t at = 0; at < len;)
+	{
+		const char *line = t + at;
+		const char *nl = (const char *)memchr(line, '\n', len - at);
+		size_t n = nl ? (size_t)(nl - line) : len - at;
+		at += n + (nl ? 1 : 0);
+		size_t first = 0;
+		while (first < n && (line[first] == ' ' || line[first] == '\t')) ++first;
+		if (first == n || line[first] != '[') continue;
+		while (n > first && (line[n - 1] == '\r' || line[n - 1] == ' ' || line[n - 1] == '\t')) --n;
+		if (n - first < 2 || line[n - 1] != ']') return 0;
+	}
+	return 1;
+}
+
 /* Whether the line at l (n bytes, without its newline) is exactly header, a final CR and trailing blanks aside. */
 static inline int ce_ini_is_header(const char *l, size_t n, const char *header)
 {
+	if (!header) return 0;
 	size_t h = strlen(header);
 	while (n > 0 && (l[n - 1] == '\r' || l[n - 1] == ' ' || l[n - 1] == '\t')) n--;
 	return n == h && !memcmp(l, header, h);
@@ -840,6 +839,7 @@ static inline int ce_ini_is_header(const char *l, size_t n, const char *header)
 /* Where the first line equal to header starts in t (len bytes), or len when there is none. */
 static inline size_t ce_ini_find_header(const char *t, size_t len, const char *header)
 {
+	if (!header) return len;
 	for (size_t at = 0; at < len;)
 	{
 		const char *nl = (const char *)memchr(t + at, '\n', len - at);
@@ -891,7 +891,7 @@ static inline int ce_ini_has_key(const char *t, size_t len, const char *key)
 	return 0;
 }
 
-/* Sets key=value, or (key NULL, section given) adds a block of settings, keeping unrelated bytes (including non-text bytes)
+/* Sets key=value, or (key NULL, section given) adds a block of settings, keeping unrelated bytes in a well-formed file
  * with the baseline's final-newline normalization. A new, exclusive temporary file is flushed and closed before
  * same-directory replacement. Existing unreadable, non-regular or symlink/reparse-point settings files are refused. Failed
  * reads/writes leave the original intact. The caller owns admission of the selected user directory; this helper does not
@@ -906,9 +906,9 @@ static inline int ce_ini_has_key(const char *t, size_t len, const char *key)
  * and the call returns 0. The result is never longer than CE_INI_MAX_BYTES, the size every reader of ce.ini accepts: a write that
  * would grow the file past it is refused and the file is left as it is.
  * After a call that returned 0, ce_ini_refusal says why, for a caller that tells the player: CE_INI_REFUSED_READONLY for the read-only
- * file above (the one refusal a player causes on purpose and can undo), CE_INI_REFUSED_OTHER for everything else. It is 0 after a call
+ * file above, CE_INI_REFUSED_MALFORMED for damaged input, CE_INI_REFUSED_OTHER for everything else. It is 0 after a call
  * that returned 1. Each program that includes this file has its own copy. */
-enum { CE_INI_REFUSED_NONE = 0, CE_INI_REFUSED_READONLY = 1, CE_INI_REFUSED_OTHER = 2 };
+enum { CE_INI_REFUSED_NONE = 0, CE_INI_REFUSED_READONLY = 1, CE_INI_REFUSED_OTHER = 2, CE_INI_REFUSED_MALFORMED = 3 };
 static int ce_ini_refusal;
 
 static inline int ce_ini_edit_file(const char *ini, const char *key, const char *value, const char *section_header,
@@ -918,7 +918,7 @@ static inline int ce_ini_edit_file(const char *ini, const char *key, const char 
 static inline int ce_ini_edit_ex(const char *ini, const char *key, const char *value, const char *section_header,
 	const char *section_note, const char *const *section_keys, int section_count, int *refusal_out)
 {
-	ce_ini_refusal = CE_INI_REFUSED_OTHER;	/* until the edit says otherwise: the read-only refusal names itself */
+	ce_ini_refusal = CE_INI_REFUSED_OTHER;	/* until the edit gives a specific reason */
 	int ok = ce_ini_edit_file(ini, key, value, section_header, section_note, section_keys, section_count);
 	if (ok) ce_ini_refusal = CE_INI_REFUSED_NONE;
 	if (refusal_out) *refusal_out = ce_ini_refusal;
@@ -1045,6 +1045,13 @@ static inline int ce_ini_edit_file(const char *ini, const char *key, const char 
 		{
 			len -= 3;
 			memmove(t, t + 3, len + 1);
+		}
+		if (!ce_ini_well_formed(t, len))
+		{
+			free(t);
+			ce_settings_dir_close(&dir);
+			ce_ini_refusal = CE_INI_REFUSED_MALFORMED;
+			return 0;
 		}
 	}
 	/* The block is only ever added: a file that has its header needs no write, so it is left whole (and keeps its inode and mode). */

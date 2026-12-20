@@ -57,7 +57,9 @@ bool Readable(const void *p, size_t size)
 	if (!(mbi.Protect & (PAGE_READONLY | PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE |
 						 PAGE_EXECUTE_WRITECOPY)))
 		return false;
-	return (const char *)p + size <= (const char *)mbi.BaseAddress + mbi.RegionSize;
+	UINT_PTR addr = (UINT_PTR)p;
+	UINT_PTR base = (UINT_PTR)mbi.BaseAddress;
+	return addr >= base && size <= mbi.RegionSize && (addr - base) <= mbi.RegionSize - size;
 }
 
 bool Executable(const void *p)
@@ -184,7 +186,7 @@ void Report(EXCEPTION_POINTERS *info, LONG k)
 	DWORD ebp = c->Ebp;
 	for (int i = 0; i < kChainFrames; i++)
 	{
-		if (ebp < lo || ebp + 8 > hi || (ebp & 3) || !Readable((void *)(UINT_PTR)ebp, 8))
+		if (ebp < lo || hi < 8 || ebp > hi - 8 || (ebp & 3) || !Readable((void *)(UINT_PTR)ebp, 8))
 			break;
 		DWORD *f = (DWORD *)(UINT_PTR)ebp;
 		DWORD ret = f[1];
@@ -198,9 +200,14 @@ void Report(EXCEPTION_POINTERS *info, LONG k)
 	}
 	Out("onslaught-ce:   stack words pointing into code (from esp, heuristic):\n");
 	int hits = 0;
-	for (DWORD a = c->Esp & ~3u; a + 4 <= hi && a < (c->Esp & ~3u) + kScanWords * 4 && hits < kScanHits; a += 4)
+	DWORD espAligned = c->Esp & ~3u;
+	for (int w = 0; w < kScanWords && hits < kScanHits; w++)
 	{
-		if (a < lo || !Readable((void *)(UINT_PTR)a, 4))
+		DWORD offset = (DWORD)w * 4u;
+		if (espAligned > ~0u - offset)
+			break;
+		DWORD a = espAligned + offset;
+		if (hi < 4 || a > hi - 4 || a < lo || !Readable((void *)(UINT_PTR)a, 4))
 			break;
 		DWORD v = *(DWORD *)(UINT_PTR)a;
 		if (!Executable((void *)(UINT_PTR)v))

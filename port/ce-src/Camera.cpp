@@ -891,11 +891,6 @@ void CInterpolatedCamera::Mirror(float aroundz)	// retail: unused, dropped by th
 
 const float CCamera::GetAspectRatio()	// FUNCTION: 0x0041b070
 {
-#ifndef BEA_SEALED /* ce: 0065 */
-#ifndef CE_NETWORK_OFF
-	if (CE_WorldActive()) return CE_WorldViewAspect(0.75f);
-#endif
-#endif /* ce */
 #ifndef BEA_SEALED /* ce: 0387 */
 	int ceSplitAspect = CePolicyCameraSplitAspect();
 	if (ceSplitAspect == 2)

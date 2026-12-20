@@ -1,9 +1,6 @@
 // unit.cpp: reconstructed from unit.obj (004f7da0..004fe61f); Stuart's release has no unit.cpp. CUnit's layout
 // and slots are in unit.h.
 #include "common.h"
-#ifndef BEA_SEALED /* ce: 0278 */
-#include "ce_cmdorders.h"
-#endif /* ce */
 #include "SpawnerThng.h"
 #include "unit.h"
 #include "Script.h"
@@ -12,11 +9,6 @@
 #include "component.h"
 #include "squad.h"
 #include "eventmanager.h"
-#ifndef BEA_SEALED /* ce: 0233 */
-#ifndef CE_NETWORK_OFF
-#include "ce_network_lockstep.h"
-#endif
-#endif /* ce */
 #include "game.h"
 #include "music.h"
 #include "mathsconst.h"
@@ -39,19 +31,11 @@
 #include "player.h"
 #include "maths_integer.h"
 #include "Guide.h"
-#ifndef BEA_SEALED /* ce: 0275 */
-#include "ce_playunit.h"
-#endif /* ce */
 
 #define UNIT_EVENT_4001	4001	// re-aims the unit (Unknown4fb280); the names are open
 #define UNIT_EVENT_4003	4003	// notes whether a player's camera is within 50 units
 #define UNIT_EVENT_4004	4004	// explodes and shuts the unit down
 #define UNIT_EVENT_4005	4005	// a unit event (Unknown107 schedules it once); the name is open
-#ifndef BEA_SEALED /* ce: 0358 */
-#ifdef CE_VERSION
-extern "C" int PortCePlayUnitIsDriven(const void *unit) __attribute__((weak));
-#endif
-#endif /* ce */
 
 SINT	CUnit::mGuideUpdateCounter = 0;	// 00854d90 (CGame::Update 0046eb31 writes it)
 
@@ -561,9 +545,6 @@ void CUnit::Unknown96()	// FUNCTION: 0x004f9490
 //******************************************************************************************
 void CUnit::Shutdown()	// FUNCTION: 0x004f95d0
 {
-#ifndef BEA_SEALED /* ce: 0278 */
-    PortCeCmdThingGone(this);
-#endif /* ce */
 	SOUND.KillSamplesForThing(this);
 
 	mCurrentWeapon = NULL;
@@ -687,18 +668,7 @@ void CUnit::HandleEvent(CEvent *event)	// FUNCTION: 0x004f9820
 		case UNIT_EVENT_4003:
 		{
 			mUnknown110 = FALSE;
-#ifndef BEA_SEALED /* ce: 0373 */
-#ifdef CE_VERSION
-			SINT ceCamCount = GAME.GetNPlayers();
-			if (ceCamCount < 2) ceCamCount = 2;
-			if (ceCamCount > MAX_PLAYERS) ceCamCount = MAX_PLAYERS;
-			for (SINT i = 0; i < ceCamCount; i++)
-#else
 			for (SINT i = 0; i < 2; i++)
-#endif
-#else
-			for (SINT i = 0; i < 2; i++)
-#endif /* ce */
 			{
 				if ((GAME.GetPlayer(i)) && (GAME.GetCurrentCamera(i)))
 				{
@@ -1287,28 +1257,11 @@ void CUnit::Move()	// FUNCTION: 0x004fa8d0
 	if ((mAI) && (!IsDying()) && (Unknown109()))
 	{
 		float	delta = mUnknownE0;
-#ifndef BEA_SEALED /* ce: 0275 */
-		FVector playerAim;
-#ifdef CE_VERSION
-		const bool playerAiming = PortCePlayUnitAimPoint(this, playerAim);
-#else
-		const bool playerAiming = false;
-#endif
-#endif /* ce */
 		CUnit	*target = mAI->mTarget.ToRead();
-#ifndef BEA_SEALED /* ce: 0275 */
-		if (playerAiming || target)
-#else
 		if (target)
-#endif /* ce */
 		{
 			FVector	aim;
-#ifndef BEA_SEALED /* ce: 0275 */
-			if (playerAiming) aim = playerAim;
-			else target->GetTargetablePos(&aim);
-#else
 			target->GetTargetablePos(&aim);
-#endif /* ce */
 			FVector	muzzle = (mOrientation * mUnknown1F8) + mPos;
 			delta = (aim - muzzle).Azimuth() - Unknown92();
 			mUnknown20C = EVENT_MANAGER.GetTime() + 10.0f;
@@ -1374,16 +1327,7 @@ void CUnit::Move()	// FUNCTION: 0x004fa8d0
 		}
 	}
 
-#ifndef BEA_SEALED /* ce: 0401 */
-#ifdef CE_VERSION
-	const BOOL ceDriven = (PortCePlayUnitIsDriven && PortCePlayUnitIsDriven(this)) ? TRUE : FALSE;
-	if (!ceDriven && mDeployState == 1)
-#else
 	if (mDeployState == 1)
-#endif
-#else
-	if (mDeployState == 1)
-#endif /* ce */
 	{
 		// deploy once it reaches its destination
 		if (mGuide)
@@ -1398,30 +1342,12 @@ void CUnit::Move()	// FUNCTION: 0x004fa8d0
 			}
 		}
 	}
-#ifndef BEA_SEALED /* ce: 0401 */
-#ifdef CE_VERSION
-	else if (!ceDriven && mDeployState == 2)
-#else
 	else if (mDeployState == 2)
-#endif
-#else
-	else if (mDeployState == 2)
-#endif /* ce */
 		Unknown116();
 	else if (mDeployState == 4)
 	{
-#ifndef BEA_SEALED /* ce: 0358 0401 */
-#ifdef CE_VERSION
-		if (!ceDriven && !GetCurrentTarget())
-			StartUndeploying();
-#else
 		if (!GetCurrentTarget())
 			StartUndeploying();
-#endif
-#else
-		if (!GetCurrentTarget())
-			StartUndeploying();
-#endif /* ce */
 	}
 
 	// the spawner's working noise
@@ -1458,31 +1384,14 @@ void CUnit::Unknown4fb280(CScheduledEvent *event)	// FUNCTION: 0x004fb280
 {
 	if ((!mUnknown224) || (mFlags & TF_DYING))
 		return;
-#ifndef BEA_SEALED /* ce: 0275 */
-	FVector playerAim;
-#ifdef CE_VERSION
-	const bool playerAiming = PortCePlayUnitAimPoint(this, playerAim);
-#else
-	const bool playerAiming = false;
-#endif
-#endif /* ce */
 
 	CUnit	*target;
-#ifndef BEA_SEALED /* ce: 0275 */
-	if (playerAiming || ((mAI) && (target = mAI->mTarget.ToRead())))
-#else
 	if ((mAI) && (target = mAI->mTarget.ToRead()))
-#endif /* ce */
 	{
 		if ((mCurrentWeapon) && (mCurrentWeapon->mMode) && (mCurrentWeapon->mMode->mRound))
 		{
 			FVector	aim;
-#ifndef BEA_SEALED /* ce: 0275 */
-			if (playerAiming) aim = playerAim;
-			else target->GetTargetablePos(&aim);
-#else
 			target->GetTargetablePos(&aim);
-#endif /* ce */
 			mUnknownEC = mCurrentWeapon->CalculateDesiredPitch(aim);
 		}
 		mUnknown20C = EVENT_MANAGER.GetTime() + 10.0f;
@@ -2294,25 +2203,6 @@ int CUnit::GetShouldDoHitEffect(SINT part)	// FUNCTION: 0x004fd5e0
 		if (EVENT_MANAGER.GetTime() - mSegments->GetLastDamageTime(part) < 1.0f)
 		{
 			float	amount = mSegments->GetLastDamageAmount(part);
-#ifndef BEA_SEALED /* ce: 0233 */
-#ifndef CE_NETWORK_OFF
-			// Port (lockstep co-op): GetShouldDoHitEffect runs during rendering (CMeshRenderer), so calling Unknown107
-			// here schedules UNIT_EVENT_4005 into EVENT_MANAGER only on a peer whose camera sees the damaged building.
-			// Compute the flash level directly from the segment's last damage without mutating simulation state.
-			if (CE_LockstepSharing())
-			{
-				SINT	hit = (SINT)(amount * 100.0f);
-				if (hit > 100)
-					hit = 100;
-				SINT	level = hit - (SINT)((EVENT_MANAGER.GetTime() - mSegments->GetLastDamageTime(part)) * 20.0f) * 10;
-				if (level < 0)
-					return 0;
-				if (level > 100)
-					return 100;
-				return level;
-			}
-#endif
-#endif /* ce */
 			Unknown107(amount);
 			mUnknown21C = 10;
 			SINT	level = mUnknown218 - (SINT)((EVENT_MANAGER.GetTime() - mSegments->GetLastDamageTime(part)) * 20.0f) * mUnknown21C;

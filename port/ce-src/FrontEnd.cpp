@@ -1,9 +1,3 @@
-#ifndef BEA_SEALED /* ce: 0206 0207 */
-#ifdef CE_VERSION
-#include "ce_editor.h"
-#include "ce_museum_visit.h"
-#endif
-#endif /* ce */
 #ifndef BEA_SEALED /* ce: 0114 */
 #if defined(CE_VERSION)
 void PortCeGamepadBeginCycle();
@@ -33,11 +27,8 @@ void PortCeGamepadBeginCycle();
 #include	"memorycard.h"
 #include	"reconnectinterface.h"
 #include	"endleveldata.h"
-#ifndef BEA_SEALED /* ce: 0377 0378 0385 0398 */
+#ifndef BEA_SEALED /* ce: 0398 */
 #ifdef CE_VERSION
-extern "C" bool PortCeCarrierClashTakeReturn(void);
-extern "C" bool PortCeLivingSandboxTakeReturn(void);
-extern "C" bool PortCeFlagshipDuelTakeReturn(void);
 void			PortCeBugClipRender();		// Port (patch 0398): port/game/ce_notice.cpp
 #endif
 #endif /* ce */
@@ -45,31 +36,16 @@ void			PortCeBugClipRender();		// Port (patch 0398): port/game/ce_notice.cpp
 #include	"PCController.h"
 #define CCONTROLLER CPCController
 #include	"ParticleManager.h"
-#ifndef BEA_SEALED /* ce: 0375 */
-#ifdef CE_VERSION
-extern "C" int PortCeSoloSkirmishActive(void) __attribute__((weak));
-#endif
-#endif /* ce */
 #include	"debuglog.h"
 #include	"mouse.h"
 
 #include	"Game.h"
-#ifndef BEA_SEALED /* ce: 0199 */
-
-#ifdef CE_VERSION
-extern "C" bool PortCeMuseumActive(void);		// patch 0199: port/game/ce_museum.cpp
-extern "C" void PortCeMuseumEnd(void);
-extern "C" void PortCeMuseumHoldExitFade(bool hold);
-extern "C" int PortCeMuseumPage(int current, int requested, int ce, int gallery, int ordinary_back);
-#endif
-#endif /* ce */
-#ifndef BEA_SEALED /* ce: 0107 0116 0250 */
+#ifndef BEA_SEALED /* ce: 0107 0116 */
 #ifdef CE_VERSION
 bool	PortCeBonusLevelEnd();			// port/game/ce_bonus.cpp (patch 0107)
 bool	PortCeBonusReturning();
 bool	PortCeBonusRaceReturning();		// patch 0116: the race that ended was a CE bonus race
 bool	PortCeBonusCoopReturning();		// patch 0116: the multiplayer map that ended was a CE bonus co-op map
-bool	PortCeBonusModLevelPending();		// patch 0250: the level that ended was a level a mod adds, started from the Mods page
 #endif
 #endif /* ce */
 
@@ -269,29 +245,18 @@ BOOL	CFrontEnd::Init(EFrontEndEntry entry,BOOL inLoadedSystem)	// FUNCTION: 0x00
 	// Other Data
 	mCounter = 0;
 	mQuit = -2;
+#ifndef BEA_SEALED /* ce: 0450 */
+#ifdef CE_VERSION
+	// Loading can dispatch close after Run's entry check. Finish Init and let Run call Shutdown.
+	extern bool PortCeQuitRequested();
+	if (PortCeQuitRequested()) mQuit = -1;
+#endif
+#endif /* ce */
 	mLastRenderTime = -100.f;
 
 	GAME.mRenderFrameNumber=0;
-#ifndef BEA_SEALED /* ce: 0377 0378 0385 */
-#ifdef CE_VERSION
-	if (PortCeCarrierClashTakeReturn() || PortCeLivingSandboxTakeReturn() || PortCeFlagshipDuelTakeReturn())
-	{
-		mActivePage = FEP_LANGUAGE_TEST;
-	}
-	else
-#endif
-#endif /* ce */
 
 	// start point
-#ifndef BEA_SEALED /* ce: 0206 0207 */
-#ifdef CE_VERSION
-	if (PortCeEditorTakeReturn() || PortCeMuseumVisitTakeReturn())
-	{
-		mActivePage = FEP_LANGUAGE_TEST;
-	}
-	else
-#endif
-#endif /* ce */
 	if (CLIPARAMS.mGoStraightToDeviceSelectScreen != -1)
 	{
 		// We were on the "new career" screen before we went to the xbox dashboard
@@ -367,15 +332,7 @@ BOOL	CFrontEnd::Init(EFrontEndEntry entry,BOOL inLoadedSystem)	// FUNCTION: 0x00
 				mActivePage = FEP_GOODIES;
 			}
 		}
-#ifndef BEA_SEALED /* ce: 0250 */
-		else if (((mSelectedLevel >= 850) && (mSelectedLevel < 880))
-#ifdef CE_VERSION
-				 || ((mSelectedLevel >= 880) && (mSelectedLevel < 900) && PortCeBonusModLevelPending())	// patch 0250: a level a mod adds, started from the Mods page
-#endif
-				 )
-#else
 		else if ((mSelectedLevel >= 850) && (mSelectedLevel < 880))
-#endif /* ce */
 #ifndef BEA_SEALED /* ce: 0116 */
 		{
 #endif /* ce */
@@ -407,6 +364,14 @@ BOOL	CFrontEnd::Init(EFrontEndEntry entry,BOOL inLoadedSystem)	// FUNCTION: 0x00
 			}
 			else
 			{
+#ifndef BEA_SEALED /* ce: 0468 */
+#ifdef CE_VERSION
+				// A map change can reach debriefing without ever selecting a career.
+				if (PortCeMenus() && (GetAutoSave() != AUTO_SAVE_NORMAL || !mFEPSaveGame.mSaveGameName[0]))
+					mActivePage = FEP_DEBRIEFING;
+				else
+#endif
+#endif /* ce */
 				if ((GetAutoSave() != AUTO_SAVE_PRETEND) && (performing_stress_test == 0) && (!CLIPARAMS.mAutoConfigTest) && (!gAllCheatsEnabled))
 				{
 					// Save the damn thing.
@@ -597,25 +562,7 @@ void	CFrontEnd::SetLanguage(SINT l)	// FUNCTION: 0x00466ab0
 //*********************************************************************************
 void	CFrontEnd::SetPage(EFrontEndPage page, SINT time)	// FUNCTION: 0x00466ae0
 {
-#ifndef BEA_SEALED /* ce: 0061 0199 */
-#ifdef CE_VERSION
-	// patch 0199: admit a visitor redirect only for a real, existing requested page; any other request ends the visit and goes on
-	// through the original path unchanged. The gallery's Back asks for the save page, which saves the career on the way out; a
-	// visitor goes back to the CE page instead, as the CE page opens from the main menu, and nothing is saved.
-	if (PortCeMuseumActive())
-	{
-		const unsigned pageCount = sizeof(mPages) / sizeof(mPages[0]);
-		if (((unsigned)page >= pageCount) || (mPages[page] == 0))
-			PortCeMuseumEnd();
-		else
-		{
-			const EFrontEndPage asked = page;
-			page = (EFrontEndPage)PortCeMuseumPage(mActivePage, page, FEP_LANGUAGE_TEST, FEP_GOODIES, FEP_SAVEGAME);
-			if (page != asked)
-				time = 70;
-		}
-	}
-#endif
+#ifndef BEA_SEALED /* ce: 0061 */
 #ifdef CE_VERSION
 	PortSessionLog(PORT_SESSION_GAME, false, "frontend page=%d requested=%d transition_ticks=%d", (int)mActivePage, (int)page, time);
 #endif
@@ -627,11 +574,6 @@ void	CFrontEnd::SetPage(EFrontEndPage page, SINT time)	// FUNCTION: 0x00466ae0
 	if (time == 0)
 	{
 		mPages[mActivePage]->DeActiveNotification();
-#ifndef BEA_SEALED /* ce: 0199 */
-#ifdef CE_VERSION
-		PortCeMuseumHoldExitFade(false);		// patch 0199: immediate page switch clears any pending exit fade
-#endif
-#endif /* ce */
 
 		// go straight there
 		mPages[page]->TransitionNotification(mActivePage);
@@ -647,11 +589,6 @@ void	CFrontEnd::SetPage(EFrontEndPage page, SINT time)	// FUNCTION: 0x00466ae0
 		mTransitionCount = 0;
 		mTransitionTime = time;
 		mActivePage = FEP_TRANSITION;
-#ifndef BEA_SEALED /* ce: 0199 */
-#ifdef CE_VERSION
-		PortCeMuseumHoldExitFade(mTransitionFrom == FEP_GOODIES && mTransitionTo != FEP_GOODIES);	// patch 0199: keep visitor visuals during exit fade
-#endif
-#endif /* ce */
 
 		mPages[mTransitionTo]->TransitionNotification(mTransitionFrom);
 	}
@@ -701,15 +638,7 @@ void	CFrontEnd::Process()	// FUNCTION: 0x00466ba0
 		if (!RECONNECT_INTERFACE[0].Process(mControllers[mPlayer0ControllerPort], false) && RECONNECT_INTERFACE[0].GetState() != CReconnectInterface::OK)
 			unconnected = TRUE;
 
-#ifndef BEA_SEALED /* ce: 0375 */
-#ifdef CE_VERSION
-		if ((mActivePage == FEP_MULTIPLAYER_START) && !(PortCeSoloSkirmishActive && PortCeSoloSkirmishActive()))
-#else
 		if (mActivePage == FEP_MULTIPLAYER_START)
-#endif
-#else
-		if (mActivePage == FEP_MULTIPLAYER_START)
-#endif /* ce */
 		{
 			int port = mFEPMultiplayerStart.GetPlayer1ControllerPort();
 			if (port != -1)
@@ -741,12 +670,6 @@ void	CFrontEnd::Process()	// FUNCTION: 0x00466ba0
 		if (mTransitionCount >= mTransitionTime)
 		{
 			mPages[mTransitionFrom]->DeActiveNotification();
-#ifndef BEA_SEALED /* ce: 0199 */
-#ifdef CE_VERSION
-			if (mTransitionFrom == FEP_GOODIES)
-				PortCeMuseumHoldExitFade(false);		// patch 0199: exit fade complete
-#endif
-#endif /* ce */
 			mActivePage = mTransitionTo;
 			mPages[mActivePage]->ActiveNotification(mTransitionFrom);
 		}

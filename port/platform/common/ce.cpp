@@ -15,9 +15,6 @@
 #include "ce_win_reparse.h"
 #endif
 #include "portlog.h"
-#ifndef CE_NETWORK_OFF
-#include "../../network/compatibility.h"
-#endif
 
 bool PortCeLayer()
 {
@@ -97,6 +94,53 @@ extern "C" int PortCeRecordFeaturesAllowed(void)
 #endif
 }
 
+// Simulation-altering CE fixes (e.g., weapon.cpp ballistic pitch fallback): strictly FALSE during
+// replays, tapes, probes, recordings, demos, attract mode, or legacy lockstep — EVEN when
+// BEA_PORT_CE_LAYER=1 forces visual overlays on for screenshots.
+extern bool PortRecording() __attribute__((weak));
+extern "C" int CE_LockstepRequested(void) __attribute__((weak));
+extern "C" int CE_LockstepSharing(void) __attribute__((weak));
+extern "C" int CE_LockstepActive(void) __attribute__((weak));
+extern "C" int PortCeDemoModeActive(void) __attribute__((weak));
+
+bool PortCeSimulationAllowed()
+{
+#ifdef CE_VERSION
+	const char *force = getenv("BEA_PORT_CE_LAYER");
+	if (force && force[0] == '0' && force[1] == '\0')
+		return false;
+	static const char *const kSimFenceEnv[] = {
+		"BEA_PORT_CLOCK",
+		"BEA_PORT_TAPE",
+		"BEA_PORT_PROBES",
+		"BEA_PORT_RECORD",
+		"BEA_PORT_PILOT",
+		"BEA_PORT_AUTOPILOT",
+		"BEA_NET_HOST",
+		"BEA_NET_JOIN",
+		"BEA_LOCKSTEP_HOST",
+		"BEA_LOCKSTEP_JOIN"
+	};
+	for (size_t i = 0; i < sizeof(kSimFenceEnv) / sizeof(kSimFenceEnv[0]); ++i)
+	{
+		const char *v = getenv(kSimFenceEnv[i]);
+		if (v && *v)
+			return false;
+	}
+	if (PortRecording && PortRecording())
+		return false;
+	if ((CE_LockstepRequested && CE_LockstepRequested()) ||
+	    (CE_LockstepSharing && CE_LockstepSharing()) ||
+	    (CE_LockstepActive && CE_LockstepActive()))
+		return false;
+	if (PortCeDemoModeActive && PortCeDemoModeActive())
+		return false;
+	return true;
+#else
+	return false;
+#endif
+}
+
 // Developer chatter on the console (portlog.h): private builds always; public builds only with BEA_PORT_VERBOSE=1.
 bool PortDevLog()
 {
@@ -150,68 +194,6 @@ extern "C" int CE_OpenReportPage(void)
 	ce_user_dir(user, sizeof(user));
 	int opened = ce_open_report(CE_VERSION, getenv("BEA_CE_BUILD"), user, url, sizeof(url));
 	fprintf(stderr, PORT_LOG_PREFIX "report page %s: %s\n", opened ? "opened" : "not opened", url);
-	return opened;
-#else
-	return 0;
-#endif
-}
-
-// <user folder>/mods, made when it is not there yet; 1 and its path in dir when it is a folder afterwards, 0 when it cannot be made or something
-// that is not a folder is named mods (a file, or a link: a name that is taken is not success, and the mods loader does not follow a link).
-extern "C" int CE_MakeModsFolder(char *dir, size_t n)
-{
-	char user[4096];
-	ce_user_dir(user, sizeof(user));
-	snprintf(dir, n, "%s/mods", user);
-#ifdef _WIN32
-	const int made = CreateDirectoryA(dir, NULL) || GetLastError() == ERROR_ALREADY_EXISTS;
-	const DWORD attributes = made ? GetFileAttributesA(dir) : INVALID_FILE_ATTRIBUTES;
-	return attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY) && !ce_win_path_is_link_a(dir, attributes);
-#else
-	struct stat st;
-	return (mkdir(dir, 0700) == 0 || errno == EEXIST) && lstat(dir, &st) == 0 && S_ISDIR(st.st_mode);
-#endif
-}
-
-// The Mods page's "Open Mods Folder": makes <user folder>/mods when it is not there yet and asks the desktop to show it (a file: address, as the
-// report page is asked of the browser). Nothing else is created or written. Returns 1 when the desktop was asked to, 0 otherwise: where the CE
-// layer is off, where BEA_REPORT_NO_OPEN is set (tests: no window opens), or when the desktop could not be asked; -1 when there is no folder
-// and none can be made (something that is not a folder, or a link, is named mods, or the user folder cannot be written). Linux only in effect:
-// the Mods page is not offered on Windows, though the address is made right for it.
-extern "C" int CE_OpenModsFolder(void)
-{
-#ifdef CE_VERSION
-	if (!PortCeLayer())
-		return 0;
-	char dir[4200], url[3 * 4200 + 16];
-	if (!CE_MakeModsFolder(dir, sizeof(dir)))
-	{
-		fprintf(stderr, PORT_LOG_PREFIX "could not make the mods folder\n");
-		return -1;
-	}
-	size_t o = 0;
-#ifdef _WIN32
-	o += snprintf(url, sizeof(url), "file:///");
-#else
-	o += snprintf(url, sizeof(url), "file://");
-#endif
-	for (const unsigned char *c = (const unsigned char *)dir; *c && o + 4 < sizeof(url); c++)
-#ifdef _WIN32
-		if (*c == '\\')
-			url[o++] = '/';
-		else if (*c == ':' && o == 8 + 1)
-			url[o++] = ':';		// the drive's colon
-		else
-#endif
-		if ((*c >= 'A' && *c <= 'Z') || (*c >= 'a' && *c <= 'z') || (*c >= '0' && *c <= '9') || strchr("-_.~/", *c))
-			url[o++] = (char)*c;
-		else
-			o += snprintf(url + o, 4, "%%%02X", *c);
-	url[o] = 0;
-	const char *no = getenv("BEA_REPORT_NO_OPEN");
-	const int skip = no && *no && strcmp(no, "0");
-	const int opened = skip ? 0 : (SDL_OpenURL(url) ? 1 : 0);
-	fprintf(stderr, PORT_LOG_PREFIX "mods folder %s\n", opened ? "opened" : "not opened");
 	return opened;
 #else
 	return 0;
@@ -424,7 +406,7 @@ static int ce_ini_value_span(const char *t, size_t len, const char *key, int def
 }
 
 // A checked read for settings whose callers must distinguish a missing key from an unreadable file. Unlike the
-// legacy integer getter, it scans complete lines after unrelated embedded NULs, as the settings writer does.
+// legacy integer getter, it scans complete lines after unrelated embedded NULs.
 extern "C" int CE_TrySettingGet(const char *key, int def, int *out)
 {
 	if (!key || !*key || !out) return 0;
@@ -617,114 +599,43 @@ extern "C" int CE_SettingGetBool(const char *key, int def)
 	return value;
 }
 
-// The unfinished features, one ce.ini line each, all off unless the player sets the line to 1: the native map and mission editor
-// (map_editor), the native museum visit and the Goodies Gallery row (museum), Commander (commander: its CE Settings row, the M key,
-// the live view and orders) and playing a unit (play_unit; the older play_unit=tank counts as 1). The lines sit under [Experimental]
-// (PortCeExperimentalBlock). Each mode is read once, the first time anything asks (the CE menus ask as they are built, at the start),
-// and kept for the process: a later edit of ce.ini applies at the next start. A ce.ini that cannot be read whole answers no. The
-// callers that a recording, a replay or a probe run fences (Commander, play_unit) ask only after their own fence has passed, so those
-// runs never open ce.ini for it. Network play is not behind these lines: a default build does not contain it. A name that is not one
-// of the four answers no.
-extern "C" int CE_SettingIs(const char *key, const char *value);	// below
+// Whether ce.ini contains at least one line matching key (even if duplicated or malformed).
+// Returns 1 if present, 0 if absent (including missing ce.ini), or -1 if ce.ini could not be read cleanly.
+extern "C" int CE_SettingHasKey(const char *key)
+{
+	if (!key || !*key) return 0;
+	int ok = 0;
+	size_t len = 0;
+	char *text = ce_ini_read(&ok, &len);
+	if (!ok || !text) return -1;
+	size_t size = strlen(key);
+	int found = 0;
+	for (size_t at = 0; at < len;)
+	{
+		const char *line = text + at;
+		const char *nl = (const char *)memchr(line, '\n', len - at);
+		size_t n = nl ? (size_t)(nl - line) : len - at;
+		at += n + (nl ? 1 : 0);
+		size_t eq = 0;
+		if (ce_ini_match_key(line, n, key, size, &eq))
+		{
+			found = 1;
+			break;
+		}
+	}
+	free(text);
+	return found;
+}
 
-// Whether ce.ini is a text file the unfinished features may be turned on from: no NUL byte anywhere, and every line that starts a
-// section ("[" after any blanks) closes it with "]" (a final CR and blanks aside). A damaged or binary file turns none of them on, even
-// where a line in it reads "mode=1". A missing file is well formed (and turns nothing on); one that cannot be read whole is not.
-static bool ce_ini_well_formed_for_experimental()
+// Missing is normal for a new profile. Reject unreadable files, embedded NULs and broken section headers.
+bool PortCeSettingsWellFormed()
 {
 	int ok = 0;
 	size_t len = 0;
 	char *t = ce_ini_read(&ok, &len);
-	if (!t) return false;
-	bool good = ok != 0 && !memchr(t, 0, len);
-	for (size_t at = 0; good && at < len;)
-	{
-		const char *line = t + at;
-		const char *nl = (const char *)memchr(line, '\n', len - at);
-		size_t n = nl ? (size_t)(nl - line) : len - at;
-		at += n + (nl ? 1 : 0);
-		size_t first = 0;
-		while (first < n && (line[first] == ' ' || line[first] == '\t')) ++first;
-		if (first == n || line[first] != '[') continue;
-		while (n > first && (line[n - 1] == '\r' || line[n - 1] == ' ' || line[n - 1] == '\t')) --n;
-		if (n - first < 2 || line[n - 1] != ']') good = false;
-	}
+	const bool good = ok && t && ce_ini_well_formed(t, len);
 	free(t);
 	return good;
-}
-
-static const char *const kExperimentalKeys[4] = {"map_editor", "museum", "commander", "play_unit"};
-
-bool PortCeExperimental(const char *mode)
-{
-	static int on[4] = {-1, -1, -1, -1};
-	for (int i = 0; mode && i < 4; i++)
-	{
-		if (strcmp(mode, kExperimentalKeys[i]))
-			continue;
-		if (on[i] < 0)
-			on[i] = ce_ini_well_formed_for_experimental() && (CE_SettingGetBool(mode, 1) == 1 || (i == 3 && CE_SettingIs(mode, "tank"))) ? 1 : 0;
-		return on[i] == 1;
-	}
-	return false;
-}
-
-// This scenario is separate from enabling the strategic camera in regular missions.
-extern "C" bool PortCeFactoryExercise() {
-    static const bool enabled = []() {
-        if (!ce_ini_well_formed_for_experimental()) return false;
-        int ok=0; size_t n=0;
-        char* contents=ce_ini_read(&ok,&n);
-        if (!ok || !contents) { free(contents); return false; }
-        bool inside=false, seen=false, duplicate=false, yes=false;
-        char* at=contents;
-        const char* end=contents+n;
-        while (at < end) {
-            char* next=static_cast<char*>(memchr(at,'\n',size_t(end-at)));
-            char* stop=next ? next : contents+n;
-            char* raw=at;
-            while (at<stop && (*at==' ' || *at=='\t')) ++at;
-            while (stop>at && (stop[-1]==' ' || stop[-1]=='\t' || stop[-1]=='\r')) --stop;
-            if (raw<stop && *raw=='[') inside=ce_ini_is_header(raw,size_t(stop-raw),CE_INI_EXPERIMENTAL_HEADER)!=0;
-            else if (at<stop && *at=='[') inside=false;
-            else if (inside && size_t(stop-at)>=16 && memcmp(at,"factory_exercise",16)==0) {
-                char* value=at+16;
-                while (value<stop && (*value==' ' || *value=='\t')) ++value;
-                if (value<stop && *value=='=') {
-                    if (seen) duplicate=true;
-                    seen=true; ++value;
-                    while (value<stop && (*value==' ' || *value=='\t')) ++value;
-                    yes=stop-value==1 && *value=='1';
-                }
-            }
-            if (!next) break;
-            at=next+1;
-        }
-        free(contents);
-        return seen && !duplicate && yes;
-    }();
-    return enabled;
-}
-
-
-// Adds the [Experimental] block to ce.ini when the file has none: the header, one note line and a line "mode=1" for each mode that
-// has no line in the file yet (a value the player set, such as commander=0, stays where it is and is not repeated). It
-// changes no other line and is written once: a file that has the header is left as it is. Called once, as the first CE main menu is
-// built, so a replay, a recording and a probe run (no CE layer) never touch ce.ini for it.
-void PortCeExperimentalBlock()
-{
-	static bool done;
-	if (done)
-		return;
-	done = true;
-	char path[4200];
-	ce_ini_path(path, sizeof(path));
-	if (!ce_ini_add_section_default_ex(path, CE_INI_EXPERIMENTAL_HEADER,
-							"; CE features, enabled by default. Some are still in progress; set a line to 0 or toggle in Experimental Features to turn one off.\n",
-							kExperimentalKeys, 4, "1", NULL))
-		fprintf(stderr, PORT_LOG_PREFIX "could not add the [Experimental] lines to ce.ini; it is unchanged\n");
-	else
-		ce_ini_cache_invalidate();
 }
 
 // Whether ce.ini sets key to exactly value (ASCII letters compared ignoring case, surrounding blanks and a final CR
@@ -1033,9 +944,6 @@ extern "C" int CE_CheatSet(int n, int on)
 #ifdef CE_VERSION
 	if (n < 0 || n >= 6 || !PortCeLayer())
 		return 0;
-#ifndef CE_NETWORK_OFF
-	if (!CE_CompatibilityRuntimeMutation(NULL, 0)) return 0;	// no cheat changes during a network session (compatibility.h)
-#endif
 	if (n == kMaladimCheat && sMaladimNeedsRestart) return 0;
 	if (!ce_cheats_init(true)) return 0;
 	if (n == kMaladimCheat && sMaladimNeedsRestart) return 0;
@@ -1049,26 +957,6 @@ extern "C" int CE_CheatSet(int n, int on)
 #endif
 }
 
-#ifndef CE_NETWORK_OFF
-// No settings read or lazy layer initialization here. Unknown cache entries leave the output untouched.
-extern "C" int CE_CheatCachedStatus(unsigned *mask)
-{
-	if (!mask) return 0;
-#ifdef CE_VERSION
-	unsigned value = 0;
-	for (unsigned i = 0; i < 6; ++i)
-	{
-		if (sCheats[i] < 0 || sCheats[i] > 1) return 0;
-		value |= unsigned(sCheats[i]) << i;
-	}
-	*mask = value;
-#else
-	*mask = 0;
-#endif
-	return 1;
-}
-
-#endif
 // The per-user folder for an in-game message, in characters the game's font has (shown(c) is CDXBitmapFont::CanDisplay;
 // bytes above 0x7f count as missing, since the message turns bytes into Latin-1 characters). The font has no "~", "\\",
 // "_", "$", "@", "[", "]", "^", "{", "|" or "}" (src/Font.cpp, FONT_UNMAPPED_CHARACTERS): the full path, with "/" for
@@ -1123,12 +1011,16 @@ extern "C" int CE_UserDirForDialog(char *out, int n, int (*shown)(int))
 		snprintf(out, (size_t)n, "the Onslaught CE folder in your AppData Roaming folder (to open it, type %%APPDATA%% "
 				 "into File Explorer's address bar)");
 #else
-	else if (const char *xdg = getenv("XDG_DATA_HOME"); xdg && *xdg)
-		snprintf(out, (size_t)n, "the onslaught-ce folder in your data folder (the folder your XDG data home setting "
-				 "names)");
 	else
-		snprintf(out, (size_t)n, "the onslaught-ce folder in .local/share in your home folder (.local is a hidden folder: in "
-				 "your file manager, press Ctrl+H to show it)");
+	{
+		const char *xdg = getenv("XDG_DATA_HOME");
+		if (xdg && *xdg)
+			snprintf(out, (size_t)n, "the onslaught-ce folder in your data folder (the folder your XDG data home setting "
+					 "names)");
+		else
+			snprintf(out, (size_t)n, "the onslaught-ce folder in .local/share in your home folder (.local is a hidden folder: in "
+					 "your file manager, press Ctrl+H to show it)");
+	}
 #endif
 	return 0;
 }

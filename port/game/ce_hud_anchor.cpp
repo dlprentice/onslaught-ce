@@ -9,16 +9,6 @@
 #include "DXEngine.h"
 #include "hud_scale.h"
 extern bool PortCeLayer();
-extern bool PortCeOneScreenMatch() __attribute__((weak));
-extern bool CeCmdMatch() __attribute__((weak));
-extern bool CeCmdMapOn() __attribute__((weak));
-extern "C" int PortCeSoloSkirmishActive(void) __attribute__((weak));
-#ifndef CE_NETWORK_OFF
-extern "C" int CE_LockstepRequested(void);
-extern "C" int CE_LockstepActive(void) __attribute__((weak));
-extern "C" int CE_WorldActive(void) __attribute__((weak));
-extern "C" int PortCeOnlineMatchActive(void) __attribute__((weak));
-#endif
 
 namespace {
 struct CeGameSplitAccess : CGame {
@@ -28,28 +18,13 @@ struct CeGameSplitAccess : CGame {
 
 bool CeSingleViewportMultiplayer()
 {
-	if (CeGameSplitAccess::FullscreenMultiplayer())
-		return true;
-	if (PortCeOneScreenMatch && PortCeOneScreenMatch())
-		return true;
-	if (PortCeSoloSkirmishActive && PortCeSoloSkirmishActive() != 0)
-		return true;
-	if (CeCmdMatch && CeCmdMatch() && (!CeCmdMapOn || CeCmdMapOn()))
-		return true;
-#ifndef CE_NETWORK_OFF
-	if (CE_LockstepRequested() != 0 ||
-	    (CE_LockstepActive && CE_LockstepActive() != 0) ||
-	    (CE_WorldActive && CE_WorldActive() != 0) ||
-	    (PortCeOnlineMatchActive && PortCeOnlineMatchActive() != 0))
-		return true;
-#endif
-	return false;
+	return CeGameSplitAccess::FullscreenMultiplayer();
 }
 }
 
 // Whether this multiplayer session is actually rendering a split-screen layout (more than one viewpoint).
-// Single-viewport multiplayer modes (Solo vs AI Skirmish, Commander Match, Online MP, cg_fullscreenmultiplayer)
-// render one full-screen viewport, so HUD layout, HUD anchoring and target indicators follow the 1P layout.
+// Single-viewport multiplayer (cg_fullscreenmultiplayer) renders one full-screen viewport, so HUD layout,
+// HUD anchoring and target indicators follow the 1P layout.
 // Checking single-viewport sources directly also handles level-load calls (ENGINE.BuildLevelSpecifics) before
 // the first CGame::Render() sets ENGINE.GetNumViewpoints().
 // When the CE layer is off (replays, recordings, faithful mode), this returns GAME.IsMultiplayer() unchanged.
@@ -80,17 +55,8 @@ int PortCeCameraSplitAspect()
 }
 
 // Whether the HUD about to be drawn is pinned to the corners: the HUD scale's gate with ce.ini's hud_anchor, for a single
-#ifdef CE_NETWORK_OFF
 // viewpoint and not split-screen multiplayer, matching the HUD scale's scopes (patches 0089, 0235, 0387).
-#else
-// viewpoint and not split-screen multiplayer (a network co-op game draws one player's view whatever the engine's count of viewpoints),
-// matching the HUD scale's scopes (patches 0089, 0157, 0235, 0387).
-#endif
 int PortHudAnchored()
 {
-#ifdef CE_NETWORK_OFF
 	return CeHudAnchorEnabled() && !PortCeIsSplitScreen() && ENGINE.GetNumViewpoints() == 1;
-#else
-	return CeHudAnchorEnabled() && (CE_LockstepRequested() || (!PortCeIsSplitScreen() && ENGINE.GetNumViewpoints() == 1));
-#endif
 }

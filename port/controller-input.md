@@ -1,10 +1,10 @@
 # Controller input in the native port
 
-Status: CE gamepad and flight-stick support was released in 0.1.9. The adjustable CE keyboard actions and Dodge Button
-below describe a development build; they are not a claim about a published release. Physical-controller acceptance remains open.
-Last updated: 2026-11-13
-Summary: how the native port finds controllers, the default gamepad and flight-stick inputs, adjustable keyboard actions,
-the Dodge Button, where they are switched off, and what has and has not been checked.
+Status: CE gamepad and flight-stick support, the Dodge Button (ground dodge + Air Jet Roll & Backflip), and the
+adjustable Dodge modifier are part of Onslaught CE v0.2.0 Lean LTS. Physical-controller acceptance remains open.
+Last updated: 2026-12-17
+Summary: how the native port finds controllers, the default gamepad and flight-stick inputs, the adjustable Dodge
+modifier, the Dodge Button & Air Jet Roll / Backflip, where they are switched off, and what has and has not been checked.
 
 ## Devices
 
@@ -67,30 +67,21 @@ controller being connected or removed. If a description will not fit, the cue us
 languages and the faithful, tape and network paths keep their existing behaviour. These changes have focused tests; a
 player-facing tutorial run and a physical controller check remain open.
 
-## Adjustable keyboard actions (development build)
+## Adjustable keyboard binding
 
-Open **Options → Controls** and select a keyboard action to change these CE bindings:
+Open **Options → Controls** and select **Dodge modifier** to change the CE Dodge key:
 
 | Action | Default key | What it does |
 | --- | --- | --- |
-| **Dodge modifier** | Left Ctrl | Hold with a movement direction to use the Dodge Button. |
-| **Take Unit** | E | Take an eligible friendly unit in your sights. |
-| **Commander** | M | Open or leave the Commander view. |
+| **Dodge modifier** | Left Ctrl | Hold with a movement direction for ground dodge (Walker) or barrel roll / 180-degree backflip (Jet). |
 
-Select a row, press Enter and then press an unused keyboard key. Escape cancels and keeps the previous binding. The
-controls screen refuses keys already used by an original control, the console or another enabled CE action; it does not
-silently replace the old binding. It also refuses assigning an original control to a key already owned by an enabled CE
-action. You can assign Take Unit or Commander before enabling its feature; it does not reserve its key while that feature
-is off in CE Settings. If an older setting later conflicts with an original control when a feature is enabled, the
-original control keeps its key and the CE shortcut is unavailable until the conflict is resolved in Controls.
+Select the row, press Enter and then press an unused keyboard key. Escape cancels and keeps the previous binding. The
+controls screen refuses keys already used by an original control or the console; it does not silently replace the old
+binding. It also refuses assigning an original control to the key currently owned by **Dodge modifier** while Dodge
+Button is enabled. If an older setting later conflicts with an original control, the original control keeps its key and
+the Dodge modifier stays unavailable until the conflict is resolved in Controls.
 
-**Take Unit** requires **Play as a Unit** in CE Settings. While controlling a unit, use your bound **Morph** action
-(Space by default) to return to the Battle Engine; pressing Take Unit instead tries to take another eligible target.
-**Commander** requires **Commander Map** in CE Settings and an eligible mission. Press its key again, or Escape, to
-close the view. Both features can be enabled together: close Commander before taking a unit, and return to the Battle
-Engine before opening Commander.
-
-## The Dodge Button (development build)
+## The Dodge Button, Air Jet Roll & Backflip
 
 The original walker's ground dodge uses two full movement inputs in opposite directions on the same axis: first away from
 the desired direction, then toward it, with the second between half and the whole of `g_dash_time` (0.2 s, so 0.1 to
@@ -98,12 +89,19 @@ the desired direction, then toward it, with the second between half and the whol
 is not the gesture. The first push counts only when the previous value on that axis was not already full in that direction,
 so it must register as a fresh push. This original gesture remains available with or without the Dodge Button.
 
-**To dodge:** with the walker on the ground, hold the **Dodge modifier** (default **Left Ctrl**) and press one movement
-input: **W** forward, **S** back, **A** left or **D** right on the default keyboard layout. Use your own movement bindings
-if you changed them. On a gamepad, hold **B** (the right face button on an Xbox-layout pad) and push the left stick
-fully in one of those four directions. The movement input or the modifier can come first. A diagonal or simultaneous
-opposite directions do not start a new dodge, and adding a second direction to a chosen one does not start another.
-Change the modifier in **Options → Controls** as described above.
+**Ground dodge (Walker mode):** with the walker on the ground, hold the **Dodge modifier** (default **Left Ctrl**) and
+press one movement input: **W** forward, **S** back, **A** left or **D** right on the default keyboard layout. Use your
+own movement bindings if you changed them. On a gamepad, hold **B** (the right face button on an Xbox-layout pad) and
+push the left stick fully in one of those four directions. The movement input or the modifier can come first. In Walker
+mode a diagonal or simultaneous opposite directions do not start a new dodge, and adding a second direction to a chosen
+one does not start another. Change the modifier in **Options → Controls** as described above.
+
+**Air Jet Roll & Backflip (Jet mode):** while airborne in Jet mode, hold the **Dodge modifier** (default **Left Ctrl**,
+or **B** on a gamepad) and press **Left** or **Right** to perform an evasive barrel roll (holding Forward together with
+Left or Right is accepted while flying), or press **Back** (**S** / stick back) to perform a 180-degree Immelmann
+backflip. Forward alone does not trigger a maneuver in Jet mode. Both ground dodge and air jet maneuvers are controlled
+together by the **Dodge Button** setting (`dodge_button` in `ce.ini`, on by default) and run through
+[`game/ce_dodge_assist.cpp`](game/ce_dodge_assist.cpp) and [`game/ce_dodge_assist_rules.h`](game/ce_dodge_assist_rules.h).
 
 [`game/ce_dodge_assist.cpp`](game/ce_dodge_assist.cpp) and its [rules](game/ce_dodge_assist_rules.h) send the two
 pushes on the chosen movement axis: first away from the chosen direction, then toward it. The second push is 0.55 to
@@ -122,11 +120,10 @@ not one; the original opposite-direction gesture works as before.
 
 It is on by default in ordinary CE play: CE Settings, Dodge Button (`dodge_button` in `ce.ini`, 1 or absent on, 0 off; read when
 a level is entered, so a change applies from the next level). It adds an input and takes none away: without a press of the
-button what reaches the player is, update for update, what the controller sent before. It is off, and the controller update is
-the original's, in a recording or replay, under probes or the virtual clock, for a test pilot, in a demo or attract loop, and in
-network play and its boot: the lockstep samples this peer's controls as semantic actions and applies them at the same tick on
-both peers, and nothing here has been run on two peers to show that the assisted sequence would be the same on both, so
-it stays off there. Tutorial level 100's dodge cue names the Dodge Button first when it is on and usable.
+button what reaches the player is, update for update, what the controller sent before. It stays enabled in ordinary CE
+recordings (`--record`, which sets `BEA_PORT_RECORD_CE=1`), and is off — leaving the controller update identical to the
+original — in faithful recordings (`--record-faithful`), faithful replays, probes or virtual-clock runs without
+`BEA_PORT_RECORD_CE=1`, test pilots, and demo or attract loops. Tutorial level 100's dodge cue names the Dodge Button first when it is on and usable.
 
 ## Where it is off
 
@@ -140,52 +137,26 @@ without recording or replay does not apply the recording and replay fence above.
 multiplayer maps, and the CE bonus local co-op maps: Building Defence, levels 856 and 858; see
 [the public README](../README.md), Bonus Levels) the defaults apply to each player's own pad: pad 0 is player 1's
 and pad 1 player 2's, the same pad that rumble uses for that player (slot 1 and slot 2 below); with one pad connected only player 1 has one and player 2's
-bindings are unchanged. A pad's Start opens the pause menu and its D-pad and A work it (shown with either pad). Network
-co-op samples the local peer's own pad the same way. Hotplug, flight-stick detection and the trigger buttons work in
-multiplayer as well. There is no per-device profile.
+bindings are unchanged. A pad's Start opens the pause menu and its D-pad and A work it (shown with either pad). Hotplug,
+flight-stick detection and the trigger buttons work in local split screen as well. There is no per-device profile.
 When enabled in eligible CE play, rumble (patch 0105, `game/ce_rumble.cpp`) goes to the controller slot numbered for the player
 (slot 1 for player 1, slot 2 for player 2), not to whichever controller custom bindings name. Rumble is off during
-recording, replay, demo and network modes. CE sends rumble only to gamepads; a flight stick does not rumble.
+recording, replay and demo modes. CE sends rumble only to gamepads; a flight stick does not rumble.
 
 ## Checks
 
 For ordinary CE play, fractional relative mouse deltas accumulate until they make a whole count. The first interval
 after a focus transition is discarded because SDL can combine old and new motion in that poll. This is covered by
-source-coupled fakes; physical mouse and compositor behavior remain untested.
+maintainer-only regression suites in the working source (not exported to the public tree; see [port/README.md](README.md));
+physical mouse and compositor behavior remain untested.
 
-`port/tools/input_lifetime_tests.py` checks the adapter and the extracted game input callers with SDL virtual gamepads:
-axis changes, trigger edges, unplug, and the replay and recording fences. A two-player hotplug case checks that one
-pad's disconnect does not discard the other pad's quick tap, and that a replacement arriving held does not invent a
-press. It opens no game window. SDL initialization may still discover host joystick devices; the test does not isolate
-`/sys` or `/run` itself. These virtual-device checks do not establish physical-controller or native Windows behavior.
+In the maintainers' working source, dedicated host and SDL virtual-gamepad test suites cover:
+- adapter axis changes, trigger edges, two-player hotplug isolation, and replay/recording fences;
+- ground dodge assist across all four directions, held chords, Walker diagonals, and split-screen independence;
+- Air Jet Roll & Backflip (barrel rolls with forward+side accepted, 180-degree backflip, cooldowns, and replay fences);
+- the adjustable Dodge modifier row in Controls, conflict refusal, and cancellation.
 
-`port/tools/ce_dodge_assist_tests.py` checks all four directions, a held chord and a diagonal alongside the game's
-movement mapping. It opens no game window and uses no physical device.
-
-[`tools/ce_dodge_binding_tests.py`](tools/ce_dodge_binding_tests.py) checks the keyboard binding and Controls rows with
-authored inputs, including conflicts and cancellation. Automated solo Linux play on earlier development builds exercised
-all four Dodge Button directions and, separately, remapped Take Unit and Commander keys. Those runs did not exercise
-the combined development build's two remapped actions, a physical controller or native Windows gameplay.
-
-Offscreen runs of the Linux build on level 100 (authored key events and `BEA_PORT_FAKE_PAD`, the frames read) showed the keyboard
-and the gamepad each making six dodges, left and right, with one session-log line apiece (`dodge button: dodge right, 151 ms
-between the two pushes`), no dodge with `dodge_button=0`, and, of seven different spacings typed by hand through the same events, one landing (three
-of the ten attempts of that run were mislabelled and ran at about 25 Presents, so they are not counted as separate spacings); a
-review's read-only trace saw hand-entered opposite-direction pairs of two and three updates land. The figures are in `port/PARITY.md`, The Dodge Button (a file of the maintainers' working source, not in this tree). Authored events and a virtual gamepad are not a hand on a keyboard or a
-physical pad.
-
-Run this check on the exact candidate tree. Use an isolated private HOME and XDG
-directories with the runtime directory set to mode 0700, disable network access, unset `DISPLAY`,
-`WAYLAND_DISPLAY` and `DBUS_SESSION_BUS_ADDRESS`, and set `SDL_VIDEODRIVER=dummy`,
-`SDL_AUDIO_DRIVER=dummy`, `BEA_REPORT_NO_OPEN=1` and `BROWSER=/bin/true`. Capture the command’s
-stdout and stderr privately and check its exit status.
-
-```sh
-python3 port/tools/input_lifetime_tests.py
-```
-
-This synthetic check does not establish pause-menu, flight, physical-device or native Windows
-behavior.
+These synthetic checks do not establish pause-menu, physical-device or native Windows behavior.
 
 The test switch `BEA_PORT_FAKE_PAD` attaches an SDL virtual gamepad (or, with `BEA_PORT_FAKE_PAD_KIND=stick`, a
 flight stick) and drives it by Present count, including `attach` and `detach` (`BEA_PORT_FAKE_PAD_LATE=1` starts

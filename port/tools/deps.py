@@ -776,6 +776,8 @@ def build_linux(rows, cmake, meson):
     build_sdl(rows["SDL3"], "linux", sdl_cm, cmake, sdl_env)
     for name, opts in XIPH:
         cmake_project(cm, cmake, name, unpack(rows[name], SRC), opts, env)
+    # Note: enet remains in the prefix recipe to preserve the shared canonical SDL3 receipt hashes
+    # (lock_sha256 + recipe_sha256); Onslaught CE v0.2.0 Lean LTS never links ENet (enforced by build_tests.py and package.py).
     cmake_project(cm, cmake, "enet", unpack(rows["enet"], SRC), ["-DBUILD_SHARED_LIBS=OFF"], env)
     print(f"deps: Linux i686 installed into {PREFIX}; dxvk-native in {DATA / 'dxvk-native'}")
 

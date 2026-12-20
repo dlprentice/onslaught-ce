@@ -37,11 +37,6 @@ static int sCeMouseRestId = -1;
 
 float CController::mLastTimeAnythingPressed = 0.f;
 bool CController::mNonInteractiveSection = false;
-#ifndef BEA_SEALED /* ce: 0375 */
-#ifdef CE_VERSION
-extern "C" int PortCeSoloSkirmishActive(void) __attribute__((weak));
-#endif
-#endif /* ce */
 
 #define ANALOGUE_DEAD_ZONE 0.15f		// retail: one dead zone for every axis (Stuart's Xbox used 0.36)
 #define ANALOGUE_DEAD_ZONE_SCALE ((float)(1.0 / (1.0 - 0.15)))	// retail's constant is 1/0.85 rounded once
@@ -386,12 +381,6 @@ void CController::Flush()	// FUNCTION: 0x0042d9d0
 
 
 	// get platform specific child to fill in virtual buttons
-#ifndef BEA_SEALED /* ce: 0375 */
-#ifdef CE_VERSION
-	if (GAME.IsMultiplayer() && (this == GAME.GetController(1)) && PortCeSoloSkirmishActive && PortCeSoloSkirmishActive())
-		return;
-#endif
-#endif /* ce */
 	DoMappings() ;
 }
 
@@ -713,17 +702,7 @@ void CController::DoMappings()	// FUNCTION: 0x0042db40
 						if (sMouse)
 						{
 							if (val == 0.0f) sSendingMouseRest = true;
-#ifndef BEA_SEALED /* ce: 0148 */
-#ifndef CE_NETWORK_OFF
-							CE_WorldMouseAxis(1);
-#endif
-#endif /* ce */
 							SendButtonAction(mapping->mId, val) ;
-#ifndef BEA_SEALED /* ce: 0148 */
-#ifndef CE_NETWORK_OFF
-							CE_WorldMouseAxis(0);
-#endif
-#endif /* ce */
 							sSendingMouseRest = false;
 #ifndef BEA_SEALED /* ce: 0106 */
 #if defined(CE_VERSION)
@@ -778,15 +757,7 @@ void CController::DoMappings()	// FUNCTION: 0x0042db40
 				UnsetButton(mapping->mId);
 			}
 
-#ifndef BEA_SEALED /* ce: 0375 */
-#ifdef CE_VERSION
-			if ((GAME.IsMultiplayer() && !(PortCeSoloControlsActive && PortCeSoloControlsActive())) || input_num != 0)
-#else
 			if (GAME.IsMultiplayer() || input_num != 0)
-#endif
-#else
-			if (GAME.IsMultiplayer() || input_num != 0)
-#endif /* ce */
 				break;
 			input_num = 1;
 		}
@@ -915,11 +886,6 @@ float CController::GetMappedInputValue(int pad_number, int button)	// FUNCTION: 
 
 //******************************************************************************************
 
-#ifndef BEA_SEALED /* ce: 0369 */
-#ifdef CE_VERSION
-extern "C" int PortCeSoloSkirmishActive(void) __attribute__((weak));
-#endif
-#endif /* ce */
 IController *CController::GetToControl()	// FUNCTION: 0x0042e4b0
 {
 	return  mToControlStack.First()->ToRead();
@@ -933,11 +899,6 @@ void	CController::SendButtonAction(int button, float ana_val)	// FUNCTION: 0x004
 #if defined(CE_VERSION)
 	if (!sCeDodgeSending && PortCeDodgeAssistFilter(this, mPadNumber, button, ana_val))
 		return;		// CE (patch 0220): the Dodge Button's double tap stands in for the player's strafe actions while it runs
-#endif
-#endif /* ce */
-#ifndef BEA_SEALED /* ce: 0065 */
-#ifndef CE_NETWORK_OFF
-	if (CE_WorldCaptureAction(this,button,ana_val)) return;
 #endif
 #endif /* ce */
 
@@ -970,7 +931,6 @@ void	CController::SendButtonAction(int button, float ana_val)	// FUNCTION: 0x004
 	{
 #ifndef BEA_SEALED /* ce: 0369 */
 #ifdef CE_VERSION
-		const bool ceSoloSkirmish = GAME.IsMultiplayer() && PortCeSoloSkirmishActive && PortCeSoloSkirmishActive();
 		bool ceAnyDisconnected = false;
 		bool ceToReconnect = false;
 		int ceSlots = GAME.GetNPlayers();
@@ -978,8 +938,6 @@ void	CController::SendButtonAction(int button, float ana_val)	// FUNCTION: 0x004
 		if (ceSlots > MAX_PLAYERS) ceSlots = MAX_PLAYERS;
 		for (int ceIdx = 0; ceIdx < ceSlots; ceIdx++)
 		{
-			if (ceSoloSkirmish && ceIdx == 1)
-				continue;
 			if (RECONNECT_INTERFACE[ceIdx].GetState() != CReconnectInterface::OK)
 				ceAnyDisconnected = true;
 			if (to_send == &RECONNECT_INTERFACE[ceIdx])

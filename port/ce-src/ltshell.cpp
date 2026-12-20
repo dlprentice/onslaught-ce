@@ -1,18 +1,3 @@
-#ifndef BEA_SEALED /* ce: 0206 */
-#ifdef CE_VERSION
-#include "ce_editor.h"
-#endif
-#endif /* ce */
-#ifndef BEA_SEALED /* ce: 0082 */
-#ifndef CE_NETWORK_OFF
-#include "ce_network_boot.h"
-#endif
-#endif /* ce */
-#ifndef BEA_SEALED /* ce: 0067 */
-#ifndef CE_NETWORK_OFF
-#include "ce_network_session.h"
-#endif
-#endif /* ce */
 #ifndef BEA_SEALED /* ce: 0061 */
 #include "../platform/common/portlog.h"
 #endif /* ce */
@@ -272,15 +257,7 @@ LONG __stdcall ExceptionHandler(EXCEPTION_POINTERS *info)	// FUNCTION: 0x0051204
 {
 	SetUnhandledExceptionFilter(NULL); // We don't want re-entrant exception handling!
 
-#ifndef BEA_SEALED /* ce: 0082 */
-#ifdef CE_NETWORK_OFF
 	FILE *fout=fopen("OnslaughtException.txt","wt");
-#else
-	FILE *fout=CE_BootOpenLocal(CE_BOOT_EXCEPTION_LOG, "OnslaughtException.txt", "wt");
-#endif
-#else
-	FILE *fout=fopen("OnslaughtException.txt","wt");
-#endif /* ce */
 #if 0	// the retail build compiles none of the dump (00512040: the fopen, then return)
 
 	char buffer[4096];
@@ -577,13 +554,6 @@ LONG __stdcall ExceptionHandler(EXCEPTION_POINTERS *info)	// FUNCTION: 0x0051204
 //-----------------------------------------------------------------------------
 #ifndef EDITORBUILD
 //-----------------------------------------------------------------------------
-#ifndef BEA_SEALED /* ce: 0144 */
-#ifndef CE_NETWORK_OFF
-// Set once the memory manager exists. A refused network start returns from WinMain between atexit(ExitCode) and
-// MEM_MANAGER.Init, and Windows then runs ExitCode over heaps that were never given memory.
-static bool sMemoryManagerReady;
-#endif
-#endif /* ce */
 #ifndef BEA_SEALED /* ce: 0302 */
 #include "ce_hooks.h"	// Port: the CE hook points (port/game/ce_hooks.h)
 #endif /* ce */
@@ -597,12 +567,6 @@ void ExitCode()	// FUNCTION: 0x00512070
 	if (sStartupFilterKeys.cbSize)
 		SystemParametersInfo(SPI_SETFILTERKEYS, 0, &sStartupFilterKeys, 0);
 
-#ifndef BEA_SEALED /* ce: 0144 */
-#ifndef CE_NETWORK_OFF
-	if (!sMemoryManagerReady)
-		return;
-#endif
-#endif /* ce */
 	TRACE("cleaning up last minute stuff that needs memory manager");
 #ifndef BEA_SEALED /* ce: 0302 */
 	ce_hook_exit(CE_EXIT_ATEXIT);	// CE hook point (port/game/ce_hooks.h): every exit(), heaps still up
@@ -701,22 +665,12 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
 
 	// JCL - process command line
 	CLIPARAMS.GetParams(lpCmdLine);
-#ifndef BEA_SEALED /* ce: 0082 */
-#ifndef CE_NETWORK_OFF
-	if (!CE_BootStart()) return 1;
-#endif
-#endif /* ce */
 
 	LOG.AddMessage("Init game with %d bytes", PLATFORM.GetMemorySize()) ;
 	
 #ifndef VANILLA_MEMORYMANAGER
 	MEM_MANAGER.Init(PLATFORM.GetMemorySize());
 #endif	
-#ifndef BEA_SEALED /* ce: 0144 */
-#ifndef CE_NETWORK_OFF
-	sMemoryManagerReady = true;
-#endif
-#endif /* ce */
 
 	LT.mhInstance=hInstance;
 #ifndef BEA_SEALED /* ce: 0301 */
@@ -724,12 +678,8 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
 #endif /* ce */
 
 	// the saved options (a career-shaped file: Load applies its key bindings and options, then the career is wiped)
-#ifndef BEA_SEALED /* ce: 0082 0204 */
-#ifdef CE_NETWORK_OFF
+#ifndef BEA_SEALED /* ce: 0204 */
 	FILE	*file = fopen(DEFAULT_OPTIONS_NAME, "rb");
-#else
-	FILE	*file = CE_BootOpenLocal(CE_BOOT_OPTIONS, DEFAULT_OPTIONS_NAME, "rb");
-#endif
 #if defined(CE_VERSION) && defined(BEA_PUBLIC_GRAPHICS_HOST)
 	PortCeGraphicsOptionsOpened(file != NULL, errno);
 #endif
@@ -766,11 +716,6 @@ void con_whatami(char *cmd)	// FUNCTION: 0x00512460
 {
 	LT.ShowGFXCardInfo();
 }
-#ifndef BEA_SEALED /* ce: 0381 */
-#ifdef CE_VERSION
-extern "C" void CeWorldProviderCancelAll(void);
-#endif
-#endif /* ce */
 //-----------------------------------------------------------------------------
 int PCLTShell::MainLoop()
 {
@@ -788,11 +733,6 @@ int PCLTShell::MainLoop()
 		//if(mJoypads!=0) // We can't do this because it causes the modelviewer to exit!
 			SYSTEM.Run();
 
-#ifndef BEA_SEALED /* ce: 0381 */
-#ifdef CE_VERSION
-		CeWorldProviderCancelAll();	// strictly BEFORE SYSTEM.Shutdown() and Cleanup3DEnvironment()
-#endif
-#endif /* ce */
 		SYSTEM.Shutdown();
 		Cleanup3DEnvironment();
 	}
@@ -818,24 +758,12 @@ int PCLTShell::MainLoop()
 //	if ( _CrtDumpMemoryLeaks() )
 //		::MessageBox( NULL , "Memory leaks detected on exit!\nCheck debugging traces for details." ,
 //						  "Onslaught" , MB_ICONEXCLAMATION|MB_OK );
-#ifndef BEA_SEALED /* ce: 0140 */
-#ifdef CE_NETWORK_OFF
 
-#else
-	int PortLobbyShellExit(int code, int native_quit);	// Port (patch 0110): port/platform/common/ce_netlobby.cpp
-#endif
-#else
-
-#endif /* ce */
 #ifndef BEA_SEALED /* ce: 0061 */
 	PortSessionSummary();
 #endif /* ce */
-#ifndef BEA_SEALED /* ce: 0076 0140 0262 */
-#ifdef CE_NETWORK_OFF
+#ifndef BEA_SEALED /* ce: 0262 */
 	return (mMsg.message == WM_QUIT ? LT.MsgInfo() : 0);
-#else
-	return PortLobbyShellExit(CE_SessionExitCode((mMsg.message == WM_QUIT ? LT.MsgInfo() : 0), LT.WantsToQuit()), LT.WantsToQuit());
-#endif
 #else
 	return LT.MsgInfo();
 #endif /* ce */
@@ -897,36 +825,14 @@ BOOL PCLTShell::HandlingSystemStuff(bool first)	// FUNCTION: 0x00512490
 #endif
 #endif /* ce */
     BOOL bGotMsg;
-#ifndef BEA_SEALED /* ce: 0067 */
-#ifndef CE_NETWORK_OFF
-    int session_device_state = 0; // unknown until this iteration actually tests the device
-#endif
-#endif /* ce */
 	BOOL cant_proc=TRUE;
     // Use PeekMessage() if the app is active, so we can use idle time to
     // render the scene. Else, use GetMessage() to avoid eating CPU time.
-#ifndef BEA_SEALED /* ce: 0067 */
-#ifdef CE_NETWORK_OFF
     if( m_bActive )
-#else
-    if( m_bActive || CE_SessionActive() )
-#endif
-#else
-    if( m_bActive )
-#endif /* ce */
         bGotMsg = PeekMessage( &mMsg, NULL, 0U, 0U, PM_REMOVE );
     else
         bGotMsg = GetMessage( &mMsg, NULL, 0U, 0U );
 
-#ifndef BEA_SEALED /* ce: 0067 0085 */
-#ifndef CE_NETWORK_OFF
-    if (bGotMsg && CE_SessionActive() && mMsg.message == WM_QUIT)
-    {
-        CE_SessionGameSetQuit(QT_QUIT_TO_SYSTEM);
-        return PORT_STEP_RESULT(FALSE);
-    }
-#endif
-#endif /* ce */
     if( bGotMsg )
     {
         // Translate and dispatch the message
@@ -953,12 +859,7 @@ BOOL PCLTShell::HandlingSystemStuff(bool first)	// FUNCTION: 0x00512490
 	if (!bGotMsg && mMsg.message != WM_QUIT && m_bActive && DeviceRecoveryPending())
 	{
 		HRESULT recovery = RecoverLostDevice();
-#ifndef CE_NETWORK_OFF
-		session_device_state = SUCCEEDED(recovery) ? 1 : 2;
-		if (recovery == D3DERR_DEVICELOST && !CE_SessionActive()) Sleep(10);
-#else
 		if (recovery == D3DERR_DEVICELOST) Sleep(10);
-#endif
 		if (FAILED(recovery) && recovery != D3DERR_DEVICELOST)
 			SendMessage(LT.GetHWnd(), WM_CLOSE, 0, 0);
 		cant_proc = TRUE;
@@ -970,19 +871,9 @@ BOOL PCLTShell::HandlingSystemStuff(bool first)	// FUNCTION: 0x00512490
 	{
 
 		HRESULT hr;
-#ifndef BEA_SEALED /* ce: 0067 */
-#ifndef CE_NETWORK_OFF
-        session_device_state = 1;
-#endif
-#endif /* ce */
 		// Test the cooperative level to see if it's okay to render
 		if( FAILED( hr = m_pd3dDevice->TestCooperativeLevel() ) )
 		{
-#ifndef BEA_SEALED /* ce: 0067 */
-#ifndef CE_NETWORK_OFF
-            session_device_state = 2;
-#endif
-#endif /* ce */
 			// If the device was lost, do not render until we get it back
 			if( D3DERR_DEVICELOST == hr )
 #ifndef BEA_SEALED /* ce: 0057 */
@@ -990,11 +881,7 @@ BOOL PCLTShell::HandlingSystemStuff(bool first)	// FUNCTION: 0x00512490
 #endif /* ce */
 				cant_proc = TRUE;
 #ifndef BEA_SEALED /* ce: 0057 0067 */
-#ifdef CE_NETWORK_OFF
 				Sleep(10); // Port: yield while unavailable; the next iteration still pumps window events.
-#else
-				if (!CE_SessionActive()) Sleep(10); // Network sessions yield once at their bounded service boundary.
-#endif
 			}
 #endif /* ce */
 
@@ -1040,15 +927,7 @@ BOOL PCLTShell::HandlingSystemStuff(bool first)	// FUNCTION: 0x00512490
 		// Get the app's time, in seconds. Skip rendering if no time elapsed
 		FLOAT fAppTime        = DXUtil_Timer( TIMER_GETAPPTIME );
 		FLOAT fElapsedAppTime = DXUtil_Timer( TIMER_GETELAPSEDTIME );
-#ifndef BEA_SEALED /* ce: 0067 */
-#ifdef CE_NETWORK_OFF
 		if( ( 0.0f == fElapsedAppTime ) && m_bFrameMoving )
-#else
-		if( ( 0.0f == fElapsedAppTime ) && m_bFrameMoving && !CE_SessionActive() )
-#endif
-#else
-		if( ( 0.0f == fElapsedAppTime ) && m_bFrameMoving )
-#endif /* ce */
 #ifndef BEA_SEALED /* ce: 0085 */
 #if defined(BEA_PUBLIC_GRAPHICS_HOST)
 			return PORT_STEP_RESULT(cant_proc); // A zero clock delta must not turn unavailable resources into a runnable frame.
@@ -1117,17 +996,6 @@ BOOL PCLTShell::HandlingSystemStuff(bool first)	// FUNCTION: 0x00512490
 		}
 	}*/
 	
-#ifndef BEA_SEALED /* ce: 0067 0085 */
-#ifndef CE_NETWORK_OFF
-    if (CE_SessionActive())
-    {
-        int service = CE_SessionSystemService(m_bActive && m_bReady, session_device_state);
-        if (service == CE_SESSION_EXIT) return PORT_STEP_RESULT(FALSE);
-        if (service == CE_SESSION_WAIT) cant_proc = TRUE;
-        if (cant_proc) Sleep(10); // Bound an inactive/device-lost network loop without inventing a message.
-    }
-#endif
-#endif /* ce */
 #ifndef BEA_SEALED /* ce: 0085 */
 #if defined(BEA_PUBLIC_GRAPHICS_HOST)
 	return PORT_STEP_RESULT(cant_proc);
@@ -1742,12 +1610,6 @@ LRESULT PCLTShell::MsgProc( HWND hWnd, UINT uMsg, WPARAM wParam,	// FUNCTION: 0x
 		if (!CLIPARAMS.mAutoConfigTest)
 		{
 			gKeyPressed = true;
-#ifndef BEA_SEALED /* ce: 0206 */
-#ifdef CE_VERSION
-			if (PortCeEditorKey(key, (lParam & 0x40000000) != 0)) {}
-			else
-#endif
-#endif /* ce */
 #ifndef BEA_SEALED /* ce: 0308 */
 			if (ce_hook_key_capture(key, (lParam & 0x40000000) != 0)) {}	// CE hook point (port/game/ce_hooks.h): a consumed key goes no further
 			else

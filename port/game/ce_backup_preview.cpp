@@ -20,7 +20,6 @@
 const char *PortUserDir();
 const char *PortGameDir();
 bool PortCeMenus();
-bool PortCeProjectCareerAllowed() noexcept;
 extern "C" int CE_SettingGetText(const char *, char *, int);
 extern "C" unsigned PortPresentCount(void); // finished Presents (d3d9hooks.cpp)
 // A backup time as the player reads it, in this computer's local time. It takes
@@ -155,11 +154,19 @@ void leafOf(char *out, size_t cap, const char *path) {
 void readableTime(char *out, size_t cap, const char *iso) {
   PortCeBackupWhen(out, cap, iso, false);
 }
-// Why the set was made, in the player's words (the manifest's Reason).
-const char *madeBy(const char*reason){if(!strncmp(reason,"Manual: selected",16))return "Made with Back Up Career.";if(!strcmp(reason,"Manual"))return "Made by Restore as New, before it wrote.";if(!strcmp(reason,"All careers"))return "Made with Back Up All Careers.";return "";}
+// Import and edit also use the "All careers" reason for their safety copies.
+const char *setHint(const char *reason) {
+  if (!strncmp(reason, "Manual: selected", 16))
+    return "Made with Back Up Career.";
+  if (!strcmp(reason, "Manual"))
+    return "Made by Restore as New, before it wrote.";
+  if (!strcmp(reason, "All careers"))
+    return "Check this set for the careers you need.";
+  return "";
+}
 // What a listed set holds, as the list says it: a short word for the row's
-// right and a sentence for its hint ("All careers and options, 3 careers.").
-// A set made by Back Up All Careers or before a restore holds every career.
+// right and a sentence for its hint. The manifest records what was copied,
+// not which other files may have been skipped.
 void holds(unsigned set, char *word, size_t wordCap, char *line, size_t lineCap,
            const char **extra) {
   CePreviewSetHolds h;
@@ -177,18 +184,14 @@ void holds(unsigned set, char *word, size_t wordCap, char *line, size_t lineCap,
   char count[32];
   snprintf(count, sizeof(count), h.careers == 1 ? "%d career" : "%d careers",
            h.careers);
-  const bool all = !strcmp(h.reason, "All careers") || !strcmp(h.reason, "Manual");
-  if (all) {
-    snprintf(word, wordCap, "%s", !strcmp(h.reason, "Manual") ? "Before restore" : "All careers");
-    snprintf(line, lineCap, "%s, %s.", h.options ? "All careers and options" : "All careers", count);
-    *extra = madeBy(h.reason);
-  } else if (!strncmp(h.reason, "Manual: selected", 16) && h.careers == 1 && !h.options) {
+  if (!strncmp(h.reason, "Manual: selected", 16) && h.careers == 1 && !h.options) {
     snprintf(word, wordCap, "One career");
     snprintf(line, lineCap, "One career, made with Back Up Career.");
-  } else {
-    snprintf(word, wordCap, "%s", count);
-    snprintf(line, lineCap, h.options ? "%s and options." : "%s.", count);
+    return;
   }
+  snprintf(word, wordCap, "%s", !strcmp(h.reason, "Manual") ? "Before restore" : count);
+  snprintf(line, lineCap, h.options ? "%s and options." : "%s.", count);
+  *extra = setHint(h.reason);
 }
 // A career as Load Game lists it: its file name without the extension.
 void careerName(char *out, size_t cap, const char *file) {
@@ -252,11 +255,11 @@ void buildConfirm(const char *source, const char *target) {
           "A separate new career with this name is added to your saves.", more);
   l->name = l->hintName = true;
   add("Your current careers", "Kept",
-      "No career is replaced or loaded. All of them are backed up first.",
-      "That backup is a new set in your backup folder.");
+      "No career is replaced or loaded.",
+      "CE backs up supported careers first, if any.");
   add("Preferences", "Not restored",
       "No settings are restored.",
-      "Your preferences file is backed up with your careers.");
+      "A career backup includes your options file if present.");
   add("Cancel", "", "Return to the preview. Nothing is written.",
       "Your saves, settings and backups stay as they are.", A_CANCEL);
 }
@@ -286,7 +289,7 @@ void buildDone(const char *source, const char *target) {
     char leaf[256];
     leafOf(leaf, sizeof(leaf), flow.backup);
     setLabel(set, sizeof(set), leaf);
-    snprintf(text, sizeof(text), "Backed up first as the set of %s.", set);
+    snprintf(text, sizeof(text), "Backup set: %s.", set);
   }
   add("Your other careers", unsure ? "Kept" : "Unchanged",
       unsure ? "Nothing was replaced or removed."
@@ -616,7 +619,7 @@ void hint(int i, WCHAR *help, WCHAR *extra, int n) {
     char line[96];
     snprintf(line, sizeof(line), "Made on %s.", when);
     plain(help, n, line);
-    plain(extra, n, madeBy(view.reason));
+    plain(extra, n, setHint(view.reason));
     return;
   }
   case K_FILES:

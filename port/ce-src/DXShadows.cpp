@@ -27,15 +27,13 @@ class CShadows;class DeviceObject;	// STAND-IN (rtti-order): retail's ??_R4 orde
 #include	"FastVB.h"
 #include	"mathsconst.h"	// FUNCTION: 0x00551d70 init:ZERO_FVECTOR
 #include	"meshrenderer.h"
-#ifndef BEA_SEALED /* ce: 0368 0399 0402 */
+#ifndef BEA_SEALED /* ce: 0368 0399 */
 #ifdef CE_VERSION
 #include "../platform/common/reflection_quality.h"
-extern "C" bool PortCeEditorSkipHeavyPasses(void) __attribute__((weak));	// patch 0402: ce_editor.cpp, skip heavy RTT passes while paused in Map Editor
 static inline bool CeDynamicShadowsSuppressed()
 {
 	extern bool PortCeLayer();
-	return (PortCeLayer() && CePolicyIsSplitViewport()) ||
-		(PortCeEditorSkipHeavyPasses && PortCeEditorSkipHeavyPasses());
+	return PortCeLayer() && CePolicyIsSplitViewport();
 }
 #endif
 #endif /* ce */

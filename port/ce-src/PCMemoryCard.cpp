@@ -1,8 +1,3 @@
-#ifndef BEA_SEALED /* ce: 0139 */
-#ifdef CE_VERSION
-#include "ce_project.h"
-#endif
-#endif /* ce */
 #include "common.h"
 #define PCMEMORYCARD_CPP
 #if TARGET==PC
@@ -416,28 +411,9 @@ int CPCMemoryCard::GetSaveName(int card,int save,WCHAR *name)	// FUNCTION: 0x005
 	return 1;
 }
 
-#ifndef BEA_SEALED /* ce: 0185 */
-#ifndef CE_NETWORK_OFF
-extern "C" int CE_BootRequested(void);
-extern "C" int CE_LockstepRequested(void);
-#endif
-#endif /* ce */
 int CPCMemoryCard::CreateSave(int card,WCHAR *name,int *save,BOOL allowed_overwrite)	// FUNCTION: 0x00514be0
 {
-#ifndef BEA_SEALED /* ce: 0185 */
-#ifndef CE_NETWORK_OFF
-	// A network boot or test co-op request may not create, replace or delete a career.
-	if (CE_BootRequested() || CE_LockstepRequested())
-	{
-		if (save) *save = -1;
-		return 1;
-	}
-#endif
-#endif /* ce */
-#ifndef BEA_SEALED /* ce: 0139 0352 */
-#ifdef CE_VERSION
-    if (!PortCeProjectCareerAllowed()) return MCE_FAILURE;
-#endif
+#ifndef BEA_SEALED /* ce: 0352 */
 	// Port (patch 0352): a cheat replay makes no file; the career goes in the list it keeps.
 	if (PortReplayCheatRequested())
 		return CheatCreateSave(this, card, name, save, allowed_overwrite);
@@ -617,17 +593,7 @@ int CPCMemoryCard::CreateSave(int card,WCHAR *name,int *save,BOOL allowed_overwr
 
 int CPCMemoryCard::DeleteSave(int card,int save,WCHAR *name)	// FUNCTION: 0x00514ec0
 {
-#ifndef BEA_SEALED /* ce: 0185 */
-#ifndef CE_NETWORK_OFF
-	// A network boot or test co-op request may not create, replace or delete a career.
-	if (CE_BootRequested() || CE_LockstepRequested())
-		return 1;
-#endif
-#endif /* ce */
-#ifndef BEA_SEALED /* ce: 0139 0352 */
-#ifdef CE_VERSION
-    if (!PortCeProjectCareerAllowed()) return MCE_FAILURE;
-#endif
+#ifndef BEA_SEALED /* ce: 0352 */
 	// Port (patch 0352): a cheat replay deletes no file; the career leaves the list it keeps.
 	if (PortReplayCheatRequested())
 	{
@@ -670,17 +636,7 @@ int CPCMemoryCard::DeleteSave(int card,int save,WCHAR *name)	// FUNCTION: 0x0051
 
 int CPCMemoryCard::WriteSave(int card,int save,WCHAR *name,void *data,int datasize)	// FUNCTION: 0x00514f80
 {
-#ifndef BEA_SEALED /* ce: 0185 */
-#ifndef CE_NETWORK_OFF
-	// A network boot or test co-op request may not create, replace or delete a career.
-	if (CE_BootRequested() || CE_LockstepRequested())
-		return 1;
-#endif
-#endif /* ce */
-#ifndef BEA_SEALED /* ce: 0139 0352 */
-#ifdef CE_VERSION
-    if (!PortCeProjectCareerAllowed()) return MCE_FAILURE;
-#endif
+#ifndef BEA_SEALED /* ce: 0352 */
 	// Port (patch 0352): a cheat replay writes no file; it keeps a copy of the career, which later reads give back. As on the
 	// card, only an admitted career is written, and never with nothing.
 	if (PortReplayCheatRequested())
@@ -740,10 +696,7 @@ int CPCMemoryCard::WriteSave(int card,int save,WCHAR *name,void *data,int datasi
 // retail: a complete read closes the file twice
 int CPCMemoryCard::ReadSave(int card,int save,WCHAR *name,void *data,int datasize,int *bytesread)	// FUNCTION: 0x00515080
 {
-#ifndef BEA_SEALED /* ce: 0139 0352 */
-#ifdef CE_VERSION
-    if (!PortCeProjectCareerAllowed()) return MCE_FAILURE;
-#endif
+#ifndef BEA_SEALED /* ce: 0352 */
 	// Port (patch 0352): a cheat replay reads the careers it keeps: the bytes it wrote or created, else the file below.
 	if (PortReplayCheatRequested())
 	{

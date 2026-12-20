@@ -423,12 +423,12 @@ def run_self_test() -> int:
         },
         {
             "directory": str(ROOT),
-            "file": "local-data/port/build/resolved/port/game/ce_playunit.cpp",
-            "command": "clang++ -m32 -emit-llvm -include port/include/port.h -c local-data/port/build/resolved/port/game/ce_playunit.cpp -o ce_playunit.bc && python3 port/tools/qifist.py ce_playunit.bc",
+            "file": "local-data/port/build/resolved/port/game/ce_bonus.cpp",
+            "command": "clang++ -m32 -emit-llvm -include port/include/port.h -c local-data/port/build/resolved/port/game/ce_bonus.cpp -o ce_bonus.bc && python3 port/tools/qifist.py ce_bonus.bc",
         },
     ]
     cleaned = clean_ninja_compdb_entries(raw, ROOT)
-    if len(cleaned) != 1 or cleaned[0]["canonical_rel"] != "port/game/ce_playunit.cpp":
+    if len(cleaned) != 1 or cleaned[0]["canonical_rel"] != "port/game/ce_bonus.cpp":
         print(f"FAIL compdb cleaner self-test: {cleaned}", file=sys.stderr)
         return 1
     if "-emit-llvm" in cleaned[0]["arguments"] or "qifist.py" in " ".join(cleaned[0]["arguments"]):

@@ -21,11 +21,6 @@
 #include "tree.h"
 #include "explosion.h"
 #include "DebugLog.h"
-#ifndef BEA_SEALED /* ce: 0401 */
-#ifdef CE_VERSION
-extern "C" int PortCePlayUnitIsDriven(const void *unit) __attribute__((weak));
-#endif
-#endif /* ce */
 
 // FUNCTION: 0x00446c80 init:ZERO_FVECTOR
 // FUNCTION: 0x00446ca0 init:ID_FMATRIX
@@ -310,19 +305,8 @@ void CDropship::Move()	// FUNCTION: 0x00447120
 		float	max = GetUnitData()->mUnknownB4 * 0.03125f;
 		if (speed >= max)
 			SetVelocity(mOrientation * FVector(0, speed, 0));
-#ifndef BEA_SEALED /* ce: 0401 */
-#ifdef CE_VERSION
-		if ((GetDoorState() == 0) && (AllSpawnersReady()) &&
-			!(PortCePlayUnitIsDriven && PortCePlayUnitIsDriven(this)))
-			Unknown100();
-#else
 		if ((GetDoorState() == 0) && (AllSpawnersReady()))
 			Unknown100();
-#endif
-#else
-		if ((GetDoorState() == 0) && (AllSpawnersReady()))
-			Unknown100();
-#endif /* ce */
 	}
 
 	// a dying dropship that hits the ground or the sea explodes

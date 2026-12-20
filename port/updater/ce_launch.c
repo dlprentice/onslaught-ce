@@ -238,7 +238,7 @@ static int name_char(char c)
 	return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.';
 }
 
-/* The log is meant to be attached to a public issue, so it never names the player's account: their home (Windows
+/* Shorten common paths. Players still review any excerpt before sharing it. Their home (Windows
  * %USERPROFILE%, %APPDATA%, %LOCALAPPDATA%) is written as ~ (or that variable), and the account name as a whole path
  * component anywhere else (/run/media/NAME/..., D:\Users\NAME\...) as <user>. */
 static void scrub(const char *in, char *out, size_t n)
@@ -1213,6 +1213,9 @@ static int ini_get(const char *key, char *out, size_t n)
 #define CE_BOX_INI_READONLY \
 	"The settings file ce.ini in your Onslaught CE user folder is read-only, and Onslaught CE does not change a read-only file. " \
 	"To let it save choices like this one, make ce.ini writable again."
+#define CE_BOX_INI_MALFORMED \
+	"Onslaught CE found an error in ce.ini and left it unchanged. In your Onslaught CE user folder, keep a copy of ce.ini " \
+	"and restore a working copy before restarting. Starting Onslaught CE with --report shows where the folder is."
 #define CE_BOX_INI_UNWRITABLE \
 	"The settings file ce.ini in your Onslaught CE user folder could not be written. Check that the folder and the file can be " \
 	"written and that the disk is not full. Starting Onslaught CE with --report shows where the folder is."
@@ -1232,7 +1235,8 @@ static void ini_tell_unsaved(const char *key, int refusal)
 	*told = 1;
 	char text[1024];
 	snprintf(text, sizeof text, "%s\n\n%s", skip ? CE_BOX_UNSAVED_SKIP : CE_BOX_UNSAVED_RECORD,
-			 refusal == CE_INI_REFUSED_READONLY ? CE_BOX_INI_READONLY : CE_BOX_INI_UNWRITABLE);
+			 refusal == CE_INI_REFUSED_READONLY ? CE_BOX_INI_READONLY :
+			 refusal == CE_INI_REFUSED_MALFORMED ? CE_BOX_INI_MALFORMED : CE_BOX_INI_UNWRITABLE);
 	/* BEA_RECORD_ANSWER answers the recording question in every build (ask_record); BEA_UPDATE_ANSWER is honoured only in the
 	 * updater tests' builds (ce_update_v2.h), so elsewhere it gives no answer and the player still gets the box. */
 	const char *record_answer = getenv("BEA_RECORD_ANSWER"), *update_answer = NULL;
@@ -1249,7 +1253,8 @@ static int ini_set(const char *key, const char *value)
 	int refusal = CE_INI_REFUSED_NONE;
 	if (ce_ini_write_ex(sIni, key, value, &refusal)) return 1;
 	say("could not write %s to ce.ini; it is unchanged%s", key,
-		refusal == CE_INI_REFUSED_READONLY ? " (the file is read-only)" : "");
+		refusal == CE_INI_REFUSED_READONLY ? " (the file is read-only)" :
+		refusal == CE_INI_REFUSED_MALFORMED ? " (invalid settings file)" : "");
 	ini_tell_unsaved(key, refusal);
 	return 0;
 }
@@ -1653,22 +1658,20 @@ static int ascii_iends(const char *s, const char *suffix)
 	return sl > xl && ascii_ieq(s + sl - xl, suffix);
 }
 
-/* Strict allowlist of replay-relevant gameplay/UI/graphics/experimental ce.ini keys safe to include in shareable
- * CE session recordings. Never admits paths (gamedir, music_dir, career_backup_folder), endpoints/network keys
- * (lobby_url, signaling_url, turn_*, online_*, net_port), mods, launcher state, or any value with '/', '\', or '://'. */
+/* Strict allowlist of replay-relevant gameplay/UI/graphics ce.ini keys safe to include in shareable
+ * CE session recordings. Never admits paths (gamedir, music_dir, career_backup_folder), endpoints/network keys,
+ * retired experimental mode keys, launcher state, or any value with '/', '\', or '://'. */
 static int ce_ini_key_safe_for_tape(const char *key, size_t len)
 {
 	static const char *const kSafeKeys[] = {
 		"aniso", "anisotropic_filtering", "catalogue",
 		"cheat_aurore", "cheat_latete", "cheat_maladim", "cheat_malloy", "cheat_turkey", "cheat_v3r5iof", "cheats",
-		"commander", "commander_key", "commander_tactical_map", "console_theme",
+		"console_theme",
 		"debrief_stats", "dev_stats", "dodge_button", "dodge_key", "dynamic_shadow_res",
-		"extra_graphics", "extras", "factory_exercise", "full_models", "full_tree_models", "full_unit_models",
-		"god_mode", "hud_anchor", "hud_scale",
-		"map_editor", "mods_menu", "msaa", "multi_be", "multi_be_cam", "multi_be_campaign", "multi_be_hud_slot",
-		"museum", "music_playtype", "muspell",
-		"network_game", "play_side", "play_unit", "rumble",
-		"sandbox_telemetry", "sharp_ui", "solo_skirmish", "take_unit_key",
+		"extra_graphics", "extras", "full_models", "full_tree_models", "full_unit_models",
+		"god_mode", "graphics_defaults_version", "hud_anchor", "hud_scale",
+		"msaa", "music_playtype", "rumble",
+		"sharp_ui",
 		"terrain_detail", "terrain_detail_distance", "vsync",
 		"water_reflection_res", "wide_mode_h", "wide_mode_w", "widescreen", "windowed"
 	};
@@ -2334,7 +2337,7 @@ int main(int argc, char **argv)
 	}
 	if (report)
 	{
-		/* "Report a problem": the pre-filled issue page in the browser, and where the files to attach are. */
+		/* Open the issue draft and show the log folder locally. */
 		static char url[32768];
 		int opened = ce_open_report(CE_VERSION, CE_COMMIT, sUser, url, sizeof url);
 		printf("Onslaught CE's logs and session tapes are in %s\n"

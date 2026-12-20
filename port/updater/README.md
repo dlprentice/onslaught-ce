@@ -1,7 +1,7 @@
 # Onslaught CE launcher and updater
 
 Status: active (public builds only)
-Last updated: 2026-11-07
+Last updated: 2026-12-11
 Summary: game discovery and bounded logs, and the signed v2 updater (UPDATER-V2.md) that replaces the one 0.1.7 switched off.
 
 Some files and commands named on this page (`probe/`, `run.py`, `check_tape.sh`, `replay_session.py`, `PLAN.md`, `PARITY.md`, `tools/decomp.py`, `docs/release.md`, `tools/release_rc.py`) live only in the private working repository and are not in this public tree; they are named so that the description is complete. The decompilation's public export is [onslaught-decomp](https://github.com/dlprentice/onslaught-decomp).
@@ -79,12 +79,13 @@ lines are the version and build (`build.py` passes the source commit, `+dirty` f
 time and the GPU: the game's `onslaught-ce: adapter` line (port/platform/common/d3d9hooks.cpp, printed at CreateDevice),
 and on Linux the machine's GPUs from sysfs, since dxvk reports a stand-in name to Direct3D 9 by default. Output that
 arrives before the adapter line is held (up to 1 MB) so the GPU stays at the top. The last line is the game's exit
-status or the signal that ended it. The log is written to be attached to a public issue, so it never names the
-player's account: the home folder is written `~` (Windows `%USERPROFILE%`, `%APPDATA%`, `%LOCALAPPDATA%`) and the account
-name, as a path component anywhere else, `<user>`; the launcher's own lines say the same on the terminal. For diagnostic compatibility, an inherited legacy restart marker (`BEA_CE_LOG_CONTINUE`) still appends to the primary log
+status or the signal that ended it. The launcher shortens the home folder to `~` (Windows `%USERPROFILE%`,
+`%APPDATA%` or `%LOCALAPPDATA%`) and replaces the account name in path components with `<user>`. Paths, device names
+and other personal details may remain. Review and redact any excerpt before posting it.
+
+For diagnostic compatibility, an inherited legacy restart marker (`BEA_CE_LOG_CONTINUE`) appends to the primary log
 only after acquiring its lease and validating the file. If the primary is busy or unsafe, it starts a fresh fallback
-slot instead; it does not append to a previous unrelated fallback session. The report page asks for current, old and
-both concurrent logs from the same folder, when present. Logging artifacts are excluded from recording start files.
+slot instead. Logging artifacts are excluded from recording start files.
 While `BEA_PORT_TAPE` or `BEA_PORT_RECORD` is set as the launcher starts
 (a replay, or the test harness's recording), it writes no log, checks for no update and sets nothing for the CE layer. A Ctrl+C reaches the game; SIGTERM and SIGHUP sent to the launcher are passed on.
 On Windows the launcher attaches to the console it was started from, if any, for the terminal copy. Inherited output
@@ -99,7 +100,9 @@ holds the pipe.
 `BEA_PORT_RECORD=<user folder>/tapes/YYYYMMDD-HHMMSS-PID-SERIAL.tape` (PID and SERIAL are eight hex digits each) and, unless set, `BEA_PORT_CLOCK=shim`, so the game runs
 at 30 Presents a second and its tape (keyboard and mouse only; controller input is not recorded) can be replayed. The
 launcher prints one line saying so. Never while a tape is replayed (`BEA_PORT_TAPE`) or another recording is set
-(`BEA_PORT_RECORD`). By default (`--record` or `record_sessions=1`), the launcher also sets `BEA_PORT_RECORD_CE=1` so Onslaught CE features, widescreen, HUD scaling, session diagnostics and the Onslaught CE menu stay enabled (mods remain off for replay reproducibility); `--record-faithful` leaves `BEA_PORT_RECORD_CE` unset so the CE layer stays off in 4:3 faithful mode. In both modes, the
+(`BEA_PORT_RECORD`). With `--record` or `record_sessions=1`, the launcher sets `BEA_PORT_RECORD_CE=1`.
+Widescreen, HUD scaling, session diagnostics and the Onslaught CE menu stay enabled. `--record-faithful` leaves `BEA_PORT_RECORD_CE` unset and the CE layer off
+in 4:3 faithful mode. In both modes, the
 front end and pause menu get keys, typed text (tape 2's `C` lines) and the window mouse (`W` lines; no focus messages) and the battle
 gets the DirectInput mouse. The launcher also sets `BEA_AUDIO_MONITOR=1` unless it is set, so the session is heard
 (port/dsound/README.md: a write-only monitor of the virtual clock's mix).
@@ -111,7 +114,7 @@ crashes: on Linux every box is shown by a child process, `ask_box`), the questio
 one; with nobody to ask, the session is recorded, as set. Tests answer with `BEA_RECORD_ANSWER=record|once|stop`. The launcher and the game change `ce.ini` the same way
 (`ce_ini_write`, ce_report.h): the whole file is written to `ce.ini.tmp`, every write and the close are checked, and it
 is renamed over `ce.ini`, so a failed write leaves the old file whole.
-`ce.ini` is flat: the launcher reads the first line that begins with a key and `=`, so the `[Experimental]` header and the `;` line under it, which the game writes once (port/README.md, "Unfinished features"), are skipped; `ce_ini_write` puts a key that is not there yet above that header, so the block stays last.
+`ce.ini` is flat: the launcher reads the first line that begins with a key and `=`, skipping any legacy `[Experimental]` section header or `;` comment lines left over from earlier `0.1.x` profiles; `ce_ini_write` inserts new keys above any legacy `[Experimental]` header if present.
 
 The tape is replay.cpp's format 2 (`# onslaught tape 2`, then `K`, `M`, `C`, `W_CLIENT` and `W` lines). The port's
 parser counts and skips lines it does not know. The rebuild's parser ([onslaught-godot](https://github.com/dlprentice/onslaught-godot)
@@ -128,12 +131,15 @@ endpoints and private keys stripped; base64; private credentials, logs, mods, ba
 ## Report a problem
 
 `--report` opens `https://github.com/dlprentice/onslaught-ce/issues/new?template=bug_report.md&title=...&body=...`
-in the browser (`SDL_OpenURL`; `BEA_REPORT_NO_OPEN=1` only prints it), with the body in the template's sections, the
-version, build and OS, and the paths of the log, the newest tape, and the newest F9 bug-clip `.zip` in `<user folder>/clips` (home or `%APPDATA%` shortened to `~` or
-`%APPDATA%`). F9 in ordinary CE play packages a 20 FPS MJPEG+PCM `.avi` and a scrubbed `.txt` report into one GitHub-ready `.zip` that can be dragged straight into the issue box. It prints the user folder and the address; on Windows without a console a message box names the folder.
-The main menu's Onslaught CE page (port/game/ce_frontend.cpp) calls the same page through `extern "C" int CE_OpenReportPage(void)` (port/platform/common/ce.cpp,
-public builds only; it does nothing where the CE layer is off). Nothing is sent: the player submits the issue or not.
-The issue template is `.github/ISSUE_TEMPLATE/bug_report.md`, with `config.yml` beside it (links to Discussions and to the security advisory form); the body above repeats the template's sections.
+in the browser via `SDL_OpenURL`. GitHub sees the version, build and OS in the URL when the browser opens it.
+The draft lists standard log filenames so players can identify the affected run. Local paths and recording
+names stay out of the URL. The launcher prints the URL and user folder locally. On Windows without a console,
+a message box shows the folder. `BEA_REPORT_NO_OPEN=1` skips opening the browser.
+
+The main menu uses the same draft through `CE_OpenReportPage` (`port/platform/common/ce.cpp`). The fields follow
+`.github/ISSUE_TEMPLATE/bug_report.md`. Nothing is posted until the player submits the issue. Ask for a written
+reproduction and, if useful, a short, reviewed log excerpt with personal details removed. Keep full logs,
+screenshots, F9 clips and reports, session tapes and their metadata, game files and saves private.
 
 ## Windows output regression check
 

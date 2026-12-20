@@ -33,7 +33,7 @@ enum ECeExtrasPage
 	XP_BACKUP,
 	XP_BACKUP_PREVIEW,
 	XP_CATALOGUE_LIST,	// the Catalogue's lists (ce_catalogue_list.cpp): opened from the Catalogue, Back returns there
-	XP_BACKUP_ALL,		// Back Up All Careers (ce_backup_all_page.cpp): one verified set of every career and the options
+	XP_BACKUP_ALL,		// Back Up All Careers (ce_backup_all_page.cpp): one verified set of supported careers
 	XP_IMPORT_CAREER,	// Import Career (ce_import_career_page.cpp): import an external .bes file as a new career
 	XP_EDIT_CAREER,		// Edit Career (ce_career_edit_page.cpp): edit a copy of a career and save as a new career
 	XP_COUNT

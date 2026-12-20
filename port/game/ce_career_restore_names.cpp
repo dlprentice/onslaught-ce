@@ -8,7 +8,6 @@
 
 extern bool gPortCheatNameOnly;
 extern char gAllCheatsEnabled;
-extern bool PortCeProjectCareerAllowed() noexcept;
 
 namespace {
 // Keep this domain equal to the native name-key table; the focused test checks it.
@@ -30,7 +29,7 @@ struct NameScope {
 
 bool PortCeRestoreNamesCompatible(const char *sourceName, const char *targetName) {
     // These original bypasses conceal filename effects, so do not approve a copy.
-    if (!sourceName || !targetName || !PortCeProjectCareerAllowed() ||
+    if (!sourceName || !targetName ||
         gAllCheatsEnabled || CLIPARAMS.mAutoConfigTest)
         return false;
     CFEPSaveGame &page = FRONTEND.mFEPSaveGame;

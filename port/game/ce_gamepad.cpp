@@ -33,7 +33,6 @@
 #include <string.h>
 
 bool PortCeLayer();
-extern "C" int PortCeSoloControlsActive(void) __attribute__((weak));
 int PortCePadNext(void *device, bool rotate, unsigned *out);
 void PortCePadForget(void *device);
 
@@ -163,7 +162,7 @@ bool Allowed(int pad)
 // binding on P1 must not disable CE gamepad defaults for P2 (and vice versa).
 bool NoJoystickBindings(int pad)
 {
-	const bool split2P = GAME.IsMultiplayer() && !(PortCeSoloControlsActive && PortCeSoloControlsActive());
+	const bool split2P = GAME.IsMultiplayer() != FALSE;
 	const int slot = (pad == 1) ? 1 : 0;
 	for (SControlBinding *b = CONTROL_BINDINGS; b->mId != -1; b++)
 		if (b->mConfigurable)

@@ -24,7 +24,6 @@
 #include	"mathsconst.h"	// FUNCTION: 0x00539e10 init:ZERO_FVECTOR
 #ifndef BEA_SEALED /* ce: 0235 0387 */
 #ifdef CE_VERSION
-bool PortCeOneScreenMatch();	// patch 0235: port/game/ce_cmdmatch.cpp, a Commander match shown on one screen
 #define CE_SPLIT_HUD() CePolicyIsSplitViewport()	// the HUD of a split screen: not single-viewport MP or a match's one screen
 #else
 #define CE_SPLIT_HUD() GAME.IsMultiplayer()

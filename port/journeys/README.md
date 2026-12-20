@@ -247,20 +247,6 @@ clock counts.
 | fixed (journeys' default) | every feature journey; the recorded original-game tapes |
 | feel pace (`BEA_PORT_FEEL_PACE_HZ`, real time paced to a rate) | audio measured against keys at a set rate |
 
-### The hub's Network Game row
-
-On a network build the Onslaught CE hub has a Network Game row, which moves every row below it down by one, so a route that
-counts rows reaches the wrong one. The row is offered by the run mode (`port/platform/common/runmode.h`, decided once at
-start): in ordinary play and in a test-kit journey on any clock, and in no recording, replay, engineering session, probe
-run or other test run. `kit/network-row` routes past it by name on the fixed clock.
-
-## Builds with ICE (temporary)
-
-ICE is not yet a canonical dependency (that is decided with the co-op merge). Until then a `--with-ice
---with-native-signaling` twin is built with `BEA_PORT_DATA` set to the older dependency root that has the ICE relay, and
-run with `--lib` pointing to that root's runtime libraries (for libcurl-gnutls). Both paths depend on the machine, so
-they are given on the command line, not written here.
-
 ## What stops the kit on Windows (not fixed yet)
 
 - `build.py` refuses `--test-kit` for any target but Linux.
@@ -290,10 +276,6 @@ Each of these has cost a run. A journey that walks into one should say so in a c
 - **A direct level start is never the control for a menu route.** `-level N` writes a different options file than starting the
   same level from the menus, so a comparison of their profiles differs for a reason the feature did not cause. A journey's
   `control` is itself a journey, with the same route and input and the feature unused.
-- **The Commander is fenced off under any test clock.** Its gate (`kFenced`, `port/game/ce_commander.cpp`) shuts it whenever
-  `BEA_PORT_CLOCK` (any value, the fixed clock included), a tape, probes, recording, a pilot or autopilot, or a network role is
-  set; only a `--commander-test` build with `BEA_PORT_COMMANDER_PROOF=1` gets past it. So no journey reaches the Commander
-  until that gate asks the run mode (`runmode.h`), as the network pages now do. That change is the Commander's owner's.
 - **Level 851 under the virtual or shim clock plays split-screen.** Seen with `-level 851` under `--virtual` and the shim
   clock, not on the real clock; the cause is not known and the fixed clock has not been tried. Do not use a direct 851 start
   under a test clock as evidence about the level.
@@ -305,10 +287,8 @@ Each of these has cost a run. A journey that walks into one should say so in a c
   the log then sees nothing. The kit refuses tapes and recording; keep the two apart.
 - **Run folders must be new.** A judge that finds an old run folder reads an old verdict. `journey.py` names every run afresh
   and a judge should read only the run it is given.
-- **The network pages are offered by the run mode.** Host and Join show only in ordinary play and in test-kit journeys
-  (`port/platform/common/runmode.h`); a hand-made run with a probe, tape or recording switch will not see them.
 - **The mouse in a level is relative.** Turning and aiming in a level read relative movement (`mouse-move`); `click` and
-  `drag` move the pointer to window points, which the menus and the editor read.
+  `drag` move the pointer to window points, which the menus read.
 
 ## Agent play & visual inspection gallery
 
@@ -316,10 +296,9 @@ The maintainer-only offscreen step/gallery harness (`SDL_VIDEO_DRIVER=offscreen`
 per-run user folders, and repeatable visual inspection scenes) lives in the maintainers' working source and is omitted
 from the public Onslaught CE export (see [port/README.md](../README.md)).
 
-**Clock rule for live-play modes:** `BEA_PORT_CLOCK` fences Photo Mode (`F11`), Commander Live View (`M`), Play Any Unit
-(`E`), Mods loading, and CE Video Options rows. Use a fixed clock (60 Hz) for deterministic menu/catalogue/flight/editor
-journeys, and leave `BEA_PORT_CLOCK` unset whenever driving fenced CE modes. Widescreen offscreen captures set
-`BEA_PORT_WIDE_TEST=WxH` automatically from the target resolution.
+**Clock rule for live-play modes:** `BEA_PORT_CLOCK` fences Photo Mode (`F11`) and CE Video Options rows. Use a fixed
+clock (60 Hz) for deterministic menu/catalogue/flight journeys, and leave `BEA_PORT_CLOCK` unset whenever driving
+fenced CE modes. Widescreen offscreen captures set `BEA_PORT_WIDE_TEST=WxH` automatically from the target resolution.
 
 ## A base's known failures
 

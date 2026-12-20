@@ -1,7 +1,4 @@
 #include "common.h"
-#ifndef BEA_SEALED /* ce: 0278 */
-#include "ce_cmdorders.h"
-#endif /* ce */
 #include "mesh.h"			// ########
 #include "thing.h"
 #include "ScheduledEvent.h"
@@ -118,14 +115,6 @@ void CThing::Shutdown()	// FUNCTION: 0x004f3600
 //******************************************************************************************
 CThing::~CThing()	// FUNCTION: 0x004f3640
 {
-#ifndef BEA_SEALED /* ce: 0278 */
-    PortCeCmdThingGone(this);
-#endif /* ce */
-#ifndef BEA_SEALED /* ce: 0079 */
-#ifndef CE_NETWORK_OFF
-	CE_WorldLifecycleDestroyed(this);
-#endif
-#endif /* ce */
 	if (mCollisionSeekingThing)
 	{
 		delete mCollisionSeekingThing;
@@ -143,12 +132,6 @@ CThing::~CThing()	// FUNCTION: 0x004f3640
 //******************************************************************************************
 void CThing::Render(DWORD flags)	// FUNCTION: 0x004f36d0
 {
-#ifndef BEA_SEALED /* ce: 0241 */
-#ifdef CE_VERSION
-	extern bool PortCePlayUnitHidesOwnMesh(const CThing *);
-	if (PortCePlayUnitHidesOwnMesh(this)) return;
-#endif
-#endif /* ce */
 	if ((mFlags & TF_INVISIBLE) !=0) return ;
 
 	if ((mFlags & TF_MARKED_OBJECTIVE)!=0)
@@ -166,12 +149,6 @@ void CThing::Render(DWORD flags)	// FUNCTION: 0x004f36d0
 //******************************************************************************************
 void CThing::RenderImposter()	// FUNCTION: 0x004f3710
 {
-#ifndef BEA_SEALED /* ce: 0241 */
-#ifdef CE_VERSION
-	extern bool PortCePlayUnitHidesOwnMesh(const CThing *);
-	if (PortCePlayUnitHidesOwnMesh(this)) return;
-#endif
-#endif /* ce */
 	if ((mRenderThing) && (!(mFlags & TF_DONT_RENDER)))
 	{
 		mRenderThing->RenderImposter();

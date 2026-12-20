@@ -19,16 +19,14 @@
 
 #include <stdio.h>
 #include <errno.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <mutex>
 
-#include "../common/mods.h"
 #include "../common/platform.h"
 #include "../common/save_names.h"
 #include "../common/ce_win_reparse.h"
-#ifndef CE_NETWORK_OFF
-#include "../../game/ce_network_boot.h"
-#endif
 
 namespace
 {
@@ -334,23 +332,6 @@ int Resolve(const char *game_path, Mode mode, char *out, size_t n)
 	return 0;
 }
 
-// Whether a read of game_path that would take `resolved` reads the game folder's own copy: only then may an enabled
-// mod's copy replace it (platform/common/mods.h); the writable folder's copy of a file still wins over a mod.
-bool ModMayReplace(const char *game_path, const char *resolved)
-{
-	char rel[MAX_PATH], game[kRootRoom + MAX_PATH];
-	if (!PortModsActive() || Absolute(game_path) || !Relative(game_path, rel, sizeof(rel)))
-		return false;
-	snprintf(game, sizeof(game), "%s\\%s", gGameDir, rel);
-	return _stricmp(game, resolved) == 0;
-}
-
-// An enabled mod's verified copy of a game file for reading, or NULL.
-HANDLE ModRead(const char *game_path, const char *resolved)
-{
-	return ModMayReplace(game_path, resolved) ? (HANDLE)PortModOpenRead(game_path) : NULL;
-}
-
 int CopyOnWrite(const char *game_path, char *out, size_t n)
 {
 	char read[kRootRoom + MAX_PATH];
@@ -621,18 +602,6 @@ DWORD SaveFoldedNameAbsent(const void *name)
 }
 }
 
-// Whether the game folder itself has this regular file (mods.h: a mod may only replace the game's files).
-bool PortGameHasFile(const char *rel)
-{
-	Init();
-	char native[MAX_PATH], path[MAX_PATH * 2];
-	if (!Relative(rel, native, sizeof(native)))
-		return false;
-	snprintf(path, sizeof(path), "%s\\%s", gGameDir, native);
-	DWORD a = GetFileAttributesA(path);
-	return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY);
-}
-
 // Whether the port's writable folder holds its own copy of this file (ce_graphics_policy.cpp: the saved options of the
 // player's CE profile, as opposed to the file the retail game left in the game folder, which a read falls back to).
 // 1: a regular file is there; 0: definitely none; -1: not known (a folder, a link, an error): callers treat the file as the player's.
@@ -664,6 +633,59 @@ const char *PortUserDir()
 	Init();
 	return gUserDir;
 }
+
+// PORT_FIND_HANDLE_TABLE_BEGIN
+// Positive handle table for port_findfirst/port_findnext/port_findclose.
+// Under --large-address-aware on 32-bit Windows, heap pointers >= 0x80000000 appear negative when
+// cast to signed intptr_t/long and break callers that test for failure with `< 0`. Mapping each
+// active Find* to a small positive handle ID in [1, kMaxHandles] keeps every valid handle > 0.
+template <typename T, size_t kMaxHandles = 256>
+struct PortFindHandleTable
+{
+	static constexpr size_t kCapacity = kMaxHandles;
+	std::mutex mutex;
+	T *slots[kMaxHandles] = {};
+	size_t nextSlot = 0;
+
+	intptr_t Alloc(T *entry)
+	{
+		if (!entry)
+			return -1;
+		std::lock_guard<std::mutex> lock(mutex);
+		for (size_t i = 0; i < kMaxHandles; ++i)
+		{
+			size_t idx = (nextSlot + i) % kMaxHandles;
+			if (!slots[idx])
+			{
+				slots[idx] = entry;
+				nextSlot = (idx + 1) % kMaxHandles;
+				return static_cast<intptr_t>(idx + 1);
+			}
+		}
+		return -1;
+	}
+
+	T *LookupLocked(intptr_t handle) const
+	{
+		if (handle <= 0 || static_cast<size_t>(handle) > kMaxHandles)
+			return nullptr;
+		return slots[static_cast<size_t>(handle - 1)];
+	}
+
+	T *Release(intptr_t handle)
+	{
+		std::lock_guard<std::mutex> lock(mutex);
+		if (handle <= 0 || static_cast<size_t>(handle) > kMaxHandles)
+			return nullptr;
+		size_t idx = static_cast<size_t>(handle - 1);
+		T *entry = slots[idx];
+		slots[idx] = nullptr;
+		return entry;
+	}
+};
+// PORT_FIND_HANDLE_TABLE_END
+
+static PortFindHandleTable<Find> gFindTable;
 
 extern "C" {
 
@@ -756,6 +778,7 @@ unsigned PortSaveReserveUtf8(const char *path)
 }
 
 int port_findnext(intptr_t h, struct _finddata_t *d);
+int port_findclose(intptr_t h);
 
 static bool ModeWrites(const char *mode)
 {
@@ -780,23 +803,7 @@ static const char *NormalizeMode(const char *mode, char *buf, size_t cap)
 	return buf;
 }
 
-#ifdef CE_NETWORK_OFF
 FILE *port_fopen(const char *name, const char *mode)
-#else
-int PortCachedContentRoots(char *game, size_t game_size, char *user, size_t user_size)
-{
-	if (game && game_size) game[0] = 0;
-	if (user && user_size) user[0] = 0;
-	if (!game || !user || game == user || !game_size || !user_size || !gGameDir[0] || !gUserDir[0]) return 0;
-	size_t g = strlen(gGameDir), u = strlen(gUserDir);
-	if (g >= game_size || u >= user_size) return 0;
-	memcpy(game, gGameDir, g + 1);
-	memcpy(user, gUserDir, u + 1);
-	return 1;
-}
-
-static FILE *OpenFile(const char *name, const char *mode)
-#endif
 {
 	char path[MAX_PATH * 2];
 	char norm_buf[16];
@@ -807,134 +814,9 @@ static FILE *OpenFile(const char *name, const char *mode)
 					: Resolve(name, READ, path, sizeof(path));
 	if (rc != 0)
 		return NULL;
-	if (HANDLE h = writes ? NULL : ModRead(name, path))
-	{
-		int fd = _open_osfhandle((intptr_t)h, _O_RDONLY | (strchr(crt_mode, 'b') ? _O_BINARY : _O_TEXT));
-		if (fd < 0)
-		{
-			CloseHandle(h);
-			return NULL;
-		}
-		FILE *f = _fdopen(fd, crt_mode);
-		if (!f)
-			_close(fd);
-		return f;
-	}
 	return fopen(path, crt_mode);
 }
 
-#ifndef CE_NETWORK_OFF
-void PortInitializeContentRoots(void) { Init(); }
-
-FILE *port_fopen(const char *name, const char *mode)
-{
-	bool writes = ModeWrites(mode);
-	if (!CE_CompatibilityObserveAuthoredRead(name, writes, NULL, 0)) { errno = EACCES; return NULL; }
-	FILE *file = OpenFile(name, mode);
-	if (!file && !writes)
-	{
-		int open_error = errno;
-		DWORD native_error = GetLastError();
-		CE_CompatibilityAuthoredOpenFailed(name, NULL, 0);
-		errno = open_error;
-		SetLastError(native_error);
-		return NULL;
-	}
-	if (file && !writes && !CE_CompatibilityValidateOpenedFile(name, file, NULL, 0))
-	{
-		fclose(file);
-		errno = EACCES;
-		return NULL;
-	}
-	return file;
-}
-
-FILE *PortOpenLocalFile(unsigned owner, const char *name, const char *mode)
-{
-	if (!CE_BootRequested()) return port_fopen(name, mode);
-	if (!CE_BootLocalFileAllowed(owner, name, mode))
-	{
-		CE_CompatibilityUnsupportedReader(NULL, 0);
-		errno = EACCES;
-		return NULL;
-	}
-	// Card-ID's legacy "ra" is a read mode. Do not let the old substring-based COW test copy it.
-	if (mode && mode[0] == 'r' && !strchr(mode, '+'))
-	{
-		char path[MAX_PATH * 2], norm_buf[16];
-		const char *crt_mode = mode;
-		if (strchr(mode, 'a'))
-		{
-			size_t o = 0;
-			for (const char *p = mode; *p && o + 1 < sizeof(norm_buf); ++p)
-				if (*p != 'a')
-					norm_buf[o++] = *p;
-			norm_buf[o] = 0;
-			crt_mode = norm_buf;
-		}
-		return Resolve(name, READ, path, sizeof path) == 0 ? fopen(path, crt_mode) : NULL;
-	}
-	// These owners use flat names only. Open without truncation, establish the opened object and
-	// named identity, then truncate/append that same handle. This is not an atomic filesystem lock.
-	Init();
-	if (!gRootsValid || gUserInsideGame) { errno = EACCES; SetLastError(ERROR_ACCESS_DENIED); return NULL; }
-	char path[MAX_PATH * 2];
-	if (snprintf(path, sizeof path, "%s\\%s", gUserDir, name) >= (int)sizeof path) return NULL;
-	DWORD root_attributes = GetFileAttributesA(gUserDir);
-	if (root_attributes == INVALID_FILE_ATTRIBUTES || !(root_attributes & FILE_ATTRIBUTE_DIRECTORY) ||
-#ifdef CE_WIN_REPARSE_H
-		ce_win_path_is_link_a(gUserDir, root_attributes)) { errno = EACCES; return NULL; }
-#else
-		(root_attributes & FILE_ATTRIBUTE_REPARSE_POINT)) { errno = EACCES; return NULL; }
-#endif
-	HANDLE file = CreateFileA(path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ, NULL,
-		OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, NULL);
-	if (file == INVALID_HANDLE_VALUE && GetLastError() == ERROR_FILE_NOT_FOUND)
-		file = CreateFileA(path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ, NULL,
-			CREATE_NEW, FILE_FLAG_OPEN_REPARSE_POINT, NULL);
-	if (file == INVALID_HANDLE_VALUE) return NULL;
-	BY_HANDLE_FILE_INFORMATION basic = {};
-	FILE_ID_INFO opened = {}, named_id = {};
-	bool valid = GetFileType(file) == FILE_TYPE_DISK && GetFileInformationByHandle(file, &basic) &&
-#ifdef CE_WIN_REPARSE_H
-		!(basic.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !ce_win_handle_is_link(file, basic.dwFileAttributes);
-	if (valid && ce_win_handle_needs_hydration(file, basic.dwFileAttributes))
-		valid = ce_win_hydrate_handle_a(path, &file, &basic, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ, 0, 1) != 0;
-#else
-		!(basic.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT));
-#endif
-	valid = valid && basic.nNumberOfLinks == 1 && GetFileInformationByHandleEx(file, FileIdInfo, &opened, sizeof opened);
-	HANDLE named = valid ? CreateFileA(path, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-		NULL, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, NULL) : INVALID_HANDLE_VALUE;
-	valid = valid && named != INVALID_HANDLE_VALUE;
-	if (named != INVALID_HANDLE_VALUE)
-	{
-		valid = valid && GetFileInformationByHandleEx(named, FileIdInfo, &named_id, sizeof named_id) &&
-			opened.VolumeSerialNumber == named_id.VolumeSerialNumber &&
-			!memcmp(opened.FileId.Identifier, named_id.FileId.Identifier, sizeof opened.FileId.Identifier);
-		if (!CloseHandle(named)) valid = false;
-	}
-	root_attributes = GetFileAttributesA(gUserDir);
-	valid = valid && root_attributes != INVALID_FILE_ATTRIBUTES && (root_attributes & FILE_ATTRIBUTE_DIRECTORY) &&
-#ifdef CE_WIN_REPARSE_H
-		!ce_win_path_is_link_a(gUserDir, root_attributes);
-#else
-		!(root_attributes & FILE_ATTRIBUTE_REPARSE_POINT);
-#endif
-	if (!valid) { if (file != INVALID_HANDLE_VALUE) CloseHandle(file); errno = EACCES; SetLastError(ERROR_ACCESS_DENIED); return NULL; }
-	int flags = _O_WRONLY | (strchr(mode, 'b') ? _O_BINARY : _O_TEXT) | (mode[0] == 'a' ? _O_APPEND : 0);
-	int fd = _open_osfhandle((intptr_t)file, flags);
-	if (fd < 0) { CloseHandle(file); return NULL; }
-	FILE *stream = _fdopen(fd, mode);
-	if (!stream) { _close(fd); return NULL; }
-	LARGE_INTEGER zero = {};
-	valid = SetFilePointerEx(file, zero, NULL, mode[0] == 'a' ? FILE_END : FILE_BEGIN) != 0;
-	if (valid && mode[0] == 'w') valid = SetEndOfFile(file) != 0;
-	if (!valid) { fclose(stream); errno = EACCES; SetLastError(ERROR_ACCESS_DENIED); return NULL; }
-	return stream;
-}
-
-#endif
 int port_access(const char *name, int mode)
 {
 	char path[MAX_PATH * 2];
@@ -951,6 +833,12 @@ int port_mkdir(const char *name)
 
 intptr_t port_findfirst(const char *spec, struct _finddata_t *d)
 {
+	if (!d)
+	{
+		errno = EINVAL;
+		SetLastError(ERROR_INVALID_PARAMETER);
+		return -1;
+	}
 	Find *f = FindStart(spec);
 	if (!f)
 	{
@@ -971,17 +859,40 @@ intptr_t port_findfirst(const char *spec, struct _finddata_t *d)
 			errno = ENOENT;
 		return -1;
 	}
-	if (port_findnext((intptr_t)f, d) != 0)
+	intptr_t h = gFindTable.Alloc(f);
+	if (h <= 0)
+	{
+		FindFree(f);
+		errno = EMFILE;
+		SetLastError(ERROR_TOO_MANY_OPEN_FILES);
 		return -1;
-	return (intptr_t)f;
+	}
+	if (port_findnext(h, d) != 0)
+	{
+		port_findclose(h);
+		return -1;
+	}
+	return h;
 }
 
 int port_findnext(intptr_t h, struct _finddata_t *d)
 {
-	Find *f = (Find *)h;
-	if (!f || f->next >= f->count)
+	if (!d)
+	{
+		errno = EINVAL;
 		return -1;
-	const WIN32_FIND_DATAA &e = f->entries[f->next++];
+	}
+	WIN32_FIND_DATAA e;
+	{
+		std::lock_guard<std::mutex> lock(gFindTable.mutex);
+		Find *f = gFindTable.LookupLocked(h);
+		if (!f || f->next >= f->count)
+		{
+			errno = f ? ENOENT : EINVAL;
+			return -1;
+		}
+		e = f->entries[f->next++];
+	}
 	memset(d, 0, sizeof(*d));
 	d->attrib = e.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN |
 									  FILE_ATTRIBUTE_SYSTEM | FILE_ATTRIBUTE_ARCHIVE);
@@ -992,8 +903,13 @@ int port_findnext(intptr_t h, struct _finddata_t *d)
 
 int port_findclose(intptr_t h)
 {
-	if (h != -1 && h)
-		FindFree((Find *)h);
+	Find *f = gFindTable.Release(h);
+	if (!f)
+	{
+		errno = EINVAL;
+		return -1;
+	}
+	FindFree(f);
 	return 0;
 }
 
@@ -1002,53 +918,15 @@ HANDLE WINAPI PortCreateFileA(LPCSTR name, DWORD access, DWORD share, LPSECURITY
 {
 	char path[MAX_PATH * 2];
 	bool write = (access & GENERIC_WRITE) != 0;
-#ifndef CE_NETWORK_OFF
-	if (!CE_CompatibilityObserveAuthoredRead(name, write || disposition != OPEN_EXISTING ||
-		(access & ~DWORD(GENERIC_READ)), NULL, 0))
-	{
-		SetLastError(ERROR_ACCESS_DENIED);
-		return INVALID_HANDLE_VALUE;
-	}
-#endif
 	int rc = !write ? Resolve(name, READ, path, sizeof(path))
 					: (disposition == OPEN_EXISTING || disposition == OPEN_ALWAYS) ? CopyOnWrite(name, path, sizeof(path))
 																				   : Resolve(name, WRITE, path, sizeof(path));
 	if (rc != 0)
 	{
-#ifndef CE_NETWORK_OFF
-		int open_error = errno;
-		if (!write) CE_CompatibilityAuthoredOpenFailed(name, NULL, 0);
-		errno = open_error;
-#endif
 		SetLastError(ERROR_ACCESS_DENIED);
 		return INVALID_HANDLE_VALUE;
 	}
-#ifdef CE_NETWORK_OFF
-	if (HANDLE h = write ? NULL : ModRead(name, path))
-		return h;
 	return CreateFileA(path, access, share, sa, disposition, flags, templ);
-#else
-	HANDLE file = write ? NULL : ModRead(name, path);	// a verified read-only replacement (mods), opened by the mod layer
-	if (!file)
-		file = CreateFileA(path, access, share, sa, disposition, flags, templ);
-	if (file == INVALID_HANDLE_VALUE)
-	{
-		DWORD open_error = GetLastError();
-		int crt_error = errno;
-		if (!write) CE_CompatibilityAuthoredOpenFailed(name, NULL, 0);
-		errno = crt_error;
-		SetLastError(open_error);
-		return INVALID_HANDLE_VALUE;
-	}
-	if (file != INVALID_HANDLE_VALUE && !write &&
-		!CE_CompatibilityValidateOpenedNative(name, (intptr_t)file, NULL, 0))
-	{
-		CloseHandle(file);
-		SetLastError(ERROR_ACCESS_DENIED);
-		return INVALID_HANDLE_VALUE;
-	}
-	return file;
-#endif
 }
 
 // Search handles are the port's own (a merged listing); they never reach kernel32.
@@ -1115,39 +993,12 @@ DWORD WINAPI PortGetFileAttributesA(LPCSTR name)
 	return Resolve(name, READ, path, sizeof(path)) == 0 ? GetFileAttributesA(path) : INVALID_FILE_ATTRIBUTES;
 }
 
-// A mod's file reaches WinMM as the handle of its verified snapshot: no path is opened a second time, the wave reader then runs on the standard file procedure as it does for the
-// game's own files, and mmioClose closes the handle, which removes the snapshot. Only a plain read is served: a probe (MMIO_EXIST and the like), a caller's buffer or a caller's
-// I/O procedure keeps its meaning and takes the game's file. The mod layer is asked only when a mod may replace this read at all (ModMayReplace, as before the
-// snapshot reader): with no mod enabled, or a user-folder copy in the way, it is not consulted.
 HMMIO WINAPI PortMmioOpenA(LPSTR name, LPMMIOINFO info, DWORD flags)
 {
-#ifndef CE_NETWORK_OFF
-	if (!CE_CompatibilityUnsupportedReader(NULL, 0))
-	{
-		if (info) info->wErrorRet = MMIOERR_CANNOTOPEN;
-		SetLastError(ERROR_ACCESS_DENIED);
-		return NULL;
-	}
-#endif
 	char path[MAX_PATH * 2];
 	bool write = (flags & (MMIO_WRITE | MMIO_READWRITE)) != 0;
 	if (Resolve(name, write ? WRITE : READ, path, sizeof(path)) != 0)
 		return NULL;
-	if (!write && ModMayReplace(name, path) && !(flags & (MMIO_CREATE | MMIO_DELETE | MMIO_EXIST | MMIO_PARSE | MMIO_GETTEMP)) &&
-		(!info || (!info->pchBuffer && !info->pIOProc && (!info->fccIOProc || info->fccIOProc == FOURCC_DOS))))
-		if (HANDLE snapshot = ModRead(name, path))
-		{
-			MMIOINFO reader = info ? *info : MMIOINFO{};
-			reader.fccIOProc = FOURCC_DOS;
-			reader.adwInfo[0] = HandleToUlong(snapshot);
-			reader.adwInfo[1] = reader.adwInfo[2] = 0;
-			HMMIO opened = mmioOpenA(NULL, &reader, flags);
-			if (!opened)
-				CloseHandle(snapshot);
-			if (info)
-				*info = reader;
-			return opened;
-		}
 	return mmioOpenA(path, info, flags);
 }
 }

@@ -1,28 +1,9 @@
-#ifndef BEA_SEALED /* ce: 0265 */
-#ifdef CE_VERSION
-extern "C" bool PortCeMuseumAuthoredMap();
-extern "C" void PortCeMuseumAuthoredBackdrop();
-#endif
-#endif /* ce */
 // DXEngine.cpp: implementation of the CDXEngine class.
 //
 //////////////////////////////////////////////////////////////////////
 
 #ifndef BEA_SEALED /* ce: 0070 */
 #include "../platform/common/portlog.h"
-#endif /* ce */
-#ifndef BEA_SEALED /* ce: 0209 0255 0256 */
-
-#ifdef CE_VERSION
-extern "C" void PortCeWorldViewCapture();
-extern "C" void PortCeMuseumViewCapture();
-extern "C" void PortCeMuseumHallDraw();
-#endif
-#endif /* ce */
-#ifndef BEA_SEALED /* ce: 0240 */
-#ifdef CE_VERSION
-extern "C" int PortCePlayUnitShowsBattleline(int viewpoint) __attribute__((weak));	// patch 0240: ce_playunit.cpp, a driven unit keeps the radio and the battle line
-#endif
 #endif /* ce */
 #include "common.h"
 #ifndef BEA_SEALED /* ce: 0133 */
@@ -54,11 +35,6 @@ extern "C" int PortCePlayUnitShowsBattleline(int viewpoint) __attribute__((weak)
 #include	"ParticleManager.h"
 #include	"ParticleSet.h"
 #include	"Line.h"
-#ifndef BEA_SEALED /* ce: 0366 */
-#ifdef CE_VERSION
-extern "C" bool PortCeMuseumVisitActive(void);
-#endif
-#endif /* ce */
 #include	"UMTexture.h"
 #include	"DXHud.h"
 #include	"Lights.h"
@@ -105,12 +81,6 @@ extern "C" bool PortCeMuseumVisitActive(void);
 CTweakSLONG	OLD_WATER_TIMING("OLD_WATER_TIMING", 0);	// retail PC (0053d310)
 // FUNCTION: 0x0053d310 init:OLD_WATER_TIMING
 // FUNCTION: 0x0053d330 exit:OLD_WATER_TIMING
-#ifndef BEA_SEALED /* ce: 0379 */
-#ifdef CE_VERSION
-extern "C" bool PortCeSanctuarySkipOutdoorWorld(void);
-extern "C" void PortCeSanctuaryRenderCinemaPlayer(int viewpoint);
-#endif
-#endif /* ce */
 CDXEngine		ENGINE;
 // FUNCTION: 0x0053d340 init:ENGINE
 // FUNCTION: 0x0053d390 exit:ENGINE
@@ -665,13 +635,6 @@ void CDXEngine::ShutdownRestartLoop()
 
 
 // This is stuff that can be drawn during the VBLANK if you get really silly.
-#ifndef BEA_SEALED /* ce: 0271 */
-#ifdef CE_VERSION
-bool PortCeCmdHideCockpit();
-#else
-#define PortCeCmdHideCockpit() false
-#endif
-#endif /* ce */
 #ifndef BEA_SEALED /* ce: 0309 */
 #include "ce_hooks.h"	// Port: the CE hook points (port/game/ce_hooks.h)
 #endif /* ce */
@@ -693,22 +656,11 @@ static void draw_fairly_late_stuff(CPlayer *player, int viewpoint)
 	if(!CLIPARAMS.mKillHUD)
 #endif
 	{
-#ifndef BEA_SEALED /* ce: 0366 */
-#ifdef CE_VERSION
-		// patch 0366: Clean Visitor Mode hides walker gun barrels and cockpit bezel during Museum visits
-		if (PortCeMuseumVisitActive())
-			player = NULL;
-#endif
-#endif /* ce */
 		if (player)
 		{
 			CBattleEngine *be = player->GetBattleEngine();
 			
-#ifndef BEA_SEALED /* ce: 0271 */
-			if (!PortCeCmdHideCockpit() && be && (!be->IsDying()) && (player->ShouldRenderInternalCockpit() == TRUE))
-#else
 			if (be && (!be->IsDying()) && (player->ShouldRenderInternalCockpit() == TRUE))
-#endif /* ce */
 			{
 				// Turn the z-buffer back on for the sake of the sun visibility tester.
 #if TARGET == XBOX
@@ -791,23 +743,7 @@ static FMatrix prev_vmatrix;
 
 HRESULT CDXEngine::Render(int viewpoint)	// FUNCTION: 0x0053e2e0
 {
-#ifndef BEA_SEALED /* ce: 0353 */
-#ifdef CE_VERSION
-	// CE: while a CE view draws the world from its own camera, draw the view's pass first inside the render fence (components, motion
-	// controllers, mesh poses and shadow manager saved and restored) and then the cockpit's own pass unseen, leaving the battle exactly
-	// as the cockpit's drawing alone leaves it (ce_cmdmap.cpp, PortCeCmdRenderWorld).
-	extern bool PortCeCmdRenderWorld(int viewpoint);
-	if (PortCeCmdRenderWorld(viewpoint))
-		return S_OK;
-#endif
-#endif /* ce */
 	SetNearZ(DEFAULT_Z_NEAR);	// retail PC: every viewpoint starts from the default near plane (0053e307)
-#ifndef BEA_SEALED /* ce: 0397 */
-#ifdef CE_VERSION
-	if (PortCeMuseumAuthoredMap())
-		SetNearZ(0.25f);
-#endif
-#endif /* ce */
 
 	if (!mCamera[viewpoint])
 		return S_OK;  //! JCL - er..!!
@@ -860,11 +796,6 @@ HRESULT CDXEngine::Render(int viewpoint)	// FUNCTION: 0x0053e2e0
 
 		if (viewpoint == which_view_lod)
 		{
-#ifndef BEA_SEALED /* ce: 0265 */
-#ifdef CE_VERSION
-			if (!PortCeMuseumAuthoredMap())
-#endif
-#endif /* ce */
 			mLandscape->CalcLODs(mGamut, viewpoint);
 		}
 
@@ -872,11 +803,6 @@ HRESULT CDXEngine::Render(int viewpoint)	// FUNCTION: 0x0053e2e0
 	}
 	else
 	{
-#ifndef BEA_SEALED /* ce: 0265 */
-#ifdef CE_VERSION
-		if (!PortCeMuseumAuthoredMap())
-#endif
-#endif /* ce */
 		mLandscape->CalcLODs(mGamut, viewpoint);
 	}
 
@@ -889,11 +815,6 @@ HRESULT CDXEngine::Render(int viewpoint)	// FUNCTION: 0x0053e2e0
 	// Render shadows
 	SwitchAllLights(FALSE);					// don't want lights showing on shadows
 
-#ifndef BEA_SEALED /* ce: 0381 */
-#ifdef CE_VERSION
-	if (!PortCeMuseumAuthoredMap())
-#endif
-#endif /* ce */
 	SHADOWS.RenderTextures();			// render shadows picked last frame
 
 	{
@@ -914,11 +835,6 @@ HRESULT CDXEngine::Render(int viewpoint)	// FUNCTION: 0x0053e2e0
 
 	// Move debris into position around the camera
 
-#ifndef BEA_SEALED /* ce: 0381 */
-#ifdef CE_VERSION
-	if (!PortCeMuseumAuthoredMap())
-#endif
-#endif /* ce */
 	CDebris::ShuffleDebris(mCamera[mCurrentViewpoint]->GetPos());
 
 	float wlevel;
@@ -941,12 +857,6 @@ HRESULT CDXEngine::Render(int viewpoint)	// FUNCTION: 0x0053e2e0
 		// finish setting up the fog
 		RENDERINFO.SetFogColour(MAP.GetFog());
 		RENDERINFO.SetFogDensity(MapFogDensity(MAP));	// STAND-IN (operand-order), see MapFogDensity
-#ifndef BEA_SEALED /* ce: 0397 */
-#ifdef CE_VERSION
-		if (PortCeMuseumAuthoredMap())
-			RENDERINFO.SetFogEnabled(false);
-#endif
-#endif /* ce */
 
 		//********************************************************
 		//** SKY
@@ -959,12 +869,6 @@ HRESULT CDXEngine::Render(int viewpoint)	// FUNCTION: 0x0053e2e0
 #endif /* ce */
 			RENDERINFO.SetProjection(1.0f,vfar, zoom ,zoom*mCamera[mCurrentViewpoint]->GetAspectRatio());
 
-#ifndef BEA_SEALED /* ce: 0265 */
-#ifdef CE_VERSION
-			if (PortCeMuseumAuthoredMap()) PortCeMuseumAuthoredBackdrop();
-			else
-#endif
-#endif /* ce */
 			mKempyCube->Render();
 		}
 
@@ -977,71 +881,24 @@ HRESULT CDXEngine::Render(int viewpoint)	// FUNCTION: 0x0053e2e0
 		else
 #endif /* ce */
 		RENDERINFO.SetProjection(mNearZ,howfar,mNearZ*zoom,mNearZ*zoom*mCamera[mCurrentViewpoint]->GetAspectRatio());
-#ifndef BEA_SEALED /* ce: 0209 0255 */
-#ifdef CE_VERSION
-    PortCeWorldViewCapture();
-    PortCeMuseumViewCapture();
-#endif
-#endif /* ce */
 
-#ifndef BEA_SEALED /* ce: 0265 */
-		if (mRenderLandscape
-#ifdef CE_VERSION
-		    && !PortCeMuseumAuthoredMap()
-#endif
-		)
-#else
 		if (mRenderLandscape)
-#endif /* ce */
 		{
-#ifndef BEA_SEALED /* ce: 0379 */
-#ifdef CE_VERSION
-			if (!PortCeSanctuarySkipOutdoorWorld())
-			{
-#endif
-#endif /* ce */
 			mLandscape->Render(mGamut, viewpoint);
 
 			SHADOWS.RenderLandscapeShadows();
 			ReallySetDefaultMaterial();
-#ifndef BEA_SEALED /* ce: 0379 */
-#ifdef CE_VERSION
-			}
-			else
-			{
-				LT.D3D_Clear(0, NULL, D3DCLEAR_TARGET, 0x000a0c12, 1.0f, 0L);
-			}
-#endif
-#endif /* ce */
 		}
 		SHADOWS.TestDraw();
-#ifndef BEA_SEALED /* ce: 0256 */
-#ifdef CE_VERSION
-		PortCeMuseumHallDraw();	// the hall is opaque world geometry: drawn with the world's view and projection, before the machines and particles test against it
-#endif
-#endif /* ce */
 
 		// retail PC: the water draws here unless OLD_WATER_TIMING asks for after the world, and never in the
 		// reflection pass (0053e6b4, 0053e7cb)
-#ifndef BEA_SEALED /* ce: 0379 */
-#ifdef CE_VERSION
-		if (!OLD_WATER_TIMING.mValue && !gMirrorPass && !PortCeSanctuarySkipOutdoorWorld())
-#else
 		if (!OLD_WATER_TIMING.mValue && !gMirrorPass)
-#endif
-#else
-		if (!OLD_WATER_TIMING.mValue && !gMirrorPass)
-#endif /* ce */
 		{
 			SetModulate2X(FALSE);
 			RENDERINFO.SetLightingEnabled(FALSE);
 			if (!mRenderReflections)
 			{
-#ifndef BEA_SEALED /* ce: 0265 */
-#ifdef CE_VERSION
-				if (!PortCeMuseumAuthoredMap())
-#endif
-#endif /* ce */
 				mWater->Render(wlevel);
 			}
 			RENDERINFO.SetLightingEnabled(TRUE);
@@ -1078,22 +935,7 @@ HRESULT CDXEngine::Render(int viewpoint)	// FUNCTION: 0x0053e2e0
 			float bias = -1.0f;
 			LT.SSS_NoCache(0, D3DSAMP_MIPMAPLODBIAS,	*((LPDWORD) (&bias)));
 
-#ifndef BEA_SEALED /* ce: 0379 */
-#ifdef CE_VERSION
-			if (!PortCeSanctuarySkipOutdoorWorld())
-			{
-#endif
-#endif /* ce */
 			WORLD.Render(mGamut,FALSE,SHADOWS.BlobShadowsEnabled());		// render objects
-#ifndef BEA_SEALED /* ce: 0379 */
-#ifdef CE_VERSION
-			}
-			else
-			{
-				PortCeSanctuaryRenderCinemaPlayer(viewpoint);
-			}
-#endif
-#endif /* ce */
 
 			LT.SSS_NoCache(0, D3DSAMP_MIPMAPLODBIAS,	0);
 			SetMipFilterLinear(0);												// retail PC (0053e791)
@@ -1101,21 +943,10 @@ HRESULT CDXEngine::Render(int viewpoint)	// FUNCTION: 0x0053e2e0
 			LT.SSS_NoCache(0, D3DSAMP_MAXANISOTROPY,	1);
 		}
 
-#ifndef BEA_SEALED /* ce: 0379 0381 */
-#ifdef CE_VERSION
-		if (!PortCeSanctuarySkipOutdoorWorld() && !PortCeMuseumAuthoredMap())
-		{
-#endif
-#endif /* ce */
 		CIMPOSTER::RenderAllImposters();	// Render cache of all imposter stuff
 
 		// Render fast trees
 		TREES.Render();
-#ifndef BEA_SEALED /* ce: 0379 */
-#ifdef CE_VERSION
-		}
-#endif
-#endif /* ce */
 
 		// Update RTMesh render tracking stuff, kill redundant FoRs, etc
 
@@ -1126,25 +957,12 @@ HRESULT CDXEngine::Render(int viewpoint)	// FUNCTION: 0x0053e2e0
 #endif /* ce */
 		CRTMesh::UpdateRenderLists();
 
-#ifndef BEA_SEALED /* ce: 0379 */
-#ifdef CE_VERSION
-		if (OLD_WATER_TIMING.mValue && !gMirrorPass && !PortCeSanctuarySkipOutdoorWorld())
-#else
 		if (OLD_WATER_TIMING.mValue && !gMirrorPass)
-#endif
-#else
-		if (OLD_WATER_TIMING.mValue && !gMirrorPass)
-#endif /* ce */
 		{
 			SetModulate2X(FALSE);
 			RENDERINFO.SetLightingEnabled(FALSE);
 			if (!mRenderReflections)
 			{
-#ifndef BEA_SEALED /* ce: 0265 */
-#ifdef CE_VERSION
-				if (!PortCeMuseumAuthoredMap())
-#endif
-#endif /* ce */
 				mWater->Render(wlevel);
 			}
 			RENDERINFO.SetLightingEnabled(TRUE);
@@ -1153,15 +971,7 @@ HRESULT CDXEngine::Render(int viewpoint)	// FUNCTION: 0x0053e2e0
 
 		DEBUGMARKERS.Render();				// Render debug markers
 
-#ifndef BEA_SEALED /* ce: 0379 0381 */
-#ifdef CE_VERSION
-		if (SHADOWS.BlobShadowsEnabled() && !PortCeSanctuarySkipOutdoorWorld() && !PortCeMuseumAuthoredMap())
-#else
 		if (SHADOWS.BlobShadowsEnabled())
-#endif
-#else
-		if (SHADOWS.BlobShadowsEnabled())
-#endif /* ce */
 		{
 			LT.SRS(D3DRS_ALPHABLENDENABLE, TRUE);
 			SHADOWS.DrawAllBlobShadows();		// Render VB contents out
@@ -1186,24 +996,8 @@ HRESULT CDXEngine::Render(int viewpoint)	// FUNCTION: 0x0053e2e0
 			}
 
 			{
-#ifndef BEA_SEALED /* ce: 0397 */
-#ifdef CE_VERSION
-				if (!PortCeMuseumAuthoredMap())
-#endif
-#endif /* ce */
 				RENDERINFO.SetFogEnabled(true);
-#ifndef BEA_SEALED /* ce: 0379 0397 */
-#ifdef CE_VERSION
-				if (!PortCeSanctuarySkipOutdoorWorld() && !PortCeMuseumAuthoredMap())
-				{
-#endif
-#endif /* ce */
 				PARTICLE_MANAGER.RenderMeshes();	// needs to be here to share the lighting model..
-#ifndef BEA_SEALED /* ce: 0379 */
-#ifdef CE_VERSION
-				}
-#endif
-#endif /* ce */
 			}
 		}
 
@@ -1211,18 +1005,7 @@ HRESULT CDXEngine::Render(int viewpoint)	// FUNCTION: 0x0053e2e0
 
 // Render effects
 
-#ifndef BEA_SEALED /* ce: 0379 0397 */
-#ifdef CE_VERSION
-	if (!PortCeSanctuarySkipOutdoorWorld() && !PortCeMuseumAuthoredMap())
-	{
-#endif
-#endif /* ce */
 	CAtmospherics::RenderAll();
-#ifndef BEA_SEALED /* ce: 0379 */
-#ifdef CE_VERSION
-	}
-#endif
-#endif /* ce */
 
 	//********************************************************
 	//** MAPWHO DEBUG
@@ -1275,15 +1058,7 @@ HRESULT CDXEngine::Render(int viewpoint)	// FUNCTION: 0x0053e2e0
 
 		LT.D3D_SetMaterial(STATE.GetDefaultMaterial());
 
-#ifndef BEA_SEALED /* ce: 0379 */
-#ifdef CE_VERSION
-		if (!DebugNoParticles() && !gMirrorPass && !PortCeSanctuarySkipOutdoorWorld())
-#else
 		if (!DebugNoParticles() && !gMirrorPass)
-#endif
-#else
-		if (!DebugNoParticles() && !gMirrorPass)
-#endif /* ce */
 			PARTICLE_MANAGER.RenderOther();
 	}
 
@@ -1512,27 +1287,10 @@ HRESULT	CDXEngine::PostRender(CViewport *viewport)	// FUNCTION: 0x0053ecc0
 
 			if (player)
 			{
-#ifndef BEA_SEALED /* ce: 0149 */
-#ifdef CE_NETWORK_OFF
 				if ((GAME.GetCamera(i)->GetShowHUD()))
-#else
-				if (CE_WorldViewShowHUD(i, player))
-#endif
-#else
-				if ((GAME.GetCamera(i)->GetShowHUD()))
-#endif /* ce */
-#ifndef BEA_SEALED /* ce: 0108 0133 */
-#endif /* ce */
 					render=TRUE;
 			}
 		}
-#ifndef BEA_SEALED /* ce: 0240 */
-#ifdef CE_VERSION
-		// patch 0240: a unit's view shows no HUD, but while the player drives one the radio and the battle line stay
-		if (!render && PortCePlayUnitShowsBattleline && PortCePlayUnitShowsBattleline(0))
-			render=TRUE;
-#endif
-#endif /* ce */
 
 		if (render)
 #ifndef BEA_SEALED /* ce: 0133 */
@@ -1567,13 +1325,6 @@ HRESULT	CDXEngine::PostRender(CViewport *viewport)	// FUNCTION: 0x0053ecc0
 		GAME.GetMessageLog()->Render(viewport) ;
 		GAME.GetLevelBriefingLog()->Render(viewport) ;
 		GAME.GetPauseMenu()->Render() ;
-#ifndef BEA_SEALED /* ce: 0231 */
-#ifndef CE_NETWORK_OFF
-#ifdef CE_VERSION
-		{ void PortCeNetRingRender(); PortCeNetRingRender(); }	// Port (patch 0231): a network mission's ring (port/game/ce_network_ring.cpp)
-#endif
-#endif
-#endif /* ce */
 		gInFrontEnd = false;
 
  		RENDERINFO.SetFogEnabled(false);
@@ -1664,27 +1415,15 @@ HRESULT	CDXEngine::PostRender(CViewport *viewport)	// FUNCTION: 0x0053ecc0
 	{
 #endif /* ce */
 		GAMEINTERFACE.Render();
-#ifndef BEA_SEALED /* ce: 0092 0108 0137 0201 */
+#ifndef BEA_SEALED /* ce: 0092 0108 0137 */
 #ifdef CE_VERSION
 		PortCePaletteRender();
 		PortCePhotoRender();
-#ifndef CE_NETWORK_OFF
-#if defined(CE_NETWORK_TEXT)
-		{ extern void PortCeChatRender(); PortCeChatRender(); }
-#endif
-#endif
 		PortCeNoticeRender();
 #endif
 	}
 #endif /* ce */
 
-#ifndef BEA_SEALED /* ce: 0162 */
-#ifdef CE_VERSION
-	void PortCeCmdRender();	// patch 0162: port/game/ce_cmdmap.cpp (declared here, not with the others, so that this patch does not lean on theirs)
-	if (!gMirrorPass)
-		PortCeCmdRender();	// the commander map, over everything else the frame drew
-#endif
-#endif /* ce */
 #ifndef BEA_SEALED /* ce: 0311 */
 	if (!gMirrorPass) ce_hook_draw_overlay();	// CE hook point (port/game/ce_hooks.h): over the CE overlays
 #endif /* ce */

@@ -34,11 +34,6 @@ void CRelaxedSquad::Shutdown()	// FUNCTION: 0x004ea460
 	SUPERTYPE::Shutdown();
 }
 
-#ifndef BEA_SEALED /* ce: 0160 */
-#ifdef CE_VERSION
-int CeCommanderRelaxed(void *squad, FVector *pos);	// patch 0160: port/game/ce_commander.cpp
-#endif
-#endif /* ce */
 //******************************************************************************************
 // Each few seconds: forget the members that have gone, move the centre towards the target, and send the idle members
 // there.
@@ -79,20 +74,9 @@ void CRelaxedSquad::Unknown66(CScheduledEvent *event)	// FUNCTION: 0x004ea4d0
 		mPos += d;
 	}
 
-#ifndef BEA_SEALED /* ce: 0160 */
-#ifdef CE_VERSION
-	int ceOrder = CeCommanderRelaxed(this, &mPos);	// patch 0160: 0 no order, 1 mPos is the commanded goal, 2 leave the members alone
-#endif
-#endif /* ce */
 	ListIterator<CActiveReader<CUnit> >	it(&mMembers);
 	for (CActiveReader<CUnit> *r = it.First(); r; r = it.Next())
 	{
-#ifndef BEA_SEALED /* ce: 0160 */
-#ifdef CE_VERSION
-		if (ceOrder == 2)
-			break;
-#endif
-#endif /* ce */
 		CUnit	*unit = r->ToRead();
 		if ((unit) && (!unit->GetCurrentTarget()))
 		{

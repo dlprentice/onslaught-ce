@@ -17,19 +17,12 @@
 #include	"mouse.h"
 #include	"TransitionHelpers.h"
 #include	"SpriteRenderer.h"
-#ifndef BEA_SEALED /* ce: 0374 */
-#ifdef CE_VERSION
-extern "C" int PortCeMultiBePlaySideIsMuspell(void) __attribute__((weak));
-extern "C" void PortCeMultiBeDrawMpStartStatus(float transition) __attribute__((weak));
-#endif
-#endif /* ce */
 
 // FUNCTION: 0x0051dab0 init:ZERO_FVECTOR
 // FUNCTION: 0x0051dad0 init:ID_FMATRIX
 
-#ifndef BEA_SEALED /* ce: 0375 0382 */
+#ifndef BEA_SEALED /* ce: 0382 */
 #ifdef CE_VERSION
-extern "C" int PortCeSoloSkirmishActive(void) __attribute__((weak));
 extern "C" bool PortCeBonusCancelMpStart(void) __attribute__((weak));
 #endif
 #endif /* ce */
@@ -128,18 +121,19 @@ void	CFEPMultiplayerStart::ChangeConfig(SINT button, SINT player)
 // FUNCTION: 0x0051de60
 void	CFEPMultiplayerStart::ButtonPressed(SINT button, float val)
 {
-#ifndef BEA_SEALED /* ce: 0375 */
+#ifndef BEA_SEALED /* ce: 0384 */
 #ifdef CE_VERSION
-	if (!(PortCeSoloSkirmishActive && PortCeSoloSkirmishActive()) &&
-	    (RECONNECT_INTERFACE[1].GetState() != CReconnectInterface::OK) &&
+	if ((RECONNECT_INTERFACE[1].GetState() != CReconnectInterface::OK) &&
 	    !((button == BUTTON_FRONTEND_MENU_BACK) && (FRONTEND.mReceivingButtonActionPort == mPort[0])))
+		return;
 #else
 	if (RECONNECT_INTERFACE[1].GetState() != CReconnectInterface::OK)
+		return;
 #endif
 #else
 	if (RECONNECT_INTERFACE[1].GetState() != CReconnectInterface::OK)
-#endif /* ce */
 		return;
+#endif /* ce */
 
 	SINT	player = -1;
 	if (FRONTEND.mReceivingButtonActionPort == mPort[0])
@@ -352,17 +346,7 @@ void	CFEPMultiplayerStart::Render(float transition, EFrontEndPage dest)
 		FED.mCamera.mPos = FVector(0.f, -7.f, -1.4f);
 		FRONTEND.UpdateCamera();
 
-#ifndef BEA_SEALED /* ce: 0374 */
-#ifdef CE_VERSION
-		const bool ceSwapPreview = (PortCeMultiBePlaySideIsMuspell && PortCeMultiBePlaySideIsMuspell()) != 0;
-		const bool ceShowMuspell = (FRONTEND.mFEPMultiplayer.mCY > 0) && (ceSwapPreview ? (i == 0) : (i == 1));
-		if (ceShowMuspell)
-#else
 		if ((i == 1) && (FRONTEND.mFEPMultiplayer.mCY > 0))
-#endif
-#else
-		if ((i == 1) && (FRONTEND.mFEPMultiplayer.mCY > 0))
-#endif /* ce */
 		{
 			if (!mThing[1])
 				continue;
@@ -397,8 +381,7 @@ void	CFEPMultiplayerStart::Render(float transition, EFrontEndPage dest)
 	const bool ceMenus = PortCeMenus();
 	const bool ceInputOk = (transition == 1.f) &&
 	                       (RECONNECT_INTERFACE[0].GetState() == CReconnectInterface::OK) &&
-	                       ((PortCeSoloSkirmishActive && PortCeSoloSkirmishActive()) ||
-	                        (RECONNECT_INTERFACE[1].GetState() == CReconnectInterface::OK));
+	                       (RECONNECT_INTERFACE[1].GetState() == CReconnectInterface::OK);
 #endif
 #endif /* ce */
 	for (i = 0; i < 2; i++)
@@ -505,23 +488,9 @@ void	CFEPMultiplayerStart::Render(float transition, EFrontEndPage dest)
 		CFEPBEConfig::RenderRatingPips(((i == 0) ? -182.f : 115.f) + 380.f, 360.f, float(total2) / float(count) / 5.0f, white);
 	}
 
-#ifndef BEA_SEALED /* ce: 0375 */
-#ifdef CE_VERSION
-	if ((mPort[1] != -1) && !(PortCeSoloSkirmishActive && PortCeSoloSkirmishActive()))
-#else
 	if (mPort[1] != -1)
-#endif
-#else
-	if (mPort[1] != -1)
-#endif /* ce */
 		RECONNECT_INTERFACE[1].Render(NULL, FRONTEND.GetController(mPort[1]), TRUE);
 
-#ifndef BEA_SEALED /* ce: 0374 */
-#ifdef CE_VERSION
-	if (PortCeMultiBeDrawMpStartStatus)
-		PortCeMultiBeDrawMpStartStatus(transition);
-#endif
-#endif /* ce */
 	FRONTEND.DrawTitleBar(FET.GetText(FEX_BE_CONFIG), transition, dest);
 	FRONTEND.GetCommonPage()->RenderHelpText(5, transition);
 	FRONTEND.GetCommonPage()->RenderHelpText(1, transition);

@@ -210,76 +210,6 @@ CDataType	*gEventArg;				// 0089c528: the one argument an event passes
 
 static WCHAR	sSpeaker[256];			// 0089c328: AddMessage's speaker
 
-#ifndef BEA_SEALED /* ce: 0182 */
-#ifdef CE_VERSION
-// An active script may replace itself only after OP_CALL has finished touching it. The game owns both
-// monitored objects; these readers cancel the request if either goes away before the instruction returns.
-struct CeSelfReplacement
-{
-    CActiveReader<IScript> script;
-    CActiveReader<CComplexThing> owner;
-    char name[256];
-    CVM *vm;
-    bool pending;
-    CeSelfReplacement() : vm(NULL), pending(false) { name[0] = '\0'; }
-};
-static CeSelfReplacement sCeSelfReplacement;
-
-static bool PortCeDeferSelfReplacement(IScript *script, const char *name)
-{
-    extern bool PortModLevelSupplied(int level);
-    if (!MISSION_SCRIPT_VM.mRunning || MISSION_SCRIPT_VM.mCode != script->mCode ||
-        !script->mDefaultThing || script->mThing != script->mDefaultThing ||
-        script->mDefaultThing->GetMissionScript() != script ||
-        !PortModLevelSupplied(GAME.GetCurrentLevel()))
-        return false;
-    if (sCeSelfReplacement.pending)
-    {
-        LOG.AddString("CE: a second self-replacement during one instruction was ignored.\n");
-        return true;
-    }
-    size_t i = 0;
-    if (name)
-    {
-        for (; i + 1 < sizeof(sCeSelfReplacement.name) && name[i]; ++i)
-            sCeSelfReplacement.name[i] = name[i];
-    }
-    sCeSelfReplacement.name[i] = '\0';
-    sCeSelfReplacement.script.SetReader(script);
-    sCeSelfReplacement.owner.SetReader(script->mDefaultThing);
-    sCeSelfReplacement.vm = &MISSION_SCRIPT_VM;
-    sCeSelfReplacement.pending = true;
-    return true;
-}
-
-// Called immediately after each instruction, before the VM reads its code again. This ends the old
-// execution, clears its stack and only then lets SetScript delete the old script and install its successor.
-bool PortCeCompleteSelfReplacement(CVM *vm)
-{
-    if (!sCeSelfReplacement.pending || sCeSelfReplacement.vm != vm)
-        return false;
-    IScript *old = sCeSelfReplacement.script.ToRead();
-    CComplexThing *owner = sCeSelfReplacement.owner.ToRead();
-    char name[sizeof(sCeSelfReplacement.name)];
-    size_t i = 0;
-    for (; i + 1 < sizeof(name) && sCeSelfReplacement.name[i]; ++i)
-        name[i] = sCeSelfReplacement.name[i];
-    name[i] = '\0';
-    sCeSelfReplacement.name[0] = '\0';
-    sCeSelfReplacement.script.SetReader(NULL);
-    sCeSelfReplacement.owner.SetReader(NULL);
-    sCeSelfReplacement.pending = false;
-    sCeSelfReplacement.vm = NULL;
-    vm->mStack.Clear();
-    vm->mRunning = FALSE;
-    vm->mCode = NULL;
-    if (owner && old && owner->GetMissionScript() == old)
-        owner->SetScript(name);
-    return true;
-}
-#endif
-
-#endif /* ce */
 
 //******************************************************************************************
 IScript::IScript(CComplexThing *thing, CMissionScriptObjectCode *code)	// FUNCTION: 0x005333b0
@@ -307,26 +237,10 @@ IScript::~IScript()	// FUNCTION: 0x00533450
 //******************************************************************************************
 void	IScript::Init()	// FUNCTION: 0x00533500
 {
-#ifndef BEA_SEALED /* ce: 0182 */
-#ifdef CE_VERSION
-    // Init has more work after the event; a self-replacement may destroy this script during the call.
-    extern bool PortModLevelSupplied(int level);
-    bool watchSelf = PortModLevelSupplied(GAME.GetCurrentLevel());
-    CActiveReader<IScript> self;
-    if (watchSelf)
-        self.SetReader(this);
-#endif
-#endif /* ce */
 	if (GAME.GetGameState() == GAME_STATE_LEVEL_LOST)
 		MISSION_SCRIPT_VM.Clean();
 	else
 		MISSION_SCRIPT_VM.CallEvent(mCode, SCRIPT_EVENT_INIT, NULL, 0);
-#ifndef BEA_SEALED /* ce: 0182 */
-#ifdef CE_VERSION
-    if (watchSelf && !self.ToRead())
-        return;
-#endif
-#endif /* ce */
 
 	// the event functions listen for their named events
 	SPtrSet<CEventFunction>	*functions = &mCode->mEventFunctions;
@@ -368,17 +282,6 @@ void	IScript::Arrived(int value)	// FUNCTION: 0x005335d0
 //******************************************************************************************
 void	IScript::StartedDying()	// FUNCTION: 0x00533660
 {
-#ifndef BEA_SEALED /* ce: 0176 */
-#ifdef CE_VERSION
-	// patch 0176: entered while the VM runs (a script's Damage native started this unit dying), in a level a mod supplies: it waits for the next frame
-	extern bool PortCeScriptDeferNested(int level, const char *entry);	// port/platform/common/ce_script_guard.cpp
-	if (MISSION_SCRIPT_VM.mRunning && PortCeScriptDeferNested(GAME.GetCurrentLevel(), "startedDying"))
-	{
-		EVENT_MANAGER.AddEvent(SCRIPT_MESSAGE_DEFERRED_STARTED_DYING, this, NEXT_FRAME);
-		return;
-	}
-#endif
-#endif /* ce */
 	if (GAME.GetGameState() == GAME_STATE_LEVEL_LOST)
 		MISSION_SCRIPT_VM.Clean();
 	else
@@ -405,17 +308,6 @@ void	IScript::Hit(CComplexThing *other)	// FUNCTION: 0x00533690
 //******************************************************************************************
 void	IScript::Died()	// FUNCTION: 0x005337e0
 {
-#ifndef BEA_SEALED /* ce: 0176 */
-#ifdef CE_VERSION
-	// patch 0176: as StartedDying in its test, not in its effect: under the guard this handler is dropped, not delayed. Every caller deletes the script in its next statement, which clears the event's target, and the event manager skips an event that has none (port/tools/script_guard_died_tests.py runs that chain); the event would arrive only for a caller that kept its script
-	extern bool PortCeScriptDeferNested(int level, const char *entry);
-	if (MISSION_SCRIPT_VM.mRunning && PortCeScriptDeferNested(GAME.GetCurrentLevel(), "died"))
-	{
-		EVENT_MANAGER.AddEvent(SCRIPT_MESSAGE_DEFERRED_DIED, this, NEXT_FRAME);
-		return;
-	}
-#endif
-#endif /* ce */
 	if (GAME.GetGameState() == GAME_STATE_LEVEL_LOST)
 		MISSION_SCRIPT_VM.Clean();
 	else
@@ -915,38 +807,14 @@ void	IScript::Undeploy(CDataType **args, int num_args, CDataType **result)	// FU
 void	IScript::EnableWeapon(CDataType **args, int num_args, CDataType **result)	// FUNCTION: 0x00534fb0
 {
 	if (mThing->IsA(THING_TYPE_UNIT))
-#ifndef BEA_SEALED /* ce: 0143 */
-#ifndef CE_NETWORK_OFF
-	{
-#endif
-#endif /* ce */
 		((CUnit *)mThing)->EnableWeapon(args[0]->GetString());
-#ifndef BEA_SEALED /* ce: 0143 */
-#ifndef CE_NETWORK_OFF
-		CThing *partner = (CThing *)CE_LockstepTutorialPartner(mThing);
-		if (partner) ((CUnit *)partner)->EnableWeapon(args[0]->GetString());
-	}
-#endif
-#endif /* ce */
 }
 
 //******************************************************************************************
 void	IScript::DisableWeapon(CDataType **args, int num_args, CDataType **result)	// FUNCTION: 0x00534fe0
 {
 	if (mThing->IsA(THING_TYPE_UNIT))
-#ifndef BEA_SEALED /* ce: 0143 */
-#ifndef CE_NETWORK_OFF
-	{
-#endif
-#endif /* ce */
 		((CUnit *)mThing)->DisableWeapon(args[0]->GetString());
-#ifndef BEA_SEALED /* ce: 0143 */
-#ifndef CE_NETWORK_OFF
-		CThing *partner = (CThing *)CE_LockstepTutorialPartner(mThing);
-		if (partner) ((CUnit *)partner)->DisableWeapon(args[0]->GetString());
-	}
-#endif
-#endif /* ce */
 }
 
 //******************************************************************************************
@@ -967,38 +835,14 @@ void	IScript::DisableSpawner(CDataType **args, int num_args, CDataType **result)
 void	IScript::EnableFlightMode(CDataType **args, int num_args, CDataType **result)	// FUNCTION: 0x00535070
 {
 	if (mThing->IsA(THING_TYPE_BATTLE_ENGINE))
-#ifndef BEA_SEALED /* ce: 0143 */
-#ifndef CE_NETWORK_OFF
-	{
-#endif
-#endif /* ce */
 		((CBattleEngine *)mThing)->EnableFlightMode();
-#ifndef BEA_SEALED /* ce: 0143 */
-#ifndef CE_NETWORK_OFF
-		CThing *partner = (CThing *)CE_LockstepTutorialPartner(mThing);
-		if (partner) ((CBattleEngine *)partner)->EnableFlightMode();
-	}
-#endif
-#endif /* ce */
 }
 
 //******************************************************************************************
 void	IScript::DisableFlightMode(CDataType **args, int num_args, CDataType **result)	// FUNCTION: 0x00535090
 {
 	if (mThing->IsA(THING_TYPE_BATTLE_ENGINE))
-#ifndef BEA_SEALED /* ce: 0143 */
-#ifndef CE_NETWORK_OFF
-	{
-#endif
-#endif /* ce */
 		((CBattleEngine *)mThing)->DisableFlightMode();
-#ifndef BEA_SEALED /* ce: 0143 */
-#ifndef CE_NETWORK_OFF
-		CThing *partner = (CThing *)CE_LockstepTutorialPartner(mThing);
-		if (partner) ((CBattleEngine *)partner)->DisableFlightMode();
-	}
-#endif
-#endif /* ce */
 }
 
 //******************************************************************************************
@@ -1315,12 +1159,6 @@ void	IScript::SetHealth(CDataType **args, int num_args, CDataType **result)	// F
 //******************************************************************************************
 void	IScript::SetScript(CDataType **args, int num_args, CDataType **result)	// FUNCTION: 0x00535c50
 {
-#ifndef BEA_SEALED /* ce: 0182 */
-#ifdef CE_VERSION
-    if (PortCeDeferSelfReplacement(this, args[0]->GetString()))
-        return;
-#endif
-#endif /* ce */
 	((CComplexThing *)mThing)->SetScript(args[0]->GetString());
 }
 
@@ -1360,24 +1198,12 @@ void	IScript::Retreat(CDataType **args, int num_args, CDataType **result)	// FUN
 void	IScript::Activate(CDataType **args, int num_args, CDataType **result)	// FUNCTION: 0x00535d50
 {
 	mThing->Activate();
-#ifndef BEA_SEALED /* ce: 0143 */
-#ifndef CE_NETWORK_OFF
-	CThing *partner = (CThing *)CE_LockstepTutorialPartner(mThing);
-	if (partner) partner->Activate();
-#endif
-#endif /* ce */
 }
 
 //******************************************************************************************
 void	IScript::Deactivate(CDataType **args, int num_args, CDataType **result)	// FUNCTION: 0x00535d60
 {
 	mThing->Deactivate();
-#ifndef BEA_SEALED /* ce: 0143 */
-#ifndef CE_NETWORK_OFF
-	CThing *partner = (CThing *)CE_LockstepTutorialPartner(mThing);
-	if (partner) partner->Deactivate();
-#endif
-#endif /* ce */
 }
 
 //******************************************************************************************
@@ -2298,18 +2124,6 @@ void	IScript::HandleEvent(CEvent *event)	// FUNCTION: 0x005385e0
 				MISSION_SCRIPT_VM.CallEvent(mCode, SCRIPT_EVENT_TIMER, &gEventArg, 0);
 		}
 		break;
-#ifndef BEA_SEALED /* ce: 0176 */
-#ifdef CE_VERSION
-
-	case SCRIPT_MESSAGE_DEFERRED_STARTED_DYING:
-		StartedDying();		// patch 0176: the VM is idle between events; if it were not, this defers again
-		break;
-
-	case SCRIPT_MESSAGE_DEFERRED_DIED:
-		Died();
-		break;
-#endif
-#endif /* ce */
 	}
 }
 

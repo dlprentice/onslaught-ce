@@ -3,9 +3,6 @@
 // seek, RIFF chunk descend/ascend, and the buffered direct access through MMIOINFO (mmioGetInfo/Advance/SetInfo).
 // Linux only; Windows uses WinMM.
 #include "handles.h"
-#ifndef CE_NETWORK_OFF
-#include "../../network/compatibility.h"
-#endif
 
 #ifndef MMSYSERR_INVALHANDLE
 #define MMSYSERR_INVALHANDLE 5
@@ -60,21 +57,10 @@ bool ReadDword(Mmio *m, DWORD *v)
 
 extern "C" HMMIO WINAPI mmioOpenA(LPSTR name, LPMMIOINFO info, DWORD)
 {
-#ifndef CE_NETWORK_OFF
-	if (!CE_CompatibilityUnsupportedReader(NULL, 0))
-	{
-		if (info) info->wErrorRet = MMIOERR_CANNOTOPEN;
-		PortSetLastError(ERROR_ACCESS_DENIED);
-		return NULL;
-	}
-#endif
 	char path[4096];
 	if (PortResolvePath(name, PORT_PATH_READ, path, sizeof(path)) != 0)
 		return NULL;
-	int mod = PortModReadFd(name, path);
-	FILE *f = mod >= 0 ? fdopen(mod, "rb") : fopen(path, "rb");
-	if (!f && mod >= 0)
-		close(mod);
+	FILE *f = fopen(path, "rb");
 	if (!f)
 	{
 		if (info)

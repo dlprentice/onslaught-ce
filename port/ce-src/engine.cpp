@@ -1,9 +1,3 @@
-#ifndef BEA_SEALED /* ce: 0265 */
-#ifdef CE_VERSION
-extern "C" bool PortCeMuseumAuthoredMap();
-extern "C" void PortCeMuseumAuthoredBackdrop();
-#endif
-#endif /* ce */
 #define ENGINE_CPP
 #include	"Common.h"
 #include	"Engine.h"
@@ -354,11 +348,6 @@ void CEngine::SelectViewpoint(int n)	// FUNCTION: 0x0044a0d0
 void CEngine::ResetPos(int x, int y)	// FUNCTION: 0x0044a110
 {
 	ASSERT(mCurrentViewpoint!=-1);
-#ifndef BEA_SEALED /* ce: 0265 */
-#ifdef CE_VERSION
-	if (!PortCeMuseumAuthoredMap())
-#endif
-#endif /* ce */
 	mLandscape->ResetPos(x, y);
 }
 
@@ -366,11 +355,6 @@ void CEngine::ResetPos(int x, int y)	// FUNCTION: 0x0044a110
 
 void CEngine::InitDamageSystem()
 {
-#ifndef BEA_SEALED /* ce: 0265 */
-#ifdef CE_VERSION
-	if (!PortCeMuseumAuthoredMap())
-#endif
-#endif /* ce */
 	mLandscape->ResetDamage();
 // stick in tree shadows with damage markers
 	
@@ -395,11 +379,6 @@ void CEngine::BuildLevelSpecifics()	// FUNCTION: 0x0044a130
 	InitDamageSystem();
 #endif
 
-#ifndef BEA_SEALED /* ce: 0265 */
-#ifdef CE_VERSION
-	if (!PortCeMuseumAuthoredMap())
-#endif
-#endif /* ce */
 	mLandscape->BuildLevelSpecifics();
 
 #if TARGET == PS2
@@ -415,11 +394,6 @@ void CEngine::UpdatePos(CCamera* cam)	// FUNCTION: 0x0044a1c0
 	if (!mRenderLandscape)
 		return;
 	ASSERT(mCurrentViewpoint!=-1);
-#ifndef BEA_SEALED /* ce: 0265 */
-#ifdef CE_VERSION
-	if (!PortCeMuseumAuthoredMap())
-#endif
-#endif /* ce */
 	mLandscape->UpdatePos(cam,mCurrentViewpoint);
 }
 
@@ -672,11 +646,6 @@ void CEngine::SetSky(UBYTE number)
 void CEngine::UpdateArea(SINT inStartX, SINT inStartY, SINT inFinishX, SINT inFinishY, BOOL updategeometryinstead)	// FUNCTION: 0x0044a6b0
 {
 //	mLandscape->ResetPos(0,0);
-#ifndef BEA_SEALED /* ce: 0265 */
-#ifdef CE_VERSION
-	if (!PortCeMuseumAuthoredMap())
-#endif
-#endif /* ce */
 	mLandscape->UpdateArea(inStartX, inStartY, inFinishX, inFinishY, updategeometryinstead);
 }
 

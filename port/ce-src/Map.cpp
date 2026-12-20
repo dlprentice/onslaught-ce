@@ -11,9 +11,9 @@
 #include "landscape.h"
 #include "chunker.h"
 #ifndef BEA_SEALED /* ce: 0232 */
-#ifndef CE_NETWORK_OFF
-#include "../game/ce_network_ground.h"	// patch 0232: the Building Defence ground in a co-op game
-#include "../game/ce_network_lockstep.h"
+#ifdef CE_VERSION
+#include "../game/ce_network_ground.h"	// patch 0232: the Building Defence ground (co-op and CE Bonus 856/858)
+extern "C" uint32_t PortCeBonusBuildingDefenceLevel(void) __attribute__((weak));
 #endif
 #endif /* ce */
 
@@ -217,11 +217,17 @@ void CMap::Deserialize(CChunkReader *c)	// FUNCTION: 0x00491060
 	CHeightField::Load(c);
 	MIXERMAP.Init(c);
 #ifndef BEA_SEALED /* ce: 0232 */
-#ifndef CE_NETWORK_OFF
-	// A co-op session replaces the unfinished blend and light map of levels 856 and 858 (flat ground) with CE's and draws
+#ifdef CE_VERSION
+	// Replace the unfinished blend and light map of Building Defence levels 856 and 858 (flat ground) with CE's and draw
 	// their water plane, which lies at the ground's height, a little below it (DXWater.cpp); drawing only.
-	CeGroundSetApplied(CeGroundEligible(CE_LockstepSharing(), CE_LockstepLevel(), mHeightData) &&
-		CeGroundRewrite(MIXERMAP.mSlots, MIXER_MAP_SLOTS, MIXERMAP.mMap));
+	// Active in network co-op OR CE Bonus 856/858; plain retail, faithful -level 856, and faithful replays stay untouched.
+	{
+		int ceSharing = 0;
+		uint32_t ceLockstepLevel = 0;
+		const uint32_t ceBonusLevel = PortCeBonusBuildingDefenceLevel ? PortCeBonusBuildingDefenceLevel() : 0u;
+		CeGroundSetApplied(CeGroundEligibleSession(ceSharing, ceLockstepLevel, ceBonusLevel, mHeightData) &&
+			CeGroundRewrite(MIXERMAP.mSlots, MIXER_MAP_SLOTS, MIXERMAP.mMap));
+	}
 #endif
 #endif /* ce */
 	ENGINE.SetKempyCube(mHFP.mUnknown18[0]);

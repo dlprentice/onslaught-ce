@@ -12,21 +12,10 @@
 #include "Profile.h"
 #include "thing.h"
 #include "cliparams.h"
-#ifndef BEA_SEALED /* ce: 0122 */
-#ifndef CE_NETWORK_OFF
-#include "ce_network_lockstep.h"	// port (lockstep co-op): the test trace of processed events
-#endif
-#endif /* ce */
 
 #include <stdio.h>
 
 CEventManager EVENT_MANAGER ;	// FUNCTION: 0x0044af70 init:EVENT_MANAGER
-#ifndef BEA_SEALED /* ce: 0378 */
-#ifdef CE_VERSION
-extern "C" int PortCeEventManagerPoolCapacity(void);
-extern "C" void PortCeSandboxRecordEventPoolCapacity(int capacity);
-#endif
-#endif /* ce */
 
 //#define GENERATE_DEBUG_REPORT	// FUNCTION: 0x0044af90 exit:EVENT_MANAGER
 static float last_debug_time = 0.0f ; 	// FUNCTION: 0x0044b290 ??1?$OPtrSet@VCScheduledEvent@@@@QAE@XZ
@@ -67,20 +56,6 @@ void CEventManager::Init()	// FUNCTION: 0x0044b060
 	mOverflowEventListBuffer = new( MEMTYPE_EVENTMANAGER ) OPtrSet<CScheduledEvent> ;
 
 	LOG.AddMessage("Size of scheduled event = %d", sizeof(CScheduledEvent) ) ;
-#ifndef BEA_SEALED /* ce: 0378 */
-#ifdef CE_VERSION
-	const int ceEventPoolCap = PortCeEventManagerPoolCapacity();
-	PortCeSandboxRecordEventPoolCapacity(ceEventPoolCap);
-	mEventsPool = new ( MEMTYPE_EVENTMANAGER )CScheduledEvent[ceEventPoolCap] ;
-
-	int i ;
-	for (i=0;i<ceEventPoolCap-1;i++)
-	{
-		mEventsPool[i].SetNextFreeSE(&mEventsPool[i+1]);
-	}
-
-	mEventsPool[ceEventPoolCap-1].SetNextFreeSE(NULL);
-#else
 	mEventsPool = new ( MEMTYPE_EVENTMANAGER )CScheduledEvent[MAX_NUM_EVENTS] ;
 
 	int i ;
@@ -90,18 +65,6 @@ void CEventManager::Init()	// FUNCTION: 0x0044b060
 	}
 
 	mEventsPool[MAX_NUM_EVENTS-1].SetNextFreeSE(NULL);
-#endif
-#else
-	mEventsPool = new ( MEMTYPE_EVENTMANAGER )CScheduledEvent[MAX_NUM_EVENTS] ;
-
-	int i ;
-	for (i=0;i<MAX_NUM_EVENTS-1;i++)
-	{
-		mEventsPool[i].SetNextFreeSE(&mEventsPool[i+1]);
-	}
-
-	mEventsPool[MAX_NUM_EVENTS-1].SetNextFreeSE(NULL);
-#endif /* ce */
 	mEventFreeList = &mEventsPool[0] ;
 	last_debug_time = 0.0f;
 	mValid = TRUE;
@@ -377,11 +340,6 @@ void CEventManager::Flush()	// FUNCTION: 0x0044b640
 			cunt++;
 			IListener* to_call = next_event->GetToCall() ;
 			next_event->SetReuse(FALSE);
-#ifndef BEA_SEALED /* ce: 0122 */
-#ifndef CE_NETWORK_OFF
-			CE_LockstepTraceEvent(next_event->GetEventNum(), to_call, next_event->GetTime());
-#endif
-#endif /* ce */
 			if (to_call)
 			{
 #ifndef BEA_SEALED /* ce: 0280 */
@@ -404,11 +362,6 @@ void CEventManager::Flush()	// FUNCTION: 0x0044b640
 		IListener* to_call = next_event->GetToCall() ;
 		next_event->SetReuse(FALSE);
 		mCurrentProcessOverflowEventNum++;
-#ifndef BEA_SEALED /* ce: 0122 */
-#ifndef CE_NETWORK_OFF
-		CE_LockstepTraceEvent(next_event->GetEventNum(), to_call, next_event->GetTime());
-#endif
-#endif /* ce */
 		if (to_call)
 		{
 #ifndef BEA_SEALED /* ce: 0280 */

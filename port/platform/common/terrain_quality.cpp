@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "terrain_quality.h"
-extern "C" int PortCeRecordFeaturesAllowed(void) __attribute__((weak));
+#include "ce_record_mode.h"
 #include "portlog.h"
 #include <algorithm>
 #include <chrono>
@@ -42,16 +42,8 @@ bool Allowed()
     if (admitted >= 0) return admitted != 0;
     admitted = 0;
 #ifdef CE_VERSION
-    if (!(PortCeRecordFeaturesAllowed && PortCeRecordFeaturesAllowed())) {
-        const char *const fences[] = {
-            "BEA_PORT_CLOCK", "BEA_PORT_TAPE", "BEA_PORT_PROBES", "BEA_PORT_RECORD"
-        };
-        for (const char *name : fences) {
-            const char *value = getenv(name);
-            if (value && *value) return false;
-        }
-    }
-    if (!PortCeLayer()) return false;
+    const CeRunContext ctx = ce_run_context_eval();
+    if (!PortCeLayer() || (ctx.fenced && !ctx.record_ce_allowed) || ctx.hard_blocked) return false;
     admitted = 1;
     const char *log = getenv("BEA_PORT_TERRAIN_QUALITY_LOG");
     diagnostics = log && log[0] == '1' && log[1] == 0;

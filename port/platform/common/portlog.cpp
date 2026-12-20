@@ -22,13 +22,9 @@ bool PortCeLayer();
 namespace
 {
 const unsigned kNormalLimit = 2048, kErrorLimit = 512;
-#ifndef CE_NETWORK_OFF
 const unsigned kWindowFinalLimit = 8;
-#endif
 unsigned gNormal, gErrors, gCounts[PORT_SESSION_COUNTERS], gObs[PORT_SESSION_OBSERVATIONS];
-#ifndef CE_NETWORK_OFF
 unsigned gWindowFinals;
-#endif
 unsigned gLast[PORT_SESSION_COUNTERS];
 unsigned gFrame;
 int gEnabled = -1;
@@ -172,7 +168,6 @@ void PortSessionAsset(PortSessionCategory category, const char *action, const ch
 	PortSessionLog(category, result < 0, "%s asset=%.120s result=%08lx", action, base, (unsigned long)result);
 }
 
-#ifndef CE_NETWORK_OFF
 void PortSessionWindowSummary(bool final, const char *format, ...)
 {
 	if (!PortSessionEnabled()) return;
@@ -198,7 +193,6 @@ void PortSessionWindowSummary(bool final, const char *format, ...)
 		PortSessionLog(PORT_SESSION_WINDOW, false, "%s", text);
 }
 
-#endif
 void PortSessionMediaActive(PortSessionCategory category, const void *token, bool playing)
 {
 	if (!PortSessionEnabled() || !token || (category != PORT_SESSION_MUSIC && category != PORT_SESSION_FILM)) return;

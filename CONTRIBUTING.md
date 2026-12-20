@@ -18,7 +18,7 @@ The project spans several public repositories, and each kind of work has one hom
 
 | Your work is about | It goes to |
 | --- | --- |
-| Playing Onslaught CE: bugs, Linux and Windows issues, the native port (`port/`), launcher, updater, and mod loader (`port/MODS.md`, `docs/mod-author-quickstart.md`) | This repository, [onslaught-ce](https://github.com/dlprentice/onslaught-ce). It is generated: open issues and pull requests here as usual (see [How a pull request is taken in](#how-a-pull-request-is-taken-in)). |
+| Playing Onslaught CE: bugs, Linux and Windows issues, the native port (`port/`), launcher, and updater | This repository, [onslaught-ce](https://github.com/dlprentice/onslaught-ce). It is generated: open issues and pull requests here as usual (see [How a pull request is taken in](#how-a-pull-request-is-taken-in)). |
 | The byte-matching decompilation (`src/`, `linklib/`, `config/`), matching tools, and compiler notes | [onslaught-decomp](https://github.com/dlprentice/onslaught-decomp). Also generated, with the same route. Matching work needs your own copy of the game plus the compiler and SDK inputs its guide names. Propose `src/` changes there. |
 | How the game works: file formats, saves, mechanics, levels, engine, and history | [onslaught-preservation](https://github.com/dlprentice/onslaught-preservation), edited directly. It uses `onslaught-decomp`'s function names. |
 | Offline Python format decoders, content catalogue (`tools/content_catalog.py`), world mod staging, lore datasets, and toolkit goals/plan ([`docs/GOAL.md`](https://github.com/dlprentice/onslaught-toolkit/blob/main/docs/GOAL.md), [`docs/PROGRAM.md`](https://github.com/dlprentice/onslaught-toolkit/blob/main/docs/PROGRAM.md)) | [onslaught-toolkit](https://github.com/dlprentice/onslaught-toolkit), edited directly (formerly `Onslaught-Career-Editor`; player-facing career, lore, and settings features now live in Onslaught CE). |
@@ -59,23 +59,18 @@ request should say which you ran and which you could not.
 | Anything that reads or runs the game | Your own licensed copy of *Battle Engine Aquila*, used from a copy or an isolated user folder (`BEA_USER_DIR`), never your only install | The affected check, and a note of which system ran it: Wine, a Windows virtual machine or physical hardware |
 | `src/` | The matching check, which needs your own game, the compiler and the SDK (see [onslaught-decomp](https://github.com/dlprentice/onslaught-decomp#reproducing-the-match)) | Propose it in onslaught-decomp, where the check can run |
 
-The no-game baseline needs no game files and no dependency download, only the programs above:
+The static hygiene check needs no game files and no dependency download, and the public build and package commands verify
+compilation end to end:
 
 ```sh
-python3 port/tools/build_tests.py
-python3 port/tools/deps_tests.py
-python3 port/tools/package_readme_tests.py
-python3 port/tools/manual_update_package_tests.py
+python3 port/tools/ce_static_lint.py
+python3 port/build.py --public --target linux --ce-version dev
+python3 port/build.py --public --target windows --ce-version dev
+python3 port/tools/package.py dev
 ```
 
-The other checks sit beside these and are named for their area; the first lines of each say what it covers and how to
-run it. Some need more than the baseline. A few that are easy to find:
-
-| Area | Check | It also needs |
-| --- | --- | --- |
-| Launcher: log, recording, Report a Problem | `python3 port/updater/tests/launcher_tests.py` | a Linux `--public` build first |
-| Audio: Ogg reader and music worker | `python3 port/tools/audio_eof_tests.py` | a Linux build first, and a host `ffmpeg` with the `libvorbis` encoder |
-| Update packages and the manual migration | `python3 port/tools/manual_update_package_tests.py` | the baseline only |
+The maintainers run the full internal regression test suite and replay/Windows acceptance gates in the working checkout
+when reviewing and importing pull requests.
 
 Steps:
 
@@ -96,14 +91,15 @@ Steps:
 
 ## Areas under active development
 
-Commander, Video Options, camera feel and the planned network play, map editor and museum are changing quickly. The
-maintainers' working source has unreleased changes in these areas that this repository does not show yet. Open an issue
-before starting larger work in them, so the change is not made against code that is about to move.
+Onslaught CE v0.2.0 is the lean 32-bit LTS line focused on classic gameplay, modern graphics, controls, local 2P split
+screen, retail bonus levels, and career safety. Larger experimental modes (networked multiplayer, map editor, museum,
+commander, and mods) have moved to the upcoming 64-bit edition. Open an issue before starting large refactors so work
+stays aligned.
 
 If your pull request adds new `#ifndef BEA_SEALED /* ce: NNNN */` overlay blocks under `port/ce-src/`, prefer block IDs
 in the **`0800–0899`** range (reserved for public pull requests) so they do not collide with active maintainer block IDs;
 the maintainer assigns final canonical IDs when importing. Never add SPDX headers inside `port/ce-src/` (attribution lives
-in `REUSE.toml`), and verify with `python3 port/tools/ce_src_parity_tests.py`.
+in `REUSE.toml`), and verify with `python3 port/tools/ce_static_lint.py` and `python3 port/build.py --public`.
 
 ## Related repositories
 

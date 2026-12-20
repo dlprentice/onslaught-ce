@@ -4,11 +4,6 @@
 
 #include "music.h"	// FUNCTION: 0x004bb2b0 init:ID_FMATRIX
 #include "console.h"
-#ifndef BEA_SEALED /* ce: 0125 */
-#ifndef CE_NETWORK_OFF
-#include "ce_network_lockstep.h"
-#endif
-#endif /* ce */
 #include "career.h"
 #include <stdio.h>
 #include <string.h>
@@ -430,15 +425,7 @@ CSong *CMusic::GetRandomSong()
 	}
 	
 //	int songnum=(rand()*songs)/RAND_MAX;
-#ifndef BEA_SEALED /* ce: 0125 */
-#ifdef CE_NETWORK_OFF
 	int songnum=(rand() % songs);
-#else
-	int songnum=(CE_LockstepSoundRand() % songs);	// port (lockstep co-op): music draws never reach the shared stream
-#endif
-#else
-	int songnum=(rand() % songs);
-#endif /* ce */
 	
 	c=mFirstSong;
 	while (songnum>0)
@@ -541,15 +528,7 @@ void CMusic::PlaySelection(EMusicSelection sel,BOOL fade)	// FUNCTION: 0x004bb8c
 		}
 		else
 		{
-#ifndef BEA_SEALED /* ce: 0125 */
-#ifdef CE_NETWORK_OFF
 			tnum = (rand() >> 8) % 8;
-#else
-			tnum = (CE_LockstepSoundRand() >> 8) % 8;
-#endif
-#else
-			tnum = (rand() >> 8) % 8;
-#endif /* ce */
 			if (tnum == 7)
 				tnum = 9;
 		}

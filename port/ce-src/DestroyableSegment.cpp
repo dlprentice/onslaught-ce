@@ -5,11 +5,6 @@
 // 74154bfae14ddc8ecb87a0766f5bc381c7b7f1ab334ed7a753040eda1e1e7750.
 
 #include "common.h"
-#ifndef BEA_SEALED /* ce: 0129 */
-#ifndef CE_NETWORK_OFF
-#include "ce_network_lockstep.h"
-#endif
-#endif /* ce */
 #include "SpawnerThng.h"
 #include "DestroyableSegment.h"
 #include "DestructableSegmentsController.h"
@@ -350,11 +345,6 @@ void CDestroyableSegment::SpawnRubble()	// FUNCTION: 0x00442f60
 		vel *= (float(GAME.Random() % 65536) * (1.0f / 65536.0f)) * 0.07f;
 		if (link.mEffect)
 		{
-#ifndef BEA_SEALED /* ce: 0152 */
-#ifndef CE_NETWORK_OFF
-			CE_LockstepCrtHold hold;	// port (lockstep co-op): only a created particle picks its rubble mesh
-#endif
-#endif /* ce */
 			CParticleMesh	*mp = link.mEffect->mParticle;
 			if (mp)
 			{
@@ -640,11 +630,6 @@ void CDestroyableExtraUseMeshSegment::SpawnRubble()	// FUNCTION: 0x00443a20
 
 	if ((link.Full()) && (link.mEffect->mParticle))
 	{
-#ifndef BEA_SEALED /* ce: 0129 */
-#ifndef CE_NETWORK_OFF
-	CE_LockstepCrtHold hold;	// port (lockstep co-op): only a created particle draws its spin
-#endif
-#endif /* ce */
 		CParticleMesh	*mp = link.mEffect->mParticle;
 		link.SetPos(pos);
 		link.SetOrientation(ori);

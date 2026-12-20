@@ -25,7 +25,6 @@ void				PortCeBackupWhen(char *out, size_t cap, const char *text, bool dateOnly)
 const char			*PortUserDir();
 const char			*PortGameDir();
 bool				PortCeMenus();
-bool				PortCeProjectCareerAllowed() noexcept;
 bool				PortCeRestoreNamesCompatible(const char *sourceName, const char *targetName);
 
 namespace
@@ -222,8 +221,8 @@ void	outcomeWords(CeCareerPublishStatus status, const char *&message, const char
 		detail = "Check Load Game before trying again. Nothing was removed.";
 		return;
 	case CE_PUBLISH_OCCUPIED:
-		message = "No career created: that name is already taken.";
-		detail = "Existing careers were not changed. Try again for a free name.";
+		message = "That career name is already taken.";
+		detail = "No career was created. Go back to review the next name.";
 		return;
 	case CE_PUBLISH_BUSY:
 		message = "Another backup or save is in progress.";
@@ -252,7 +251,7 @@ void	outcomeWords(CeCareerPublishStatus status, const char *&message, const char
 		return;
 	case CE_PUBLISH_NO_FOLDER:
 		message = "Choose a backup folder first.";
-		detail = "All existing careers are backed up before importing.";
+		detail = "Go back and select Choose Backup Folder.";
 		return;
 	case CE_PUBLISH_AUTHORITY:
 		message = "Careers cannot be imported right now.";
@@ -355,7 +354,7 @@ void	buildRows()
 			setRow.leftName = true;
 			setRow.tone = CE_TONE_DIM;
 		}
-		addRow("Existing Careers", unsure ? "Kept" : "Unchanged");
+		addRow("Existing Careers", sResult.status == CE_PUBLISH_CHANGED ? "Check" : unsure ? "Kept" : "Unchanged");
 		addRow("Back", "", A_DONE);
 		return;
 	}
@@ -562,8 +561,8 @@ void	fillHint(int i, WCHAR *help, WCHAR *extra, int n)
 	}
 	if (sPhase == PH_WORKING)
 	{
-		plain(help, n, "Backing up your careers first.");
-		plain(extra, n, "Then the new career is added. Existing careers stay untouched.");
+		plain(help, n, "Checking your current saves...");
+		plain(extra, n, "CE backs up supported careers first, if any.");
 		return;
 	}
 	if (sPhase == PH_DONE)
@@ -598,14 +597,14 @@ void	fillHint(int i, WCHAR *help, WCHAR *extra, int n)
 		else
 		{
 			plain(help, n, "Choose an external .bes career file to inspect and import.");
-			plain(extra, n, "The chosen file is only read. Nothing is changed yet.");
+			plain(extra, n, "CE reads the chosen file without changing it.");
 		}
 	}
 	else if (r.act == A_CHOOSE_FOLDER)
 	{
 		plain(help, n, "Choose a folder outside your game and careers.");
 		plain(extra, n, sFolderView.state == CE_BACKUP_ERROR ? sFolderView.message
-															 : "All existing careers are backed up here first.");
+															 : "CE backs up supported careers here, if any.");
 	}
 	else if (r.act == A_IMPORT)
 	{
@@ -617,30 +616,31 @@ void	fillHint(int i, WCHAR *help, WCHAR *extra, int n)
 		else if (!sFolderView.folder[0])
 		{
 			plain(help, n, "Choose a backup folder first.");
-			plain(extra, n, "All existing careers are backed up before importing.");
+			plain(extra, n, "Select Choose Backup Folder.");
 		}
 		else if (!sTargetName[0])
 		{
-			plain(help, n, sSuggestStatus == CE_PUBLISH_BAD_NAME ? "This career name cannot be imported safely."
-																 : "No free career name could be found.");
+			plain(help, n, sSuggestStatus == CE_PUBLISH_BAD_NAME ? "This career name cannot be used safely."
+						   : sSuggestStatus == CE_PUBLISH_OCCUPIED ? "No free career name could be found."
+						   : "CE could not check both save folders.");
 			plain(extra, n, "No career has been written.");
 		}
 		else
 		{
 			char line[192];
-			snprintf(line, sizeof(line), "Adds %s after backing up all existing careers.", sTargetName);
+			snprintf(line, sizeof(line), "Imports a new career as %s.", sTargetName);
 			widenUtf8(help, n, line);
 			PortCeExtrasInFont(help);
-			plain(extra, n, "Existing careers are never replaced or changed.");
+			plain(extra, n, "CE backs up supported careers first, if any.");
 		}
 	}
 	else if (r.act == A_BACK)
 	{
-		plain(help, n, "Return to Extras without importing a career.");
+		plain(help, n, "Return to Extras.");
 	}
 	else if (!strcmp(r.left, "Backup Folder"))
 	{
-		plain(help, n, "Your pre-import full backup goes into this folder.");
+		plain(help, n, "CE backs up supported careers here, if any.");
 		plain(extra, n, "Choose Backup Folder changes it.");
 	}
 	else if (!strcmp(r.left, "New Name"))
@@ -655,7 +655,8 @@ void	fillHint(int i, WCHAR *help, WCHAR *extra, int n)
 		}
 		else
 		{
-			plain(help, n, "Shows the new career filename once a file is chosen.");
+			plain(help, n, sLoaded ? "No filename is available. Check Import as New."
+								 : "Choose a career file to see its new name.");
 		}
 	}
 	else if (!strcmp(r.left, "Kills"))
@@ -670,7 +671,7 @@ void	fillHint(int i, WCHAR *help, WCHAR *extra, int n)
 	else
 	{
 		plain(help, n, "Read from the selected external career file.");
-		plain(extra, n, "Nothing has been written to your saves yet.");
+		plain(extra, n, "The selected file is only read.");
 	}
 }
 
@@ -711,7 +712,7 @@ bool	selectRow(int i)
 		CeBackupPoll(&sFolderView);
 		if (!sLoaded)
 			return false;
-		refreshSuggestion();
+		// Publish only the name shown. Back offers a new name after a collision.
 		if (!sFolderView.folder[0])
 		{
 			memset(&sResult, 0, sizeof(sResult));

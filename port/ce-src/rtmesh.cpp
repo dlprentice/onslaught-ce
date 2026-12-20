@@ -18,11 +18,6 @@ class CRTMesh;class CRenderThing;	// STAND-IN (rtti-order): retail's ??_R4 order
 #include "engine.h"
 #include "console.h"
 #include "DebugLog.h"
-#ifndef BEA_SEALED /* ce: 0154 */
-#ifndef CE_NETWORK_OFF
-#include "ce_network_lockstep.h"
-#endif
-#endif /* ce */
 #include "ParticleManager.h"
 #include "frontend.h"
 #include "renderinfo.h"
@@ -569,19 +564,6 @@ FVector CRTMesh::GetRandomSurfacePoint(SINT frame)	// FUNCTION: 0x004dd400
 			(((ori.Row[2].X * vertex.X) + (ori.Row[2].Z * vertex.Z)) + (ori.Row[2].Y * vertex.Y)) + offset.Z);
 #else
 		FVector	result = ori * vertex + offset;
-#endif /* ce */
-#ifndef BEA_SEALED /* ce: 0154 */
-#ifndef CE_NETWORK_OFF
-		{	// port (lockstep co-op, tests): the chosen vertex, the part's transform and the point they give, for the per-tick trace
-			float v[3] = {vertex.X, vertex.Y, vertex.Z}, o[9] = {ori.Row[0].X, ori.Row[0].Y, ori.Row[0].Z, ori.Row[1].X, ori.Row[1].Y, ori.Row[1].Z, ori.Row[2].X, ori.Row[2].Y, ori.Row[2].Z};
-			float f[3] = {offset.X, offset.Y, offset.Z}, r[3] = {result.X, result.Y, result.Z};
-			CE_LockstepTraceSurface(v, part->mPartNumber, o, f, r);
-			FVector	rp = mThing ? mThing->GetRenderPos() : FVector(0, 0, 0);
-			FMatrix	ro = mThing ? mThing->GetRenderOrientation() : ID_FMATRIX;
-			float ip[3] = {rp.X, rp.Y, rp.Z}, io[9] = {ro.Row[0].X, ro.Row[0].Y, ro.Row[0].Z, ro.Row[1].X, ro.Row[1].Y, ro.Row[1].Z, ro.Row[2].X, ro.Row[2].Y, ro.Row[2].Z};
-			CE_LockstepTraceSurfaceInputs(ip, io, mThing ? mThing->GetRenderFrame() : 0.0f, mThing && mThing->GetMotionController() ? 1 : 0);
-		}
-#endif
 #endif /* ce */
 		return result;
 	}

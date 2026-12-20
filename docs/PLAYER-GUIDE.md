@@ -2,24 +2,25 @@
 
 Status: preview
 Last updated: 2026-12-07
-Summary: detailed guide to Onslaught CE features, controls, HUD & Video Options, audio, cheats, bonus levels, museum, mods, downloads, bug reporting, session recording, and faithfulness.
+Summary: detailed guide to Onslaught CE features, controls, HUD & Video Options, audio, cheats, bonus levels, catalogue, downloads, bug reporting, session recording, and faithfulness.
 
 For quick installation, platform requirements, and source builds, see [README.md](../README.md) and [docs/BUILDING.md](BUILDING.md).
 Upgrading from Onslaught CE 0.1.0–0.1.7? Follow [docs/MIGRATION-0.1.7.md](MIGRATION-0.1.7.md) before starting the old launcher.
 
 ## In the game
 
-- **Main Menu > Onslaught CE (this source branch):** a page with **Bonus Levels**, **Extras**, **Mods**, **Catalogue**,
-  **CE Settings**, **Cheats**, **Experimental Features**, **Help & Info**, **Report a Problem** and **Grand Museum**. Each row has a hint under the list.
-  Optional rows are enabled by default and can be toggled in **Experimental Features** or `ce.ini`. The Options page is the original's.
-- **Bonus Levels:** Aquila Prototype, Building Defence, Carrier Clash, Flagship Duel (1P and 2P), Living Sandbox (including Sanctuary Citadel) and Race Challenge 1 to 5 (each below). None of them
+- **Main Menu > Onslaught CE:** a page with **Bonus Levels**, **Extras**, **Catalogue**,
+  **CE Settings**, **Cheats**, **Help & Info** and **Report a Problem**. Each row has a hint under the list.
+  Extras and Catalogue can still be hidden with `extras=0` or `catalogue=0` in `ce.ini`. The Options page is the original's.
+- **Bonus Levels:** Aquila Prototype, Building Defence and Race Challenge 1 to 5 (each below). None of them
   advances career progress. A bonus level started here comes back to this list with its row highlighted.
 - **CE Settings:** a list of choices, each written to `ce.ini` in your user folder when you make it. The page stays available
   in ordinary CE session recordings (`--record`) and is hidden in faithful recordings (`--record-faithful`) and faithful replays.
   - Rows: **HUD Size** and **HUD Layout** (the HUD on a wide screen, see
     [Screen modes and widescreen](#screen-modes-and-widescreen)), **Sharper Text** (experimental), **End-of-Level Stats**,
-    **Controller Rumble**, **Dodge Button** (see [Dodging](#dodging)), **Developer Information**, **Your Music** (shows the
-    folder `ce.ini` sets: see **Your own music** below), **Music Order**, **Console Text**, **Check for Updates at Start** and
+    **Controller Rumble**, **Dodge Button** (see [Dodging](#dodging)), **Your Music** (shows the
+    folder `ce.ini` sets: see **Your own music** below), **Music Order**, **Developer Information**, **Console Text**,
+    **Extras** (applies next start), **Catalogue** (applies next start), **Check for Updates at Start** and
     **Session Recording** (see [Help make Onslaught CE more faithful](#help-make-onslaught-ce-more-faithful)).
   - Choosing: Select opens a row's list of choices, and so do Left and Right, which also move to the choice before or
     after; in the list they move as Up and Down do. Nothing is written until Select picks a choice other than the one
@@ -30,17 +31,7 @@ Upgrading from Onslaught CE 0.1.0–0.1.7? Follow [docs/MIGRATION-0.1.7.md](MIGR
   - If `ce.ini` cannot be written, a message says so and the row keeps its old choice. A `ce.ini` you have made read-only is
     never replaced (0.1.13 on Linux did replace it): the rows keep their choices, and the launcher's **Skip this version** and
     **Turn recording off** say that the choice could not be saved and ask again the next time you start.
-- **Unfinished features:** they are listed, enabled by default, under `[Experimental]` in `ce.ini` and toggleable in
-  **Onslaught CE → Experimental Features**; some are still in progress and liable to change.
-  A line you set in an earlier version is kept, but what it turns on has changed: with `commander=1` from 0.1.13,
-  **Commander** (M by default) now opens a live view for ordering squads. The battle keeps running while your Battle
-  Engine stands without your control and the HUD is hidden. Press Commander again or Escape to close it. Press V for the paused
-  tactical map (enabled by default; `commander_tactical_map=0` turns it off). See the
-  [adjustable controls](../port/controller-input.md#adjustable-keyboard-actions-development-build). With
-  `museum=1`, a Museum Prototype visit is kept out of your career: nothing is saved during it, so with a named career the
-  game's save error message appears each time you leave its Pause Menu. Nothing is wrong: the career is as it was when the
-  visit ends.
-- **Help & Info:** Controls & Tips (dodge, zoom, Photo Mode and screenshots, the console and the free camera), What's Coming (planned features and their current limits; its entries do not start those features),
+- **Help & Info:** Controls & Tips (dodge, air jet roll, zoom, Photo Mode and screenshots, the console and the free camera), What's Coming (future plans for the upcoming 64-bit edition; its entries do not start those features),
   Updates (whether CE Settings has update checks on, how to roll back, where `ce.ini` is), About Onslaught CE (version, licence
   and links) and Special Thanks.
 - **Aquila Prototype:** level 201, the original's playable-demo level, which the full game never offers. It does
@@ -85,9 +76,10 @@ strafe keys. With the default US keyboard bindings:
 - **Dodge left:** tap **D**, then **A**.
 
 **Dodge Button.** Hold the **Dodge modifier** (default **Left Ctrl**) and press one movement control: **W** forward,
-**S** back, **A** left or **D** right on the default keyboard layout. Use your own movement bindings if you changed them.
+**S** back, **A** left or **D** right on the default keyboard layout (in Jet mode, Left/Right performs a barrel roll and
+Back performs a 180-degree backflip). Use your own movement bindings if you changed them.
 On a gamepad hold **B** (the right face button on an Xbox-style pad) and push the left stick fully in one direction.
-The movement control or the modifier can come first; a diagonal does not start a new dodge. To change the modifier,
+The movement control or the modifier can come first; in Walker mode a diagonal does not start a new dodge (in Jet mode, holding forward with left or right still triggers a barrel roll). To change the modifier,
 pause and open **Controller Options → Dodge modifier**, then press a free key; Escape cancels. The game makes the two taps itself,
 and the dodge is the original one: the same speed, length and cost. For the instant it takes, about 0.15 seconds (three of the
 game's twenty updates a second), your inputs on that movement axis are held back so that they cannot spoil it. If you pushed the same
@@ -207,7 +199,7 @@ the original's command interpreter: it has its own list of commands, and never r
   (`onslaught-ce-20261029-153012.png`, then `-2`, `-3` ... in the same second). It never replaces a file. A note at the
   bottom of the screen says it was saved; the note is never in the picture. The folder holds up to 2000 files: move
   some out when it says it is full.
-- **F9 (Bug-Clip Recorder):** press **F9** in ordinary CE play (front end, gameplay, or Map Editor) to capture up to
+- **F9 (Bug-Clip Recorder):** press **F9** in ordinary CE play (front end or gameplay) to capture up to
   60 seconds (or 64 MiB) of 20 FPS MJPEG video and 44.1 kHz stereo game audio together with a scrubbed diagnostic `.txt`
   report (`ce.ini` and recent `onslaught-ce.log` tail with account names and home paths scrubbed). Press **F9** again to
   stop early. Both files are automatically packaged into a single GitHub-ready `.zip` in `<user folder>/clips/`
@@ -296,7 +288,7 @@ between visual effects and play, so a wider view can change the details of a fig
 
 **A new profile starts at the best the game offers, except one costly row.** The first time you start with no saved options of your own (a new install,
 or a profile that only has the old game folder's file), Video Options (Main Menu > Options > Video Options) starts every quality row at its highest choice (except 3D distant trees, below),
-**anti-aliasing at up to 4x MSAA (or the highest lower level your graphics device lists)**, and **extra graphical features On** where your device passes the capability test.
+**anti-aliasing at up to 4x MSAA (or the highest lower level your graphics device lists)**, **Anisotropic filtering at 16x**, **Water reflections at 512**, **Dynamic shadows at 128**, and **extra graphical features On** where your device passes the capability test (an older profile with no saved `extra_graphics` choice also enables extra graphical features once and stamps `graphics_defaults_version=1`; explicit `extra_graphics=0` opt-outs stay off).
 **High-detail units** starts at **Yes** so unit models keep full detail at range, while **3D distant trees** starts at **No** (opt-in to replace distant billboard trees with full 3D models).
 Full 3D trees can be costly on forest maps: on a laptop with an RTX 4060, level 200 fell from 383 to 67 frames a second with the same terrain setting.
 **Terrain detail distance** starts at **Extended**: it keeps finer ground detail up to twice as far away. The visible range and fog stay the same.
@@ -330,92 +322,6 @@ currently accepts up to 32 ASCII characters.
 
 The native Linux menu has been exercised. Windows compilation checks do not demonstrate the Windows menu or
 its text entry. Catalogue browsing uses your installed resources; it does not download or redistribute them.
-
-## Mods (experimental)
-
-Onslaught CE can read replacement game files, such as textures, from mods on Linux and Windows. For a step-by-step
-authoring workflow, see [docs/mod-author-quickstart.md](mod-author-quickstart.md) and the loader specification in
-[port/MODS.md](../port/MODS.md).
-
-This is an early test of the feature: a mod can replace files the game already has, supply a level's world file and
-add the archive of a multiplayer level the game has none for (both below). **Onslaught CE → Mods** is enabled by default
-(toggleable in **Onslaught CE → Experimental Features** or via `mods_menu=0`) and lists installed mods so you can enable,
-disable and order them. Changes apply when you next start the game. Windows mods have been exercised under Wine;
-physical Windows NTFS acceptance remains open.
-
-- A mod is a folder in the `mods` folder of your user folder: `~/.local/share/onslaught-ce/mods/<id>` on Linux or
-  `%APPDATA%\Onslaught CE\mods\<id>` on Windows.
-  It holds a `mod.json` and the replacement files at the paths the game
-  uses, for example `data/resources/dxtntextures/meshtex%BE_texA.tga(0)A1R5G5B5.aya`.
-- You can also edit the list by hand: with the game closed, back up `ce.ini` and add one line naming the mods in order: `mods=first-mod,second-mod`.
-  When two mods replace the same file, the later one wins. Remove an id (or the line) to turn a mod off.
-- Nothing in the game folder or in a mod's folder is ever changed. A file you put in your user folder yourself still
-  wins over a mod.
-- Every file is checked when the game starts: `mod.json` must list it with its size and SHA-256, it must be inside the
-  mod's folder (no links), and it must replace a file the game has (or be a world file or a level archive, below). A mod
-  with any problem is not loaded at all, and the log says why. The log also names each active mod and every file it
-  replaces or adds, and notes the first time the game reads each one.
-- To check mods without playing, run the game program in the Onslaught CE folder with `--check-mods`: `./bea --check-mods`
-  checks the mods `ce.ini` enables, `./bea --check-mods first-mod` the ones you name. It runs the same checks the game runs
-  when it starts and prints every problem on its own line (`refused <id>: <reason>`; where the game stops at a mod's
-  first problem, this goes on to the end of the mod), then `result: <n> passed, <m> refused`, counting mods. It changes no file, not even
-  to create the user folder, contacts nothing and opens no window; it exits with status 0 when nothing was refused and 1
-  otherwise. It reads the same folders the game does: set `BEA_GAME_DIR` (and `BEA_USER_DIR`, if you use one) as the
-  launcher would. Run `bea` itself rather than the launcher, which writes its log and may check for an update. On
-  Windows, `bea.exe --check-mods` runs the same manifest and path checks against `%APPDATA%\Onslaught CE\mods`.
-- A mod can also supply a level's world: `data/worlds/world100.wrd` (three digits, the level number) listed like any other
-  file. The game then reads that world body instead of the one inside the level's archive. A level's own world and its base
-  world are separate files (`world001.wrd` is the base world of level 100), and a mod may supply either or both. Careers
-  remember which buildings of a base world are still standing, so edit a base world by adding things at the end, not by
-  moving or removing the ones it has. If a world file changes after the game has started (an editor saving it, say), the
-  game loads that level's own world instead, and the log says so.
-- A mod can also add the archive of a multiplayer level that the game has none for: `data/resources/888_res_PC.aya`
-  (three digits, from 850 to 899; the game's own multiplayer levels are 850 to 866). The archive holds a level's terrain,
-  its texture and model lists and its world. An archive the game already has is replaced (not added), and goes through
-  the same structural archive walk below (at most 8 MiB packed and 32 MiB unpacked), relaxing only the lower bound on
-  inline-mesh runtime IDs so shipped retail IDs (0–29999) remain admitted while corrupt or oversized replacements are
-  refused cleanly. Nothing in the game
-  starts an added level by itself, and an older Onslaught CE refuses the whole mod, so give such a mod a `ce_min` (below)
-  of the first version that can load it. Because there is no original to compare with, an added archive is checked more
-  closely when the game starts: at most 8 MiB packed and 32 MiB unpacked, the standard first chunks (each once), every
-  chunk inside the file, texture entries of exactly the size the game reads and model entries of at least that size (a model
-  that names its own file is exactly that size plus 317 bytes for each model chained to it), and exactly one world chunk,
-  last, laid out as the game's own are: the archive's own level number, then the base world if it has one, then the world,
-  each of at most 4 MiB. One model entry may name no file: it holds the model itself after its fixed bytes, and is
-  checked the way the game reads a model, with every count, size and index in it bounded. It must be built like the
-  game's own models, though not held to every detail of them: no cutscene sequences, at most 32 textures and 32
-  animations, each animation's first and last frame a frame of every part, its frame scaler the last frame less the
-  first (or, going forward, one more) and its rate (the share of it played each game tick) from 0 to 1, parts numbered
-  in order and linked as the game's are (a part's parent comes before it and is the part that lists it as a child, its
-  children come after it, no part is listed as a child twice, and no part is more than 32 levels below the top),
-  each part's stored poses as the game's own models hold them (one, or one for each frame, and left out exactly where
-  a part takes its position or turn from its parent, which only a part with a parent may do),
-  vertices of 36 bytes in at most 12 pieces, skeleton parts of at most 19 bones whose
-  vertices of 48 bytes name those bones, and camera parts with a field of view for each frame. Models chained to it are
-  accepted, up to 16 in all, when each follows the one before it as the game's own chained models do and has as many
-  animations as the first; a second such entry is refused.
-  The log says which check refused it.
-- A mod's files are read by the game itself. The checks above cover where a file is and what it contains at the byte
-  level, not what a texture, archive or world inside it does, so install mods only from people you trust.
-- Mods are always off whenever a run is meant to be reproducible or shared, so those stay the same for everyone: replays and recordings (and the developer settings behind them: a deterministic clock, input tapes, probes, pilots and autopilot) and, in an experimental network source build, network play (host, join or handoff). A test that should load a mod must run live on the real clock.
-
-`mod.json` looks like this (`id` is the folder's name; optional `ce_min` and `ce_max`, such as `"0.2"`, limit
-the Onslaught CE versions it loads in):
-
-```json
-{"schema": 1, "id": "red-aquila", "name": "Red Aquila", "version": "1.0", "author": "you",
- "description": "A red battle engine.",
- "files": [{"path": "data/resources/dxtntextures/meshtex%BE_texA.tga(0)A1R5G5B5.aya",
-            "size": 146214, "sha256": "<64 hexadecimal digits>"}]}
-```
-
-`port/tools/mods.py` in the source scaffolds starter mods (`new`), writes a new `mod.json` for a mod folder (`manifest`),
-and packs and unpacks the game's `.aya` files (`pack`, `unpack`); outputs must be new names outside the selected game
-folder. Set `--game` when using a non-default game folder. The tool cannot enable mods or edit `ce.ini`. These output
-operations currently need Linux directory handles, reject links and conservatively refuse alternate mounts of the game's
-filesystem; an interrupted write may leave an incomplete new file. A texture `.aya` holds a DDS image. A texture may be
-larger than the original (twice the size has been tested), but its unpacked file must stay under 5 MiB, the game's
-limit for one texture.
 
 ## You need your own copy of the game
 
@@ -628,10 +534,9 @@ We compare faithful recordings with the original and reproduce CE bugs from CE s
   and mouse, and you can type a career's name. Direct gamepad and flight-stick input is disabled during recording and
   replay because the tape does not record it; use the keyboard and mouse. An older tape made with live controller
   input cannot recover that input and may replay differently. With `--record` (or `record_sessions=1`), Onslaught CE
-  features, widescreen, HUD scaling, session logs, and the Onslaught CE menu stay on (mods remain off for
-  reproducibility). With `--record-faithful`, the screen is the original 4:3 (no widescreen), the menus are the
+  features, widescreen, HUD scaling, session logs, and the Onslaught CE menu stay on. With `--record-faithful`, the screen is the original 4:3 (no widescreen), the menus are the
   original's (no Onslaught CE menu and no Cheats page, and only cheats typed into a career's name work), and CE
-  additions (the larger HUD, the command panel, tutorial cues, and saved Window mode) are off. By default the game tries
+  additions (the larger HUD, tutorial cues, and saved Window mode) are off. By default the game tries
   to play sound through the audio monitor when a device is available. The [dodging instructions](#dodging) above remain
   available in this guide.
 - Each completed session is saved in the `tapes` folder of your user folder as
@@ -718,14 +623,8 @@ its win and debrief. This covers one recorded route; it does not establish compl
 - Gamepad and flight-stick defaults cover menus, single-player levels and bonus Co-Op ([how](../port/controller-input.md)); only
   virtual devices have been tested so far.
 - Widescreen play is not compared with the original (the original has no widescreen); faithful recordings (`--record-faithful`) and faithful replays use 4:3.
-- Default public builds do not offer Internet multiplayer; explicit opt-in network/ICE builds include experimental 2 to 4 player co-op and versus play. Additional HUD options remain planned.
-  Mods work on Linux and Windows ([Mods (experimental)](#mods-experimental)); Windows mods have been exercised under Wine while physical Windows NTFS acceptance remains open.
-- The native prototypes remain incomplete. Commander has squad selection and orders, but the intended native-model
-  RTS view, individual-unit and structure workflows are not complete. Taking a friendly unit is not a finished
-  first-person infantry mode: camera and weapon presentation still need work. The Museum has a walkable room and
-  a film screen, with reported close-up exhibit disappearance and scene-composition defects. The editor can move
-  existing objects and play a draft with F5/F6, but a player-start workflow and reported interaction lag remain
-  unresolved. These limits do not remove the existing draft, save and preview controls.
+- Planned, not in this version yet: Internet multiplayer and additional HUD options.
+- Previous experimental modes are planned for the upcoming 64-bit edition; v0.1.17.10 stays archived on GitHub, and your existing saves, `mods/`, and `projects/` folders are untouched.
 - On Windows, 0.1.12 could select the wrong pause-menu item at some display sizes and could leave the system
   cursor visible in fullscreen. 0.1.13 changes both. The pointer fix was checked on Linux (1920x1080 and 1024x768)
   and in a Windows 11 virtual machine, and the fullscreen cursor fix in that virtual machine; neither has been seen on

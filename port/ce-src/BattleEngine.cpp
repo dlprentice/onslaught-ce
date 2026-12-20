@@ -56,22 +56,9 @@ class CExplosionInitThing;class CLine;class CBattleEngine;class CGeneralVolume;c
 
 CParticleDescriptor		*CBattleEngine::sWaterEffect;
 CParticleDescriptor		*CBattleEngine::sLandEffect;
-#ifndef BEA_SEALED /* ce: 0372 */
-#ifdef CE_VERSION
-extern "C" int PortCeMultiBeAllowTeamKills(void) __attribute__((weak));
-extern "C" void PortCeMultiBeOnConfirmedKill(void *killer, void *killed) __attribute__((weak));
-extern "C" int PortCeMultiBeHandleDeath(void *battleEngine) __attribute__((weak));
-#endif
-#endif /* ce */
 // Also defined in BattleEngineWalkerPart.cpp
 #define	ENGINE_VOLUME			1.0f
 //0.55f
-#ifndef BEA_SEALED /* ce: 0378 */
-#ifdef CE_VERSION
-extern "C" bool PortCeLivingSandboxActive(void);
-extern "C" bool PortCeLivingSandboxRescuePlayer(int playerNumber);
-#endif
-#endif /* ce */
 
 //******************************************************************************************
 void	CBattleEngine::Init(CInitThing* init)	// FUNCTION: 0x00404dd0
@@ -1139,17 +1126,7 @@ float	CBattleEngine::Gravity()	// FUNCTION: 0x004074d0
 // and UpdateMouseLookAngles inline it; name open)
 static inline BOOL MouseLookActive(CBattleEngine *be)
 {
-#ifndef BEA_SEALED /* ce: 0372 */
-#ifdef CE_VERSION
-	if (!be->GetPlayer()) return FALSE;
 	int	player = be->GetPlayer()->GetNumber() - 1;
-	if (player < 0 || player >= MAX_PLAYERS) return FALSE;
-#else
-	int	player = be->GetPlayer()->GetNumber() - 1;
-#endif
-#else
-	int	player = be->GetPlayer()->GetNumber() - 1;
-#endif /* ce */
 
 	if ((GAME.IsPaused()) || (GAME.GetGameState() != GAME_STATE_PLAYING) || (be->IsDying()) || (!be->GetIsPoweredUp()) ||
 		(be->GetState() != BATTLE_ENGINE_STATE_WALKER))
@@ -1177,11 +1154,6 @@ extern float	gMouseSensitivity;			// 006254f4 (Controller.cpp)
 
 void	CBattleEngine::UpdateMouseLookAngles()	// FUNCTION: 0x00407540
 {
-#ifndef BEA_SEALED /* ce: 0065 */
-#ifndef CE_NETWORK_OFF
-	if (CE_WorldBypassMouse(this)) return;
-#endif
-#endif /* ce */
 	static int	frame = 0;				// 006601f8
 	static int	last_frame = 2;		// 00622f0c
 
@@ -1343,23 +1315,8 @@ void	CBattleEngine::UpdateRotation()	// FUNCTION: 0x00407a50
 		float	groundPitch=-p.Z;
 		
 		if (MouseLookActive(this))
-#ifndef BEA_SEALED /* ce: 0065 */
-#ifdef CE_NETWORK_OFF
 			;	// PC: the mouse holds the pitch within the ground's limits itself (00407c5b..00407cc5)
 		else if (mCurrentOrientation.mPitch-groundPitch>0.5f)
-#else
-		{
-			if (CE_WorldMouseGroundAim(mPlayer.ToRead() ? (uint32_t)(mPlayer->GetNumber() - 1) : ~0u, 1))
-				goto ce_skip_ground_pitch;
-		}
-		else if (CE_WorldMouseGroundAim(mPlayer.ToRead() ? (uint32_t)(mPlayer->GetNumber() - 1) : ~0u, 0))
-			goto ce_skip_ground_pitch;
-		if (mCurrentOrientation.mPitch-groundPitch>0.5f)
-#endif
-#else
-			;	// PC: the mouse holds the pitch within the ground's limits itself (00407c5b..00407cc5)
-		else if (mCurrentOrientation.mPitch-groundPitch>0.5f)
-#endif /* ce */
 		{
 			if (mCurrentOrientation.mPitch-groundPitch>0.7f)
 			{
@@ -1391,11 +1348,6 @@ void	CBattleEngine::UpdateRotation()	// FUNCTION: 0x00407a50
 				mPitchvel*=mult;
 			}
 		}
-#ifndef BEA_SEALED /* ce: 0065 */
-#ifndef CE_NETWORK_OFF
-		ce_skip_ground_pitch:;
-#endif
-#endif /* ce */
 	}
 	else
 	{
@@ -1479,48 +1431,6 @@ BOOL	CBattleEngine::IsWalking()	// FUNCTION: 0x00408120
 }
 
 //******************************************************************************************
-#ifndef BEA_SEALED /* ce: 0382 0385 */
-#ifdef CE_VERSION
-extern "C" int PortCeCarrierClashBeInStasis(const void *be) __attribute__((weak));
-extern "C" int PortCeLivingSandboxBeInStasis(const void *be) __attribute__((weak));
-extern "C" int PortCeFlagshipDuelBeInStasis(const void *be) __attribute__((weak));
-
-void CBattleEngine::CeResetPoseForRecall(float yaw)
-{
-	mCurrentOrientation.mYaw = yaw;
-	mCurrentOrientation.mPitch = 0.0f;
-	mCurrentOrientation.mRoll = 0.0f;
-	mOldEulerAngles = mCurrentOrientation;
-	mYawvel = 0.0f;
-	mPitchvel = 0.0f;
-	mRollvel = 0.0f;
-	mYawShake = 0.0f;
-	mPitchShake = 0.0f;
-	mRollShake = 0.0f;
-	mOrientation.MakeRotationYawF(yaw);
-	mOldOrientation = mOrientation;
-
-	if (mState == BATTLE_ENGINE_STATE_MORPHING_INTO_JET)
-	{
-		mState = BATTLE_ENGINE_STATE_WALKER;
-		MassiveHackPutUsInRightMesh();
-		SetCollisionShape();
-		SetAnimMode("walk", TRUE, TRUE);
-		if (mCockpit)
-			mCockpit->MorphIntoWalkerCockpit();
-		if (mInFlightSound)
-		{
-			CSoundEvent *s = SOUND.GetSoundEventForThing(mInFlightSound->mSample, this);
-			if (s)
-				SOUND.FadeTo(s->mSample, 0, 0.02f, this);
-		}
-		mStalling = FALSE;
-		mTakeOffHeight = 99999.0f;
-		mTransformStartTime = EVENT_MANAGER.GetTime();
-	}
-}
-#endif
-#endif /* ce */
 void		CBattleEngine::DeclareInWater()	// FUNCTION: 0x00408150
 {
 	MassiveHackPutUsInRightMesh();
@@ -1532,17 +1442,6 @@ void		CBattleEngine::DeclareInWater()	// FUNCTION: 0x00408150
 	else
 	{
 		float	altitude=mPos.Z-MAP.GetWaterLevel();
-#ifndef BEA_SEALED /* ce: 0382 0385 */
-#ifdef CE_VERSION
-		if ((PortCeCarrierClashBeInStasis && PortCeCarrierClashBeInStasis(this)) ||
-		    (PortCeLivingSandboxBeInStasis && PortCeLivingSandboxBeInStasis(this)) ||
-		    (PortCeFlagshipDuelBeInStasis && PortCeFlagshipDuelBeInStasis(this)))
-		{
-			SUPERTYPE::DeclareInWater() ;
-			return;
-		}
-#endif
-#endif /* ce */
 
 		if ((altitude>-0.2f) && ((mVulnerable) || (!CLIPARAMS.mDeveloperMode)))
 			StartDieProcess();
@@ -2070,16 +1969,7 @@ void CBattleEngine::Move()	// FUNCTION: 0x004081c0
 
 	mThrustersOn=FALSE;
 }
-#ifndef BEA_SEALED /* ce: 0373 */
-#ifdef CE_VERSION
-extern "C" int PortCeBattleEngineIsLocalHuman(const void *be) __attribute__((weak));
-inline void CBattleEngine::PlayHudSample(CEffect *effect) { if (PortCeBattleEngineIsLocalHuman && !PortCeBattleEngineIsLocalHuman(this)) return; SOUND.PlayEffect(effect, this, SOUND.GetHUDMessageVolume(), ST_FOLLOWDONTDIE, 0, 0, 0, -1.f, 0, 1.f, ST_GAME_SOUND, 1); }
-#else
 inline void CBattleEngine::PlayHudSample(CEffect *effect) { SOUND.PlayEffect(effect, this, SOUND.GetHUDMessageVolume(), ST_FOLLOWDONTDIE, 0, 0, 0, -1.f, 0, 1.f, ST_GAME_SOUND, 1); }
-#endif
-#else
-inline void CBattleEngine::PlayHudSample(CEffect *effect) { SOUND.PlayEffect(effect, this, SOUND.GetHUDMessageVolume(), ST_FOLLOWDONTDIE, 0, 0, 0, -1.f, 0, 1.f, ST_GAME_SOUND, 1); }
-#endif /* ce */
 //******************************************************************************************
 void CBattleEngine::HandleSounds()	// FUNCTION: 0x00409950
 {
@@ -2094,15 +1984,7 @@ void CBattleEngine::HandleSounds()	// FUNCTION: 0x00409950
 		if (mEnergyVeryLowSound)
 			SOUND.StopSample(mEnergyVeryLowSound->mSample, this);
 
-#ifndef BEA_SEALED /* ce: 0373 */
-#ifdef CE_VERSION
-		if ((!PortCeBattleEngineIsLocalHuman || PortCeBattleEngineIsLocalHuman(this)) && !SOUND.IsEffectPlaying(mHealthLowSound, this))
-#else
 		if (!SOUND.IsEffectPlaying(mHealthLowSound, this))
-#endif
-#else
-		if (!SOUND.IsEffectPlaying(mHealthLowSound, this))
-#endif /* ce */
 			SOUND.PlayEffect(mHealthLowSound, this, ENGINE_VOLUME, ST_FOLLOWDONTDIE, false, 0.0f, 0, -1.f, true);
 	}
 	/*else if (mEnergy<1.0f)
@@ -2120,15 +2002,7 @@ void CBattleEngine::HandleSounds()	// FUNCTION: 0x00409950
 		if (mEnergyVeryLowSound)
 			SOUND.StopSample(mEnergyVeryLowSound->mSample, this);
 
-#ifndef BEA_SEALED /* ce: 0373 */
-#ifdef CE_VERSION
-		if ((!PortCeBattleEngineIsLocalHuman || PortCeBattleEngineIsLocalHuman(this)) && !SOUND.IsEffectPlaying(mEnergyLowSound, this))
-#else
 		if (!SOUND.IsEffectPlaying(mEnergyLowSound, this))
-#endif
-#else
-		if (!SOUND.IsEffectPlaying(mEnergyLowSound, this))
-#endif /* ce */
 			SOUND.PlayEffect(mEnergyLowSound, this, ENGINE_VOLUME, ST_FOLLOWDONTDIE, false, 0.0f, 0, -1.f, true);	
 	}
 	else
@@ -2365,25 +2239,7 @@ void	CBattleEngine::LoseWeaponCharge()
 //******************************************************************************************
 void	CBattleEngine::ConfirmedKill(CUnit		*inKilled)	// FUNCTION: 0x0040a560
 {
-#ifndef BEA_SEALED /* ce: 0372 */
-#ifdef CE_VERSION
-	if (PortCeMultiBeAllowTeamKills && PortCeMultiBeAllowTeamKills())
-	{
-		if (!inKilled) return ;
-		const EAllegiance killedSide = inKilled->GetAllegiance();
-		if (killedSide == mAllegiance || (killedSide != kForsetiAllegiance && killedSide != kMuspellAllegiance)) return ;
-		if (PortCeMultiBeOnConfirmedKill) PortCeMultiBeOnConfirmedKill(this, inKilled);
-	}
-	else
-	{
-		if (inKilled->GetAllegiance()!=kMuspellAllegiance) return ;
-	}
-#else
 	if (inKilled->GetAllegiance()!=kMuspellAllegiance) return ;
-#endif
-#else
-	if (inKilled->GetAllegiance()!=kMuspellAllegiance) return ;
-#endif /* ce */
 	if (mPlayer.ToRead()) mPlayer->KilledEnemyThing(inKilled) ;
 
 }
@@ -3057,12 +2913,6 @@ BOOL CBattleEngine::StartDieProcess()	// FUNCTION: 0x0040bfd0
 {
 	if (IsDying())
 		return FALSE;
-#ifndef BEA_SEALED /* ce: 0378 */
-#ifdef CE_VERSION
-	if (PortCeLivingSandboxActive() && mPlayer.ToRead() && PortCeLivingSandboxRescuePlayer(mPlayer->GetNumber()))
-		return FALSE;
-#endif
-#endif /* ce */
 	
 	if (mPlayer.ToRead())
 	{
@@ -3074,16 +2924,7 @@ BOOL CBattleEngine::StartDieProcess()	// FUNCTION: 0x0040bfd0
 
 	mFlags |= TF_DYING;
 
-#ifndef BEA_SEALED /* ce: 0372 */
-#ifdef CE_VERSION
-	if (!(PortCeMultiBeHandleDeath && PortCeMultiBeHandleDeath(this)) && mPlayer.ToRead())
-		GAME.DeclarePlayerDead(mPlayer->GetNumber());
-#else
 	GAME.DeclarePlayerDead(mPlayer->GetNumber());
-#endif
-#else
-	GAME.DeclarePlayerDead(mPlayer->GetNumber());
-#endif /* ce */
 
 	if (mMissionScript)
 	{
@@ -3627,15 +3468,7 @@ void	CBattleEngine::Render(DWORD flags)	// FUNCTION: 0x0040d530
 
 	// only render battle engine when we are not in first person view
 #ifndef EDITORBUILD2
-#ifndef BEA_SEALED /* ce: 0065 */
-#ifdef CE_NETWORK_OFF
 	if (mPlayer->GetIsInFPV() == FALSE || mVisible == TRUE || (mPlayer->GetNumber() - 1 != ENGINE.mCurrentViewpoint))
-#else
-	if (mPlayer->GetIsInFPV() == FALSE || mVisible == TRUE || (mPlayer->GetNumber() - 1 != CE_WorldViewPlayer(ENGINE.mCurrentViewpoint)))
-#endif
-#else
-	if (mPlayer->GetIsInFPV() == FALSE || mVisible == TRUE || (mPlayer->GetNumber() - 1 != ENGINE.mCurrentViewpoint))
-#endif /* ce */
 		SUPERTYPE::Render(flags) ;
 #else
 	SUPERTYPE::Render(flags) ;
@@ -3666,12 +3499,6 @@ void CLockInfo::Fired()
 
 void CBattleEngine::PlayHudSample(char* name1)	// FUNCTION: 0x0040d5f0
 {
-#ifndef BEA_SEALED /* ce: 0373 */
-#ifdef CE_VERSION
-	if (PortCeBattleEngineIsLocalHuman && !PortCeBattleEngineIsLocalHuman(this))
-		return;
-#endif
-#endif /* ce */
 	char name[256];
 	sprintf(name, "hud\\%s", name1) ;
 

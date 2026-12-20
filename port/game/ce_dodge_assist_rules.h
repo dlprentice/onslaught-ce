@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
 // A single axis follows the walker's ordinary opposite-push gesture. Keep
 // its input history through pauses, refuse a second dash while one is active,
 // and send both pushes only through the existing walker input actions.
@@ -305,6 +306,272 @@ private:
 	Assist mFore;
 	int mAxis = 0, mLastAxis = 0;
 	bool mChord = false;
+};
+
+// What the game says at the end of one controller update while piloting a Battle Engine in Jet mode.
+struct JetUpdate
+{
+	bool	mEligible;			// ordinary play, dodge_button on, driving a Battle Engine (not Play Any Unit, not paused)
+	bool	mCanManoeuvre;		// living powered Jet with energy > 0, velSq > 0.09f, and not already in a roll or loop
+	bool	mAcceptsX;			// Jet YawLeft/YawRight accepts input (not in a roll or loop)
+	bool	mAcceptsY;			// Jet Thrust accepts input (energy > 0 and not in a roll or loop)
+	bool	mDodgeDown;			// the Dodge Button (key or pad button) is held
+	float	mNow;				// EVENT_MANAGER.GetTime()
+};
+
+// Jet-mode barrel roll (CTRL + A/D, taking priority even while holding W afterburner) and
+// backflip loop (CTRL + S). Synthesizes the native CBattleEngineJetPart opposite-push gestures
+// through ordinary controller actions using retail's exact 0.1s..0.2s window (target 150 ms).
+class JetRollAssist
+{
+public:
+	static float JetDirection() { return 0.5f; }
+	static float JetMargin() { return 0.05f; }
+	static float JetPatience() { return 0.35f; }
+	static int JetAttempts() { return 2; }
+	static float JetWindow() { return 0.2f; }
+	static float JetStartX() { return 0.9f; }
+	static float JetStartYMin() { return -0.6f; }
+	static float MinVelocitySq() { return 0.3f * 0.3f; }
+
+	JetRollAssist() { ResetJet(); }
+
+	void ResetJet()
+	{
+		CancelJet();
+		mJetLastX = 0.f;
+		mJetLastY = 0.f;
+		mJetStartX[0] = mJetStartX[1] = -1e9f;
+		mJetStartForwardY = -1e9f;
+		mJetLastNow = 0.f;
+		mJetHaveNow = false;
+	}
+
+	void CancelJet()
+	{
+		mJetWaiting = false;
+		mJetOwningX = false;
+		mJetOwningY = false;
+		mJetWant = 0;
+		mJetWantAt = 0.f;
+		mJetSide = 0;
+		mJetFirstAt = 0.f;
+		mJetAttempt = 0;
+		mJetPushing = 0;
+		mJetAdopt = true;
+		mJetSeenX[0] = mJetSeenX[1] = 0.f;
+		mJetSeenY[0] = mJetSeenY[1] = 0.f;
+	}
+
+	bool Waiting() const { return mJetWaiting; }
+	bool Owning() const { return mJetOwningX || mJetOwningY; }
+	int Side() const { return mJetSide; }
+
+	bool RealJet(int direction, float value, float now, bool acceptedX, bool acceptedY)
+	{
+		if (mJetHaveNow && now < mJetLastNow)
+			ResetJet();
+		if (direction == -1 || direction == 1)
+		{
+			const float toward = value * (float)direction;
+			float &seen = mJetSeenX[direction < 0 ? 0 : 1];
+			if (toward > seen)
+				seen = toward;
+			if (mJetOwningX)
+				return true;
+			if (acceptedX)
+				DeliverX(direction, value, now);
+			return false;
+		}
+		if (direction == -2 || direction == 2)
+		{
+			const int ySide = direction / 2;
+			const float toward = value * (float)ySide;
+			float &seen = mJetSeenY[ySide < 0 ? 0 : 1];
+			if (toward > seen)
+				seen = toward;
+			if (mJetOwningY)
+				return true;
+			if (acceptedY)
+				DeliverY(value, now);
+			return false;
+		}
+		return false;
+	}
+
+	void FollowJet(int direction, float value, float now, bool acceptedX, bool acceptedY)
+	{
+		if (mJetHaveNow && now < mJetLastNow)
+			ResetJet();
+		if ((direction == -1 || direction == 1) && acceptedX)
+			DeliverX(direction, value, now);
+		else if ((direction == -2 || direction == 2) && acceptedY)
+			DeliverY(value, now);
+	}
+
+	int StepJet(const JetUpdate &u, Tap *out)
+	{
+		if (!u.mEligible)
+		{
+			CancelJet();
+			return 0;
+		}
+		if (mJetHaveNow && u.mNow < mJetLastNow)
+			ResetJet();
+		mJetHaveNow = true;
+		mJetLastNow = u.mNow;
+		const float now = u.mNow;
+
+		const int jetPushing = u.mDodgeDown ? SeenCommand() : 0;
+		const bool jetPressed = jetPushing != 0 && jetPushing != mJetPushing && !mJetAdopt;
+		mJetPushing = jetPushing;
+		mJetAdopt = false;
+		mJetSeenX[0] = mJetSeenX[1] = 0.f;
+		mJetSeenY[0] = mJetSeenY[1] = 0.f;
+
+		int count = 0;
+		if (!mJetWaiting)
+		{
+			mJetOwningX = false;
+			mJetOwningY = false;
+			if (jetPressed)
+			{
+				mJetWant = jetPushing;
+				mJetWantAt = now;
+			}
+			if (mJetWant != 0)
+			{
+				if (now - mJetWantAt > JetPatience())
+					mJetWant = 0;
+				else if (u.mCanManoeuvre && !CompletesWrongRoll(mJetWant, now))
+				{
+					count = FirstJet(mJetWant, now, out);
+					mJetSide = mJetWant;
+					mJetWant = 0;
+					mJetWaiting = true;
+					mJetOwningX = (mJetSide == -1 || mJetSide == 1);
+					mJetOwningY = (mJetSide == 2);
+					mJetAttempt = 1;
+				}
+			}
+			return count;
+		}
+
+		const bool axisAccepted = (mJetSide == 2) ? u.mAcceptsY : u.mAcceptsX;
+		if (!axisAccepted)
+		{
+			mJetWaiting = false;
+			mJetOwningX = false;
+			mJetOwningY = false;
+			return 0;
+		}
+		const float jetElapsed = now - mJetFirstAt;
+		const float jetLo = JetWindow() * (0.5f + JetMargin());
+		const float jetHi = JetWindow() * (1.f - JetMargin());
+		if (jetElapsed < jetLo)
+			return 0;
+		if (jetElapsed <= jetHi)
+		{
+			if (u.mCanManoeuvre)
+			{
+				out[count++] = Tap{mJetSide, true};
+				if (mJetSide == 2)
+					DeliverY(1.f, now);
+				else
+					DeliverX(mJetSide, (float)mJetSide, now);
+			}
+			mJetWaiting = false;
+			mJetOwningX = false;
+			mJetOwningY = false;
+		}
+		else if (mJetAttempt < JetAttempts() && u.mCanManoeuvre && !CompletesWrongRoll(mJetSide, now))
+		{
+			count = FirstJet(mJetSide, now, out);
+			++mJetAttempt;
+		}
+		else
+		{
+			mJetWaiting = false;
+			mJetOwningX = false;
+			mJetOwningY = false;
+		}
+		return count;
+	}
+
+private:
+	void DeliverX(int side, float value, float now)
+	{
+		if (side < 0 && mJetLastX > -JetStartX() && value < -JetStartX())
+			mJetStartX[0] = now;
+		if (side > 0 && mJetLastX < JetStartX() && value > JetStartX())
+			mJetStartX[1] = now;
+		mJetLastX = value;
+	}
+
+	void DeliverY(float value, float now)
+	{
+		if (mJetLastY > JetStartYMin() && value < -JetStartX())
+			mJetStartForwardY = now;
+		mJetLastY = value;
+	}
+
+	// Lateral barrel roll (CTRL + A/D) takes priority even while holding W afterburner.
+	// CTRL + W alone does not trigger any special air move; CTRL + S triggers the backflip loop.
+	int SeenCommand() const
+	{
+		const bool left = mJetSeenX[0] >= JetDirection();
+		const bool right = mJetSeenX[1] >= JetDirection();
+		if (left != right)
+			return left ? -1 : 1;
+		if (left && right)
+			return 0;
+		if (mJetSeenY[1] >= JetDirection())
+			return 2;
+		return 0;
+	}
+
+	bool CompletesWrongRoll(int side, float now) const
+	{
+		if (side != -1 && side != 1)
+			return false;
+		const float age = now - mJetStartX[side < 0 ? 0 : 1];
+		return age > JetWindow() * (0.5f - JetMargin()) && age < JetWindow() * (1.f + JetMargin());
+	}
+
+	int FirstJet(int side, float now, Tap *out)
+	{
+		int count = 0;
+		if (side == 2)
+		{
+			if (mJetLastY <= JetStartYMin())
+			{
+				out[count++] = Tap{2, false};
+				DeliverY(0.f, now);
+			}
+			out[count++] = Tap{-2, true};
+			DeliverY(-1.f, now);
+			mJetFirstAt = now;
+			return count;
+		}
+		const int other = -side;
+		if (mJetLastX * (float)other >= JetStartX())
+		{
+			out[count++] = Tap{side, false};
+			DeliverX(side, 0.f, now);
+		}
+		out[count++] = Tap{other, true};
+		DeliverX(other, (float)other, now);
+		mJetFirstAt = now;
+		return count;
+	}
+
+	bool	mJetWaiting, mJetOwningX, mJetOwningY, mJetAdopt, mJetHaveNow;
+	int		mJetWant, mJetSide, mJetAttempt, mJetPushing;
+	float	mJetWantAt, mJetFirstAt, mJetLastX, mJetLastY, mJetLastNow;
+	float	mJetStartX[2];
+	float	mJetStartForwardY;
+	float	mJetSeenX[2];
+	float	mJetSeenY[2];
 };
 }
 

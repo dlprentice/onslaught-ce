@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Back Up All Careers (an Extras page): one verified set of every career and the
-// options file, in the backup folder Back Up Career and Backup Preview use. Its
-// careers and options are only read. Back Up Now is the one action; the storage
+// Back Up All Careers (an Extras page): a verified set in the backup folder
+// shared with Back Up Career and Backup Preview. The source files are only
+// read. Back Up Now is the one action; the storage
 // call is made on this thread, once, after a frame showing Working has been
 // presented (../platform/common/ce_full_backup_ui.h). Backup Preview lists the
 // new set beside the per-career sets and says what it holds.
@@ -29,7 +29,6 @@ int PortUserFileState(const char *rel); // port/platform/<target>: 1 the file is
 const char *PortUserDir();
 const char *PortGameDir();
 bool PortCeMenus();
-bool PortCeProjectCareerAllowed() noexcept;
 namespace {
 CeBackupStatus folderView{}; // the folder choice, shared with Back Up Career's chooser
 CeFullBackupDisplay flow{};
@@ -112,7 +111,7 @@ void build() {
     add("Choose Folder", "", A_CHOOSE).dim = picking();
     add("", "").folder = true;
     snprintf(number, sizeof(number), "%d", careers);
-    add("Careers", careers >= 0 ? number : "Unreadable");
+    add("Listed careers", careers >= 0 ? number : "Unreadable");
     add("Options file", options == 1 ? "Included" : options == 0 ? "None" : "Unknown");
     add("Back", "", A_BACK);
     return;
@@ -128,7 +127,15 @@ void build() {
     head.tone = made ? CE_TONE_GOOD : CE_TONE_BAD;
     if (flow.set[0])
       add("", "").folder = true;
-    add("Your careers", "Unchanged");
+    if (made) {
+      snprintf(number, sizeof(number), "%d", flow.careersCopied);
+      add("Careers copied", number);
+      snprintf(number, sizeof(number), "%d", flow.filesSkipped);
+      add("Save files skipped", number);
+      add("Options file", flow.optionsCopied ? "Included" : "None");
+    } else {
+      add("Your careers", "Unchanged");
+    }
     add("Back", "", A_DONE);
     return;
   }
@@ -271,12 +278,13 @@ void hint(int i, WCHAR *help, WCHAR *extra, int n) {
   } else if (l.folder) {
     plain(help, n, "Your backups go into this folder.");
     plain(extra, n, "Choose Folder changes it.");
-  } else if (!strcmp(l.left, "Careers")) {
-    plain(help, n, "Every career in your saves goes into the set.");
-    plain(extra, n, "Each is copied and checked. None is changed.");
+  } else if (!strcmp(l.left, "Listed careers")) {
+    plain(help, n, "These careers are listed in Load Game.");
+    plain(extra, n, "A matching CE save takes priority over the original game copy.");
   } else if (!strcmp(l.left, "Options file")) {
     plain(help, n, options == 1 ? "Your options file goes into the set too."
-                                : "There is no options file to include.");
+                   : options == 0 ? "There is no options file to include."
+                                  : "CE could not check your options file.");
     plain(extra, n, "ce.ini is not part of the set.");
   } else if (l.act == A_BACK) {
     plain(help, n, "Return to Extras without making a backup.");

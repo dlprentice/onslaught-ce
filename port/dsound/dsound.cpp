@@ -1346,7 +1346,14 @@ void Mixer::Mix(Sint16 *out, int frames)
 			if (b->mediaKind == PORT_SESSION_FILM && i > filmSpan) filmSpan = i;
 		}
 		if (!b->looping && pos >= (double)total)
-			ended = true;
+		{
+			// The replay clock polls for the end before reading each sample. At a block boundary
+			// the next block observes the stop. Hold the elapsed cursor at the end until then.
+			if (virt)
+				pos = total;
+			else
+				ended = true;
+		}
 		if (pos >= total && b->looping)
 		{
 			pos = fmod(pos, (double)total);

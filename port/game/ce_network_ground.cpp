@@ -51,6 +51,13 @@ int CeGroundEligible(int sharing, uint32_t level, const int16_t *heights)
 	return 1;
 }
 
+int CeGroundEligibleSession(int sharing, uint32_t lockstepLevel, uint32_t bonusLevel, const int16_t *heights)
+{
+	if (sharing && CeGroundEligible(1, lockstepLevel, heights)) return 1;
+	if ((bonusLevel == 856 || bonusLevel == 858) && CeGroundEligible(1, bonusLevel, heights)) return 1;
+	return 0;
+}
+
 int CeGroundWeight(int x, int y)
 {
 	int sum = 0, total = 0;

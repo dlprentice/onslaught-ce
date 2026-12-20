@@ -53,4 +53,59 @@ int PortCeDetailLandscape(int preset, int choices, int high);
 // Whether an anti-aliasing selection counts as the High preset: the game's own first level, or a finer one.
 bool PortCeDetailAntiAliasingHigh(int selection, int gameHigh);
 
+// One-time graphics defaults migration (version 1): promotes unmigrated existing profiles with no saved
+// extra_graphics line to extra_graphics=1 once, while always preserving explicit extra_graphics=0 opt-outs.
+static constexpr int kCeGraphicsDefaultsVersion = 1;
+
+struct CeExtraGraphicsDecision
+{
+    bool requested;
+    bool writeExtraGraphics;
+    int extraGraphicsValue;
+    bool writeDefaultsVersion;
+    int defaultsVersionValue;
+    bool migrated;
+};
+
+inline CeExtraGraphicsDecision CeEvaluateExtraGraphicsPolicy(
+    int savedExtraGraphics,
+    int savedDefaultsVersion,
+    bool freshProfile,
+    bool knownExistingProfile)
+{
+    CeExtraGraphicsDecision out = {};
+    if (savedExtraGraphics == 0)
+    {
+        out.requested = false;
+        return out;
+    }
+    if (savedExtraGraphics > 0)
+    {
+        out.requested = true;
+        return out;
+    }
+    if (freshProfile)
+    {
+        out.requested = true;
+        out.writeExtraGraphics = true;
+        out.extraGraphicsValue = 1;
+        out.writeDefaultsVersion = true;
+        out.defaultsVersionValue = kCeGraphicsDefaultsVersion;
+        out.migrated = false;
+        return out;
+    }
+    if (knownExistingProfile && savedDefaultsVersion < kCeGraphicsDefaultsVersion)
+    {
+        out.requested = true;
+        out.writeExtraGraphics = true;
+        out.extraGraphicsValue = 1;
+        out.writeDefaultsVersion = true;
+        out.defaultsVersionValue = kCeGraphicsDefaultsVersion;
+        out.migrated = true;
+        return out;
+    }
+    out.requested = false;
+    return out;
+}
+
 #endif

@@ -9,14 +9,8 @@
 
 enum CeMatchToggleMask : uint32_t
 {
-	CE_TOGGLE_NONE          = 0u,
-	CE_TOGGLE_SOLO_SKIRMISH = 1u << 0,	// 1P human vs AI on MP map (single full-screen viewport)
-	CE_TOGGLE_MULTI_BE      = 1u << 1,	// 3-4 Battle Engine roster active
-	CE_TOGGLE_COMMANDER     = 1u << 2,	// Squad ordering allowed (humans & Layer-2 AI)
-	CE_TOGGLE_PLAY_UNIT     = 1u << 3,	// Unit possession allowed (humans & Layer-2 AI)
-	CE_TOGGLE_AI_PILOTS     = 1u << 4,	// Layer-1 deterministic AI pilots active on AI slots
-	CE_TOGGLE_AI_STRATEGIST = 1u << 5,	// Optional Layer-3 async strategist (offline only in v3.0)
-	CE_TOGGLE_FLIGHT        = 1u << 6,	// Walker <-> Jet morphing allowed on current map
+	CE_TOGGLE_NONE   = 0u,
+	CE_TOGGLE_FLIGHT = 1u << 6,	// Walker <-> Jet morphing allowed on current map
 };
 
 enum CeAudioListenerMode
@@ -66,16 +60,15 @@ CeDeathAction        CePolicyDeathAction(const void *be);
 #define PORT_CE_POLICY_CAREER_DEFINED
 
 bool PortCeMenus();
-bool PortCeProjectCareerAllowed() noexcept;
 bool PortCeExtrasActive();
 
 // Unified career file-I/O admission (backup, full-backup, preview/restore, edit, import).
-// Calls PortCeMenus(), PortCeProjectCareerAllowed(), and (when require_extras) PortCeExtrasActive() live,
+// Calls PortCeMenus() and (when require_extras) PortCeExtrasActive() live,
 // and re-evaluates BEA_PORT_RECORD/BEA_PORT_TAPE per call so career I/O stays off during BEA_PORT_CE_LAYER=1
 // replay captures while permitting opt-in CE bug-recording sessions (BEA_PORT_RECORD_CE=1).
 inline bool CePolicyCareerFilesAllowed(bool require_extras)
 {
-	if (!PortCeMenus() || !PortCeProjectCareerAllowed())
+	if (!PortCeMenus())
 		return false;
 	if (require_extras && !PortCeExtrasActive())
 		return false;

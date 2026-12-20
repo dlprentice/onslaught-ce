@@ -306,18 +306,13 @@ float PortHudOriginal() { return gHudOriginal; }
 
 // An in-game menu (the pause menu, the message and briefing logs, the end-of-level menus) draws in the 640 x 480 virtual screen as the front end does, but the game scales the pointer to it only while
 // the front end runs: there the pointer stayed in window pixels, which is right at 640 x 480 only, so in a bigger window (or a wide one, where the screen is a 4:3 box) the arrow was drawn off its place
-// or not at all and no menu item felt the mouse. While the game's own mouse is released (it is, in a menu), the layer is on (not in a replay or a recording) and the commander map, which reads
-// window pixels, is not open, the pointer of those menus is mapped as the front end's (patch 0042's mouse hunks ask).
-#ifdef CE_VERSION
-bool PortCeEditorMousePixels();
-
-bool PortCeCmdMapOpen();	// ce_cmdmap.cpp
-#endif
+// or not at all and no menu item felt the mouse. While the game's own mouse is released (it is, in a menu) and the layer is on (not in a replay or a recording),
+// the pointer of those menus is mapped as the front end's (patch 0042's mouse hunks ask).
 void PortUiMouse(int *x, int *y);
 int PortUiMouseMenu(int mouseInputActive)
 {
 #ifdef CE_VERSION
-	return !mouseInputActive && PortCeLayer() && !PortCeCmdMapOpen() && !PortCeEditorMousePixels() ? 1 : 0;
+	return !mouseInputActive && PortCeLayer() ? 1 : 0;
 #else
 	(void)mouseInputActive;
 	return 0;

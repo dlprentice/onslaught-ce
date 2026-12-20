@@ -9,16 +9,19 @@ extern "C" int CE_SettingSetText(const char*,const char*);
 extern "C" int PortCeTutorialPrintableKey(int,char*,int);
 
 namespace {
-int saved[3] = {-1, -1, -1};
+int saved[1] = {-1};
 const char *field(CeControlAction a) {
-	return a == CeControlAction::TakeUnit ? "take_unit_key" : a == CeControlAction::Commander ? "commander_key" : "dodge_key";
+	(void)a;
+	return "dodge_key";
 }
 int fallback(CeControlAction a) {
-	return a == CeControlAction::TakeUnit ? 0x12 : a == CeControlAction::Commander ? 0x32 : 0x1d;
+	(void)a;
+	return 0x1d;
 }
 }
 const char *PortCeActionLabel(CeControlAction a) {
-	return a == CeControlAction::TakeUnit ? "Take Unit" : a == CeControlAction::Commander ? "Commander" : "Dodge";
+	(void)a;
+	return "Dodge";
 }
 void PortCeDodgeBindingReload() { for (int &k : saved) k = -1; }
 int PortCeDodgeBindingKey() { return PortCeActionKey(CeControlAction::Dodge); }
@@ -61,7 +64,7 @@ bool PortCeActionStore(CeControlAction action, int key) {
 }
 
 const char *PortCeActionName(CeControlAction action) {
-	static char names[3][32];
+	static char names[1][32];
 	char *out=names[static_cast<int>(action)];
 	return PortCeDodgeBindingName(PortCeActionKey(action), out, 32) ? out : "";
 }

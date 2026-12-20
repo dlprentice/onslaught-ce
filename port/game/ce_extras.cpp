@@ -113,9 +113,9 @@ const SRow	kExtrasRows[] = {
 	{L"Goodies Catalogue", XP_CATALOGUE, L"How each Goodie is earned.", L"Nothing is changed by looking."},
 	{L"Music Player", XP_MUSIC, L"Listen to the game's music and your own.", NULL},
 	{L"Lore", XP_LORE, L"Read about the world, the machines and the makers.", NULL},
-	{L"Back Up All Careers", XP_BACKUP_ALL, L"One verified set of every career and your options.", L"Your careers are only read."},
-	{L"Backup Preview", XP_BACKUP_PREVIEW, L"Verify a backup and see its saved career.", L"Verify a backup before choosing Restore as New."},
-	{L"Import Career", XP_IMPORT_CAREER, L"Copy a career file into your saves as a new career.", L"Backs up your careers first. Existing careers stay untouched."},
+	{L"Back Up All Careers", XP_BACKUP_ALL, L"Back up supported careers from both save folders.", L"Includes your options file if present."},
+	{L"Backup Preview", XP_BACKUP_PREVIEW, L"Verify a backup and check its careers.", L"Restore as New adds a copy. Nothing is replaced."},
+	{L"Import Career", XP_IMPORT_CAREER, L"Copy a career file into your saves as a new career.", L"CE backs up supported careers first, if any."},
 };
 const SRow	kRecordActions[] = {
 	{L"Missions", XP_MISSIONS, L"Every mission, with your rank.", NULL},

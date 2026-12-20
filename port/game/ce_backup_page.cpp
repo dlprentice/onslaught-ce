@@ -18,7 +18,6 @@ void PortCeBackupWhen(char *out, size_t cap, const char *text, bool dateOnly); /
 const char *PortUserDir();
 const char *PortGameDir();
 bool PortCeMenus();
-bool PortCeProjectCareerAllowed() noexcept;
 namespace {
 CeBackupStatus view;
 char selectedFile[256];

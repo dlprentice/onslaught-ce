@@ -16,56 +16,6 @@
 #include	"mouse.h"
 #include	"Credits.h"
 #include	"tweak.h"
-#ifndef BEA_SEALED /* ce: 0199 */
-
-#ifdef CE_VERSION
-// patch 0199 (port/game/ce_museum.h): during a visit the gallery reads a picture, a model or a movie as viewable, whatever the career holds, and shows no level;
-// it starts no other load and writes no unlock.
-extern "C" bool PortCeMuseumActive(void);
-extern "C" void PortCeMuseumEnd(void);
-extern "C" bool PortCeMuseumCanLoad(bool visual);
-extern "C" bool PortCeMuseumCanChangeUnlocks(void);
-extern "C" int PortCeMuseumReadUnlock(int ordinary, bool visual, int viewed, int unavailable);
-static EGoodieType get_goodie_type_hack(SINT goodie_num);
-
-// What a visitor reads over a cell of the wall, in place of "Unlocked!" (a visitor has unlocked nothing, and says nothing of it): a picture, a model or a movie is
-// named for what it is. title is the line above, body the one under it; it already holds the exhibit's own title for the first 78, and for the concept art and
-// the film clips, which the original gave no title, it says what they are.
-static void ce_museum_words(SINT goodie_num, WCHAR *title, WCHAR *body)
-{
-	const EGoodieType type = (goodie_num >= 0 && goodie_num < MAX_NUM_GOODIES) ? get_goodie_type_hack(goodie_num) : GT_LEVEL;
-	if (type == GT_MESH)
-		wcscpy(title, ToWCHAR("Model"));
-	else if (type == GT_FMV)
-		wcscpy(title, ToWCHAR("Movie"));
-	else if (type == GT_IMAGE)
-		wcscpy(title, ToWCHAR("Picture"));
-	else
-	{
-		wcscpy(title, ToWCHAR(""));
-		wcscpy(body, ToWCHAR(""));
-		return;
-	}
-	if (goodie_num >= 78 && type == GT_IMAGE)
-		wcscpy(body, ToWCHAR("Concept art"));
-	else if (goodie_num >= 201 && type == GT_FMV)
-	{
-		char text[32];
-		sprintf(text, "Cutscene %d", (int)(goodie_num == 232 ? 33 : goodie_num - 200));
-		wcscpy(body, ToWCHAR(text));
-	}
-}
-
-static EGoodieState ce_museum_visual_state(SINT goodie_num)
-{
-	if (goodie_num < 0 || goodie_num >= MAX_NUM_GOODIES)
-		return GS_UNKNOWN;
-	const EGoodieType type = get_goodie_type_hack(goodie_num);
-	return (EGoodieState)PortCeMuseumReadUnlock(GS_UNKNOWN, type == GT_IMAGE || type == GT_MESH || type == GT_FMV, GS_OLD, GS_UNKNOWN);
-}
-#endif
-
-#endif /* ce */
 // the number of complete rows of goodies
 #define	NUM_GOODIES_X	123
 
@@ -443,13 +393,6 @@ static float goodietransition[TOTAL_GOODIES];
 //*********************************************************************************
 static SINT	get_goodie_number(SINT x, SINT y)	// FUNCTION: 0x0045cb80
 {
-#ifndef BEA_SEALED /* ce: 0199 */
-#ifdef CE_VERSION
-	// patch 0199: a visitor has no race levels on the wall (a level is not an exhibit); the cells after them close the gap
-	if (y==0 && x>=8 && PortCeMuseumActive())
-		x+=5;
-#endif
-#endif /* ce */
 	if (y==0)
 	{
 		// Row 1
@@ -500,14 +443,6 @@ static BOOL ischeatactive=FALSE;	static BOOL ischeat5active=FALSE;	// 006798b0, 
 //*********************************************************************************
 static EGoodieState	get_goodie_state(SINT x, SINT y)
 {
-#ifndef BEA_SEALED /* ce: 0199 */
-#ifdef CE_VERSION
-	// patch 0199: a visitor sees a picture or a model as viewable before the unlock cheats are asked; the helper bounds the grid index
-	// before it reads the exhibit's type.
-	if (PortCeMuseumActive())
-		return ce_museum_visual_state(get_goodie_number(x, y));
-#endif
-#endif /* ce */
 	int num=get_goodie_number(x, y);
 
 	if (num==-1)
@@ -525,11 +460,6 @@ static void	set_goodie_state(SINT x, SINT y, EGoodieState s)
 	int num=get_goodie_number(x, y);
 
 	if (num!=-1)
-#ifndef BEA_SEALED /* ce: 0199 */
-#ifdef CE_VERSION
-		if (PortCeMuseumCanChangeUnlocks())		// patch 0199: a visitor changes no unlock
-#endif
-#endif /* ce */
 		CAREER.SetGoodieState(get_goodie_number(x, y), s);
 }
 
@@ -1397,29 +1327,6 @@ static BOOL get_goodie_fmv_localised(SINT goodie_num)
 
 //*********************************************************************************
 
-#ifndef BEA_SEALED /* ce: 0266 */
-#ifdef CE_VERSION
-extern "C" bool PortCeMuseumCinemaFilmName(unsigned index,char *stem,unsigned cap)
-{
-    if (!stem || cap<128) return false;
-    for (SINT n=0;n<=232;++n) {
-        if (get_goodie_type_hack(n)!=GT_FMV) continue;
-        if (index) { --index;continue; }
-        char filename[256]={};get_goodie_fmv(filename,n);
-        unsigned count=0;
-        for (;filename[count];++count) {
-            const unsigned char c=filename[count];
-            if (count+1>=cap || !((c>='A' && c<='Z') || (c>='a' && c<='z') ||
-                (c>='0' && c<='9') || c=='_' || c=='-' || c==' ')) return false;
-        }
-        if (!count) return false;
-        memcpy(stem,filename,count+1);return true;
-    }
-    return false;
-}
-#endif
-
-#endif /* ce */
 static int get_goodie_level(SINT goodie_num)
 {
 	switch (goodie_num)
@@ -1637,13 +1544,10 @@ void CFEPGoodies::Deserialise(CChunkReader *c)	// FUNCTION: 0x0045c870
 //*********************************************************************************
 void	CFEPGoodies::Shutdown()	// FUNCTION: 0x0045c9e0
 {
-#ifndef BEA_SEALED /* ce: 0199 0251 */
+#ifndef BEA_SEALED /* ce: 0251 */
 #ifdef CE_VERSION
 	sCeCatalogueModelHeld = false;		// patch 0251: front-end shutdown drops any held preview model
 	sCeCatalogueModelGoodie = -1;
-#endif
-#ifdef CE_VERSION
-	PortCeMuseumEnd();		// patch 0199: the gallery is closing
 #endif
 #endif /* ce */
 	FreeUpGoodyResources();
@@ -1652,14 +1556,6 @@ void	CFEPGoodies::Shutdown()	// FUNCTION: 0x0045c9e0
 //*********************************************************************************
 void	CFEPGoodies::StartLoadingGoody()	// FUNCTION: 0x0045c9f0
 {
-#ifndef BEA_SEALED /* ce: 0199 */
-#ifdef CE_VERSION
-	// patch 0199: a visitor starts only a picture or a model; the grid's own state, which a visit answers for the cell under the cursor,
-	// has classified it.
-	if (PortCeMuseumActive() && !PortCeMuseumCanLoad(get_goodie_state(mCX, mCY) == GS_OLD))
-		return;
-#endif
-#endif /* ce */
 	// reset some stuff
 	mImageX = 0;
 	mImageY = 0;
@@ -1897,15 +1793,6 @@ void	CFEPGoodies::ButtonPressed(SINT button, float val)	// FUNCTION: 0x0045cde0
 		case BUTTON_FRONTEND_MENU_BACK:
 			FRONTEND.PlaySound(FES_BACK);
 			FreeUpGoodyResources();  // just in case they're still here...
-#ifndef BEA_SEALED /* ce: 0199 */
-#ifdef CE_VERSION
-			if (PortCeMuseumActive())		// patch 0199: a visitor saves no default options
-			{
-				FRONTEND.SetPage(FEP_LANGUAGE_TEST, 70);
-			}
-			else
-#endif
-#endif /* ce */
 			CFEPOptions::SaveDefaultOptions(false);
 			break;
 		};
@@ -2814,17 +2701,7 @@ void	CFEPGoodies::Render(float transition, EFrontEndPage dest)	// FUNCTION: 0x00
 		wcscpy(body_text,ToWCHAR("")); // No text for later ones
 	}
 
-#ifndef BEA_SEALED /* ce: 0199 */
-#ifdef CE_VERSION
-	if (PortCeMuseumActive() && which_goodie >= 0)
-		ce_museum_words(which_goodie, title_text, body_text);		// patch 0199: a visitor is told what each cell is, not what it takes to unlock it
-	if ((PortCeMuseumActive() && which_goodie >= 0) || get_goodie_state(mCX,mCY)!=GS_UNKNOWN)
-#else
 	if (get_goodie_state(mCX,mCY)!=GS_UNKNOWN)
-#endif
-#else
-	if (get_goodie_state(mCX,mCY)!=GS_UNKNOWN)
-#endif /* ce */
 	{
 		// draw the "to unlock" or "unlocked"
 		PLATFORM.Font( FONT_NORMAL )->DrawTextDynamic(STATE_NAME_X, STATE_NAME_Y  , FO(150), 0.7f, 1.f, col, title_text, PLATFORM.GetSysTimeFloat() - mTimerGoody);
@@ -3232,15 +3109,7 @@ void	CFEPGoodies::Render(float transition, EFrontEndPage dest)	// FUNCTION: 0x00
 	//** Title Bar
 
 	if (mGoodyState != GOODY_LOADED)
-#ifndef BEA_SEALED /* ce: 0199 */
-#ifdef CE_VERSION
-		FRONTEND.DrawTitleBar(PortCeMuseumActive() ? ToWCHAR("Art and Movies") : (FET.GetText(FEX_GOODIES2)), transition, dest);	// patch 0199
-#else
 		FRONTEND.DrawTitleBar(FET.GetText(FEX_GOODIES2), transition, dest);
-#endif
-#else
-		FRONTEND.DrawTitleBar(FET.GetText(FEX_GOODIES2), transition, dest);
-#endif /* ce */
 
 	//***********************************************
 	//** Help Text
@@ -3257,17 +3126,6 @@ void	CFEPGoodies::TransitionNotification(EFrontEndPage from)	// FUNCTION: 0x0045
 	mStartTime = PLATFORM.GetSysTimeFloat() + 2.f;
 
 	ResetGoodyState();
-#ifndef BEA_SEALED /* ce: 0199 */
-#ifdef CE_VERSION
-	// patch 0199: a visitor's Row 0 omits the five race levels, so clamp a cursor left on the old tail
-	if (PortCeMuseumActive())
-	{
-		while (mCX > 0 && get_goodie_number(mCX, mCY) == -1)
-			--mCX;
-		EvaluateDest();
-	}
-#endif
-#endif /* ce */
 }
 
 //*********************************************************************************

@@ -10,56 +10,17 @@ CeMode			gSnapshotOwner = CE_MODE_NONE;
 unsigned		gSnapshotSize = 0;
 unsigned char	gSnapshotBytes[CE_CAREER_SNAPSHOT_MAX_BYTES];
 
-// The pairs that may be active together; every other pair conflicts.
-// - All 7 career-fenced world-owners (EDITOR, MUSEUM_VISIT, BONUS_LEVEL, CARRIER_CLASH, LIVING_SANDBOX,
-//   FLAGSHIP_DUEL, ONLINE_MATCH) are strictly pairwise incompatible.
-// - {EDITOR, PROJECT} coexist (editor works on a project).
-// - {COMMANDER, PLAY_UNIT} are incompatible (entering PLAY_UNIT closes COMMANDER first).
-// - COMMANDER and PLAY_UNIT may coexist with {BONUS_LEVEL, CARRIER_CLASH, LIVING_SANDBOX, FLAGSHIP_DUEL},
-//   and are refused under {EDITOR, MUSEUM_VISIT, ONLINE_MATCH, PROJECT}.
-const struct { CeMode a, b; } kCompatible[] = {
-	{CE_MODE_EDITOR, CE_MODE_PROJECT},
-	{CE_MODE_BONUS_LEVEL, CE_MODE_COMMANDER},
-	{CE_MODE_BONUS_LEVEL, CE_MODE_PLAY_UNIT},
-	{CE_MODE_CARRIER_CLASH, CE_MODE_COMMANDER},
-	{CE_MODE_CARRIER_CLASH, CE_MODE_PLAY_UNIT},
-	{CE_MODE_LIVING_SANDBOX, CE_MODE_COMMANDER},
-	{CE_MODE_LIVING_SANDBOX, CE_MODE_PLAY_UNIT},
-	{CE_MODE_FLAGSHIP_DUEL, CE_MODE_COMMANDER},
-	{CE_MODE_FLAGSHIP_DUEL, CE_MODE_PLAY_UNIT},
-	{CE_MODE_TEST_BENCH, CE_MODE_COMMANDER},
-	{CE_MODE_TEST_BENCH, CE_MODE_PLAY_UNIT},
-};
-
 bool Valid(CeMode mode) { return mode > CE_MODE_NONE && mode < CE_MODE_COUNT; }
 }
 
 bool CeModeIsCareerFenced(CeMode mode)
 {
-	switch (mode)
-	{
-	case CE_MODE_EDITOR:
-	case CE_MODE_MUSEUM_VISIT:
-	case CE_MODE_BONUS_LEVEL:
-	case CE_MODE_CARRIER_CLASH:
-	case CE_MODE_LIVING_SANDBOX:
-	case CE_MODE_FLAGSHIP_DUEL:
-	case CE_MODE_ONLINE_MATCH:
-	case CE_MODE_TEST_BENCH:
-		return true;
-	default:
-		return false;
-	}
+	return mode == CE_MODE_BONUS_LEVEL;
 }
 
 bool CeModesCompatible(CeMode a, CeMode b)
 {
-	if (a == CE_MODE_NONE || b == CE_MODE_NONE)
-		return true;
-	for (const auto &pair : kCompatible)
-		if ((pair.a == a && pair.b == b) || (pair.a == b && pair.b == a))
-			return true;
-	return false;
+	return a == CE_MODE_NONE || b == CE_MODE_NONE;
 }
 
 CeMode CeModeConflictWith(CeMode mode)

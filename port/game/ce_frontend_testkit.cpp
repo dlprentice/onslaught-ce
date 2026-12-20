@@ -14,10 +14,10 @@ int		CeTestKitMenuRows(CMenuOptionsList *list, CeTestRow *out, int max);
 
 namespace
 {
-const char *const kCePages[] = {"hub", "bonus", "settings", "cheats", "help", "plans", "editor", "museum", "catalogue",
-								"catalogue-items", "catalogue-find", "labs", "editor-maps", "my-missions"};
+const char *const kCePages[] = {"hub", "bonus", "settings", "cheats", "help", "plans", "catalogue",
+								"catalogue-items", "catalogue-find"};
 const int kCePageNames = int(sizeof kCePages / sizeof kCePages[0]);
-static_assert(sizeof kCePages / sizeof kCePages[0] == 14, "one page name per ECePage (CEP_COUNT in ce_frontend.cpp)");
+static_assert(sizeof kCePages / sizeof kCePages[0] == 9, "one page name per ECePage (CEP_COUNT in ce_frontend.cpp)");
 
 bool	CeActive()
 {

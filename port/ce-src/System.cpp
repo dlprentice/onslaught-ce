@@ -1,8 +1,3 @@
-#ifndef BEA_SEALED /* ce: 0139 */
-#ifdef CE_VERSION
-#include "ce_project.h"
-#endif
-#endif /* ce */
 // System.cpp: reconstructed from System.obj (004ef9c0..004f0535); Stuart's release has no copy. The game's top level:
 // start everything, show the opening films, then alternate the front end and levels; and the stress test.
 
@@ -75,11 +70,6 @@ void	ApplyControlPreset(int preset);			// 00453780 (FEPControls.cpp)
 void	InitRenderData();						// 00515fb0 (PCRTID.cpp)
 void	ShutdownRenderData();					// 00516450 (PCRTID.cpp)
 void	ReleaseMouseCursor();					// 00523b30
-#ifndef BEA_SEALED /* ce: 0378 */
-#ifdef CE_VERSION
-extern "C" bool PortCeSandboxStartupHeapsActive(void);
-#endif
-#endif /* ce */
 
 //******************************************************************************************
 BOOL	CSystem::Init()	// FUNCTION: 0x004efb10
@@ -88,15 +78,7 @@ BOOL	CSystem::Init()	// FUNCTION: 0x004efb10
 		EXTRA_GEFORCE_FX_FEATURES.Set(0);
 
 	float	start = PLATFORM.GetSysTimeFloat();
-#ifndef BEA_SEALED /* ce: 0378 */
-#ifdef CE_VERSION
-	GenericSPtrSet::Init(PortCeSandboxStartupHeapsActive() ? 120000 : 40000);
-#else
 	GenericSPtrSet::Init(40000);
-#endif
-#else
-	GenericSPtrSet::Init(40000);
-#endif /* ce */
 	LOG.Reset();
 	SETUP_HISTORY.Reset();
 
@@ -331,30 +313,9 @@ void	StressTest(SINT on)	// FUNCTION: 0x004f0200
 //******************************************************************************************
 SINT	CSystem::Run()	// FUNCTION: 0x004f0330
 {
-#ifndef BEA_SEALED /* ce: 0139 */
-#ifdef CE_VERSION
-    if (PortCeProjectRequested())
-    {
-        int level = PortCeProjectLaunchLevel();
-        if (level < 0) return -1;
-        FRONTEND.mSelectedLevel = level;
-        GAME.RunLevel(level);
-        return PortCeProjectLoaded() ? 0 : -1;
-    }
-#endif
-
-#endif /* ce */
 	if (CLIPARAMS.mStressTest > 0)
 		StressTest(CLIPARAMS.mStressTest);
-#ifndef BEA_SEALED /* ce: 0142 */
-#ifdef CE_NETWORK_OFF
 
-#else
-	int PortLobbyLevelQuit(int quit, int to_system);	// Port (patch 0112): port/platform/common/ce_netlobby.cpp
-#endif
-#else
-
-#endif /* ce */
 	SINT	result = 0;
 	if (CLIPARAMS.mLevelNo != -1)
 	{
@@ -369,15 +330,7 @@ SINT	CSystem::Run()	// FUNCTION: 0x004f0330
 			}
 			level = mNextLevel;
 			mNextLevel = -1;
-#ifndef BEA_SEALED /* ce: 0142 */
-#ifdef CE_NETWORK_OFF
 			if (GAME.RunLevel(level) == QT_QUIT_TO_SYSTEM)
-#else
-			if (PortLobbyLevelQuit(GAME.RunLevel(level), QT_QUIT_TO_SYSTEM) == QT_QUIT_TO_SYSTEM)
-#endif
-#else
-			if (GAME.RunLevel(level) == QT_QUIT_TO_SYSTEM)
-#endif /* ce */
 				break;
 		}
 	}

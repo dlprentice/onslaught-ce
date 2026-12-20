@@ -142,13 +142,6 @@ WCHAR	*CFrontEndText::GetLevelName(SINT level)	// FUNCTION: 0x00469550
 	case 742:
 		return TEXT_DB.GetString(FETX_LEVEL_NAME_742);
 
-#ifndef BEA_SEALED /* ce: 0385 */
-#ifdef CE_VERSION
-	case 788:
-		return ToWCHAR("Flagship Duel");
-#endif
-
-#endif /* ce */
 	case 800:
 		return TEXT_DB.GetString(FETX_LEVEL_NAME_800);
 

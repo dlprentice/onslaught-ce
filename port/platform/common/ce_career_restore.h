@@ -41,6 +41,10 @@ struct CeCareerStorageResult {
   std::string backupIdentity;
   std::string backupStamp;
   std::string newFile;
+  // For a verified set only. Skipped files include original saves hidden by
+  // same-name CE careers. These counts never go into the manifest.
+  int careersCopied = 0, filesSkipped = 0;
+  bool optionsCopied = false;
   // Uncertain means the named backup or new file may exist. Preserve it and
   // inspect; never retry, replace, or remove it automatically.
 };
@@ -51,10 +55,9 @@ struct CeCareerStorageResult {
 bool CeCareerRestoreStamp(const CeCareerRestoreRequest &request,
                           std::string &stamp);
 
-// Full effective card namespace (user precedence), plus the user's options if
-// present. Unrepresentable, ambiguous, linked or unsupported members refuse the
-// whole operation; they are never silently dropped. Existing files are
-// read-only.
+// Supported careers from both save folders (CE precedence), plus the user's
+// options if present. Invalid careers and nonportable names may be skipped.
+// Ambiguous or linked files refuse the set. Existing files are read-only.
 // Its manifest's Reason is "All careers" (older sets keep theirs). The set is
 // staged under a name the preview never lists and verified there by the
 // preview reader before it is renamed, without replacement, to a listed name.

@@ -1,6 +1,3 @@
-#ifndef BEA_SEALED /* ce: 0277 */
-#include "ce_hud_reservation.h"
-#endif /* ce */
 // DXSpriteRenderer.cpp: the PC sprite renderer (CDXSpriteRenderer, CSPRITERENDERER to the platform-independent code).
 // Not in Stuart's release; reconstructed from the retail code (00555be0..00556420). A sprite is one textured quad in
 // screen space, drawn through the shared screen-quad buffer.
@@ -211,15 +208,6 @@ void	CDXSpriteRenderer::DrawSprite(float x, float y, float z, CDXTexture *tex, E
 		if (!mBatch)
 		{
 			memcpy(out, verts, sizeof(verts));
-#ifndef BEA_SEALED /* ce: 0277 */
-    if (gCeHudReservationCollecting) {
-        CeHudReservationQuad(verts[0].p.x, verts[0].p.y,
-                             verts[1].p.x, verts[1].p.y,
-                             verts[2].p.x, verts[2].p.y,
-                             verts[3].p.x, verts[3].p.y,
-                             verts[0].color);
-    }
-#endif /* ce */
 			FASTVB.RenderStrip();
 		}
 		else

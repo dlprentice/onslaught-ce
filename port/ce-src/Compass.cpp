@@ -16,14 +16,8 @@
 #include "BattleEngine.h"
 #include "RadarWarningReceiver.h"
 #include "player.h"
-#ifndef BEA_SEALED /* ce: 0285 */
-#ifdef CE_VERSION
-#include "ce_playunit.h"	// patch 0285: the driven unit's HUD focus
-#endif
-#endif /* ce */
 #ifndef BEA_SEALED /* ce: 0235 0387 */
 #ifdef CE_VERSION
-bool PortCeOneScreenMatch();	// patch 0235: port/game/ce_cmdmatch.cpp, a Commander match shown on one screen
 #define CE_SPLIT_HUD() CePolicyIsSplitViewport()	// the HUD of a split screen: not single-viewport MP or a match's one screen
 #else
 #define CE_SPLIT_HUD() GAME.IsMultiplayer()
@@ -111,18 +105,8 @@ void CCompass::Render(CBattleEngine *be)
 	float	cy = PLATFORM.GetWindowHeight() * 0.5f;
 	int		view = 0;
 	float	a;
-#ifndef BEA_SEALED /* ce: 0285 */
-#ifdef CE_VERSION
-	CePlayUnitHudFocus ceFocus;
-	const bool ceFocused = CePlayUnitHudFocusOf(&ceFocus);	// patch 0285: the driven unit's heading and life, no energy marker
-#endif
-#endif /* ce */
 #ifndef BEA_SEALED /* ce: 0065 0235 */
-#ifdef CE_NETWORK_OFF
 	if (CE_SPLIT_HUD())
-#else
-	if ((CE_SPLIT_HUD() && !CE_WorldActive()))
-#endif
 #else
 	if (GAME.IsMultiplayer())
 #endif /* ce */
@@ -196,11 +180,6 @@ void CCompass::Render(CBattleEngine *be)
 		}
 
 		float	yaw = be->GetInterpolatedEulerOrientation().mYaw;
-#ifndef BEA_SEALED /* ce: 0285 */
-#ifdef CE_VERSION
-	if (ceFocused) yaw = ceFocus.yaw;
-#endif
-#endif /* ce */
 		for (i = 0; i < COMPASS_MARKERS; i++)
 		{
 			SCompassMarker	*m = &mMarkers[i][view];
@@ -212,11 +191,7 @@ void CCompass::Render(CBattleEngine *be)
 				while (a > PI_M2)
 					a -= PI_M2;
 #ifndef BEA_SEALED /* ce: 0065 0235 */
-#ifdef CE_NETWORK_OFF
 				float	radius = CE_SPLIT_HUD() ? 95.0f : 111.5f;
-#else
-				float	radius = (CE_SPLIT_HUD() && !CE_WorldActive()) ? 95.0f : 111.5f;
-#endif
 #else
 				float	radius = GAME.IsMultiplayer() ? 95.0f : 111.5f;
 #endif /* ce */
@@ -237,11 +212,7 @@ void CCompass::Render(CBattleEngine *be)
 		while (a > PI_M2)
 			a -= PI_M2;
 #ifndef BEA_SEALED /* ce: 0065 0235 */
-#ifdef CE_NETWORK_OFF
 		float	radius = CE_SPLIT_HUD() ? 80.0f : 96.0f;
-#else
-		float	radius = (CE_SPLIT_HUD() && !CE_WorldActive()) ? 80.0f : 96.0f;
-#endif
 #else
 		float	radius = GAME.IsMultiplayer() ? 80.0f : 96.0f;
 #endif /* ce */
@@ -258,11 +229,7 @@ void CCompass::Render(CBattleEngine *be)
 	FASTVB.Render();
 
 #ifndef BEA_SEALED /* ce: 0065 0235 */
-#ifdef CE_NETWORK_OFF
 	float	radius = CE_SPLIT_HUD() ? 100.0f : 110.0f;
-#else
-	float	radius = (CE_SPLIT_HUD() && !CE_WorldActive()) ? 100.0f : 110.0f;
-#endif
 #else
 	float	radius = GAME.IsMultiplayer() ? 100.0f : 110.0f;
 #endif /* ce */
@@ -275,12 +242,6 @@ void CCompass::Render(CBattleEngine *be)
 			continue;
 		if ((!HUD.IsComponentVisible(1)) && ((bar == 1) || (bar == 3)))
 			continue;
-#ifndef BEA_SEALED /* ce: 0285 */
-#ifdef CE_VERSION
-		if (ceFocused && ((bar == 1) || (bar == 3)))
-			continue;
-#endif
-#endif /* ce */
 
 		int		pos;
 		UINT	n;
@@ -307,12 +268,6 @@ divide:
 				pos = n / 360;
 			break;
 		}
-#ifndef BEA_SEALED /* ce: 0285 */
-#ifdef CE_VERSION
-		if (ceFocused && (bar == 0))
-			pos = (gCompassInnerWidth * 150) / 360 - SINT(ceFocus.life * ((gCompassInnerWidth * 150) / 360 - (gCompassInnerWidth * 60) / 360) / ceFocus.fullLife);
-#endif
-#endif /* ce */
 		a = (float)pos / gCompassInnerWidth * PI_M2;
 		CDXSpriteRenderer::DrawSprite((float)sin(a) * radius + cx, cy - ((float)cos(a) * radius) * LT.mScreenShapeScale, 0.001f,
 									  mBarLine, SA_CENTRE, SPT_NONE, 1.0f, a, 0xff1f1f1f, 1.0f, 1.0f, 0, 1.0f, 0, 1.0f);
@@ -325,21 +280,8 @@ divide:
 		FVector	tp = t->GetRenderPos();
 		FVector	d = tp - be->GetRenderPos();
 		a = be->GetInterpolatedEulerOrientation().mYaw - d.Azimuth();
-#ifndef BEA_SEALED /* ce: 0285 */
-#ifdef CE_VERSION
-		if (ceFocused)
-		{
-			d = tp - FVector(ceFocus.x, ceFocus.y, ceFocus.z);
-			a = ceFocus.yaw - d.Azimuth();
-		}
-#endif
-#endif /* ce */
 #ifndef BEA_SEALED /* ce: 0065 0235 */
-#ifdef CE_NETWORK_OFF
 		float	r = CE_SPLIT_HUD() ? 82.0f : 98.0f;
-#else
-		float	r = (CE_SPLIT_HUD() && !CE_WorldActive()) ? 82.0f : 98.0f;
-#endif
 #else
 		float	r = GAME.IsMultiplayer() ? 82.0f : 98.0f;
 #endif /* ce */

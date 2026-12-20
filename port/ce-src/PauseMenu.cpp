@@ -42,13 +42,10 @@
 #include	"player.h"
 #include	"DebugLog.h"
 #include	"data\MissionScripts\text\text.stf"
-#ifndef BEA_SEALED /* ce: 0137 0207 0400 */
+#ifndef BEA_SEALED /* ce: 0137 */
 #ifdef CE_VERSION
 bool PortCeTakeOptionsFailure();	// patch 0137: port/game/ce_notice.cpp
 void PortCeSaveFailedNotice();
-extern "C" bool PortCeMuseumVisitActive(void);	// patch 0207: port/game/ce_museum_visit.cpp
-bool PortCeProjectCareerAllowed() noexcept;	// patch 0400: port/game/ce_project.cpp
-CMenuItem *PortCeMuseumLeaveItem(DWORD text);	// patch 0207: port/game/ce_frontend.cpp
 #endif
 #endif /* ce */
 #ifndef BEA_SEALED /* ce: 0138 */
@@ -101,12 +98,6 @@ void	CGameMenu::RelinquishControl()
 static CMenuMenuItem	*sShadowDetail;	static CMenuMenuItem	*sTreeDetail;	// 0082b48c, 0082b488 (the constructor sets them)
 // FUNCTION: 0x004cddc0 init:SCREEN_SHAPE
 // FUNCTION: 0x004cdde0 exit:SCREEN_SHAPE
-#ifndef BEA_SEALED /* ce: 0375 */
-#ifdef CE_VERSION
-extern "C" int PortCeSoloSkirmishActive(void) __attribute__((weak));
-extern "C" int PortCeSoloControlsActive(void) __attribute__((weak));
-#endif
-#endif /* ce */
 CTweakSLONG	SCREEN_SHAPE("SCREEN_SHAPE", 0);
 
 // FUNCTION: 0x004cddf0
@@ -560,20 +551,8 @@ CPauseMenu::CPauseMenu(bool options_page) : mActive(FALSE), mPage(0), mCloseTime
 	{
 #line 1341
 		list->AddItem(new (MEMTYPE_MENUITEM) CMenuItem((DWORD)GI_CONTINUE, 2));
-#ifndef BEA_SEALED /* ce: 0207 */
-#ifdef CE_VERSION
-		// patch 0207: a museum visit has no mission, so no message log and no briefing
-		if (!PortCeMuseumVisitActive())
-		{
-#endif
-#endif /* ce */
 		list->AddItem(new (MEMTYPE_MENUITEM) CMenuItem((DWORD)GI_MESSAGE_LOG, 2));
 		list->AddItem(new (MEMTYPE_MENUITEM) CMenuItem((DWORD)GI_BRIEFING, 2));
-#ifndef BEA_SEALED /* ce: 0207 */
-#ifdef CE_VERSION
-		}
-#endif
-#endif /* ce */
 	}
 #line 1346
 	list->AddItem(new (MEMTYPE_MENUITEM) CMenuItem((EPCText)3, 3));
@@ -592,23 +571,9 @@ CPauseMenu::CPauseMenu(bool options_page) : mActive(FALSE), mPage(0), mCloseTime
 			list->AddItem(PortCePhotoItem());		// patch 0138: Photo Mode, a row only in a solo level
 #endif
 #endif /* ce */
-#ifndef BEA_SEALED /* ce: 0207 */
-#ifdef CE_VERSION
-		// patch 0207: a visit has nothing to retry; its way out is Leave Museum (the Quit item, worded for the place, with the same "Are you sure?")
-		if (PortCeMuseumVisitActive())
-			list->AddItem(PortCeMuseumLeaveItem((DWORD)GI_QUIT));
-		else
-		{
-#endif
-#endif /* ce */
 #line 1358
 		list->AddItem(new (MEMTYPE_MENUITEM) CMenuItem((DWORD)GI_RETRY, 2));
 		list->AddItem(new (MEMTYPE_MENUITEM) CMenuItem((DWORD)GI_QUIT, 2));
-#ifndef BEA_SEALED /* ce: 0207 */
-#ifdef CE_VERSION
-		}
-#endif
-#endif /* ce */
 	}
 #ifndef BEA_SEALED /* ce: 0312 */
 	{ CeMenuPage cePage = {CE_MENU_PAUSE_LIST, -1, NULL, this, list, -1}; ce_hook_menu_rows(CE_MENU_BUILD, &cePage); }	// CE hook point (port/game/ce_hooks.h)
@@ -1693,16 +1658,7 @@ void	CPauseMenu::Resume(CController *from_controller)
 #endif
 #endif /* ce */
 
-#ifndef BEA_SEALED /* ce: 0207 0400 */
-#ifdef CE_VERSION
-		// patch 0207/0400: fenced modes (museum visit, editor playtest, project) have no career to save; Continue skips the career write
-		if (FRONTEND.mFEPSaveGame.mSaveGameName[0] && PortCeProjectCareerAllowed())
-#else
 		if (FRONTEND.mFEPSaveGame.mSaveGameName[0])
-#endif
-#else
-		if (FRONTEND.mFEPSaveGame.mSaveGameName[0])
-#endif /* ce */
 		{
 			int save;
 #ifndef BEA_SEALED /* ce: 0137 */
@@ -1964,18 +1920,8 @@ WCHAR	*CPauseMenu::GetBindingWarning()
 {
 	if (!AllControlBindingsSet(0))
 		return Localization_GetStringById(0xe8);
-#ifndef BEA_SEALED /* ce: 0375 */
-#ifdef CE_VERSION
-	if ((GAME.GetGameState() >= GAME_STATE_PRE_RUNNING) && (GAME.GetGameState() < GAME_STATE_QUIT) && GAME.IsMultiplayer() &&
-		!(PortCeSoloControlsActive && PortCeSoloControlsActive()) && (!AllControlBindingsSet(1)))
-#else
 	if ((GAME.GetGameState() >= GAME_STATE_PRE_RUNNING) && (GAME.GetGameState() < GAME_STATE_QUIT) && GAME.IsMultiplayer() &&
 		(!AllControlBindingsSet(1)))
-#endif
-#else
-	if ((GAME.GetGameState() >= GAME_STATE_PRE_RUNNING) && (GAME.GetGameState() < GAME_STATE_QUIT) && GAME.IsMultiplayer() &&
-		(!AllControlBindingsSet(1)))
-#endif /* ce */
 		return Localization_GetStringById(0xe9);
 	return NULL;
 }

@@ -842,6 +842,10 @@ void backup(Session &s, CeCareerStorageResult &out, const char *reason) {
   out.backupIdentity = parsed.identity;
   out.backupStamp = setStamp(s.r, out.backupSet, out.backupIdentity);
   s.check();
+  out.careersCopied = int(parsed.careers.size());
+  out.optionsCopied = parsed.members > out.careersCopied;
+  out.filesSkipped = int(s.saved.skipped.size() + s.saved.all.size() -
+                         s.saved.visible.size());
 }
 void checkedBackup(Session &s, const CeCareerStorageResult &out) {
   require(!out.backupStamp.empty() &&

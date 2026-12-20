@@ -3,11 +3,6 @@
 #include	"Common.h"	// FUNCTION: 0x004dfe40 init:ZERO_FVECTOR
 #include	"Game.h"	// FUNCTION: 0x004dfe60 init:ID_FMATRIX
 #include	"SoundManager.h"
-#ifndef BEA_SEALED /* ce: 0125 */
-#ifndef CE_NETWORK_OFF
-#include "ce_network_lockstep.h"
-#endif
-#endif /* ce */
 #include	"audiblething.h"
 #include	"profile.h"
 #include	"Camera.h"
@@ -1045,15 +1040,7 @@ void CSoundManager::UnPauseAllSamples()	// FUNCTION: 0x004e1330
 
 void CSoundManager::UpdateSoundPosition(CSoundEvent *se,BOOL firsttime)	// FUNCTION: 0x004e1360
 {
-#ifndef BEA_SEALED /* ce: 0065 */
-#ifdef CE_NETWORK_OFF
 	CCamera *cam = GAME.GetCamera(0);
-#else
-	CCamera *cam = CE_WorldViewCamera(0);
-#endif
-#else
-	CCamera *cam = GAME.GetCamera(0);
-#endif /* ce */
 	
 	FVector campos1=ZERO_FVECTOR;
 	FMatrix camori1=ID_FMATRIX;
@@ -1066,15 +1053,7 @@ void CSoundManager::UpdateSoundPosition(CSoundEvent *se,BOOL firsttime)	// FUNCT
 		camori1=cam->GetOrientation();
 	}
 
-#ifndef BEA_SEALED /* ce: 0065 */
-#ifdef CE_NETWORK_OFF
 	if (GAME.IsMultiplayer())
-#else
-	if (GAME.IsMultiplayer() && !CE_WorldActive())
-#endif
-#else
-	if (GAME.IsMultiplayer())
-#endif /* ce */
 	{
 		cam = GAME.GetCamera(1);
 
@@ -1098,15 +1077,7 @@ void CSoundManager::UpdateSoundPosition(CSoundEvent *se,BOOL firsttime)	// FUNCT
 			FVector rcpos=campos1;
 			FMatrix rcori=camori1;
 
-#ifndef BEA_SEALED /* ce: 0065 */
-#ifdef CE_NETWORK_OFF
 			if (GAME.IsMultiplayer())
-#else
-			if (GAME.IsMultiplayer() && !CE_WorldActive())
-#endif
-#else
-			if (GAME.IsMultiplayer())
-#endif /* ce */
 			{
 				// Make relative to nearest camera
 				
@@ -1124,34 +1095,6 @@ void CSoundManager::UpdateSoundPosition(CSoundEvent *se,BOOL firsttime)	// FUNCT
 					rcori=camori2;
 				}
 			}
-#ifndef BEA_SEALED /* ce: 0373 */
-#ifdef CE_VERSION
-			extern bool PortCeOneScreenMatch();
-			extern bool PortCeAudioSingleListener();
-			if (PortCeOneScreenMatch() || PortCeAudioSingleListener())
-			{
-				rcpos = campos1;
-				rcori = camori1;
-			}
-			else if (GAME.IsMultiplayer() && GAME.GetNPlayers() > 2)
-			{
-				float bestDist = (se->mPos - rcpos).MagnitudeSq();
-				for (SINT ceCamIdx = 2; ceCamIdx < GAME.GetNPlayers() && ceCamIdx < MAX_PLAYERS; ceCamIdx++)
-				{
-					CCamera *ceCam = GAME.GetCamera(ceCamIdx);
-					if (!ceCam) continue;
-					FVector cePos = ceCam->GetPos();
-					float ceDist = (se->mPos - cePos).MagnitudeSq();
-					if (ceDist < bestDist)
-					{
-						bestDist = ceDist;
-						rcpos = cePos;
-						rcori = ceCam->GetOrientation();
-					}
-				}
-			}
-#endif
-#endif /* ce */
 
 			se->mPos-=rcpos;
 			se->mPos=rcori.Transpose() * se->mPos; // Move into camera-local space			
@@ -1340,15 +1283,7 @@ void CSoundManager::PlayEffect(CEffect *effect, IAudibleThing *thing, float volu
 
 	// Pick a random chained effect
 	
-#ifndef BEA_SEALED /* ce: 0125 */
-#ifdef CE_NETWORK_OFF
 	int chainnum=rand() % numchained;
-#else
-	int chainnum=CE_LockstepSoundRand() % numchained;	// port (lockstep co-op): sound draws never reach the shared stream
-#endif
-#else
-	int chainnum=rand() % numchained;
-#endif /* ce */
 
 	current=effect;
 	
@@ -1368,15 +1303,7 @@ void CSoundManager::PlayEffect(CEffect *effect, IAudibleThing *thing, float volu
 
 	if ((current->mPitchVariance!=0) && (CPCSoundManager::GetPitchVarianceEnabled()))	// PC (004e19bb)
 	{
-#ifndef BEA_SEALED /* ce: 0125 */
-#ifdef CE_NETWORK_OFF
 		float rpitch=((float) (rand() % current->mPitchVariance))/100.0f;
-#else
-		float rpitch=((float) (CE_LockstepSoundRand() % current->mPitchVariance))/100.0f;
-#endif
-#else
-		float rpitch=((float) (rand() % current->mPitchVariance))/100.0f;
-#endif /* ce */
 		
 		pitch=pitch+rpitch;
 		
@@ -1435,15 +1362,7 @@ void CSoundManager::UpdateStatus()	// FUNCTION: 0x004e1b20
 {
 	PROFILE_FN(UpdateSounds);
 
-#ifndef BEA_SEALED /* ce: 0065 */
-#ifdef CE_NETWORK_OFF
 	CCamera *cam = GAME.GetCamera(0);
-#else
-	CCamera *cam = CE_WorldViewCamera(0);
-#endif
-#else
-	CCamera *cam = GAME.GetCamera(0);
-#endif /* ce */
 
 	if (cam)
 	{

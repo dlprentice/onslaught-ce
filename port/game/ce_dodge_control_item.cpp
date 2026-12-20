@@ -5,6 +5,7 @@
 #include "frontend.h"
 #include "MenuItem.h"
 #include "MenuOptionsList.h"
+#include "PauseMenu.h"
 #include "Platform.h"
 #include "ltshell.h"
 #include "ce_dodge_binding.h"
@@ -43,7 +44,7 @@ public:
                 break;
             }
             const bool occupied=PortCeActionConflict(action, PortCeActionKey(action))!=nullptr;
-            snprintf(line,sizeof(line),"%s: %s%s", action == CeControlAction::Dodge ? "Dodge modifier" : PortCeActionLabel(action), key,!assist?" (Off)":occupied?" (in use)":"");
+            snprintf(line,sizeof(line),"Dodge modifier: %s%s", key,!assist?" (Off)":occupied?" (in use)":"");
             break;
         }
         }
@@ -63,18 +64,15 @@ public:
         else if(reverseConflict && reverseOwner == action)
             snprintf(hint,sizeof(hint),"Press Esc to keep your previous key.");
         else if(!assist)
-            snprintf(hint,sizeof(hint),"%s",action==CeControlAction::Dodge ? "Turn on Dodge Button in CE Settings to use it." :
-				"Turn on this feature in Experimental Features to use it.");
+            snprintf(hint,sizeof(hint),"Turn on Dodge Button in CE Settings to use it.");
         else if(const char *used=PortCeActionConflict(action, PortCeActionKey(action)))
             snprintf(hint,sizeof(hint),"%s uses this key. Choose another for %s.", used, PortCeActionLabel(action));
         else
-            snprintf(hint,sizeof(hint),action==CeControlAction::Dodge ? "Hold %s and press a movement direction." :
-				action==CeControlAction::TakeUnit ? "Aim at a friendly unit and press %s." : "Press %s to open or leave Commander.", key);
+            snprintf(hint,sizeof(hint),"Hold %s + direction (ground dodge / air jet roll).", key);
         WCHAR text[96]{};
         for(size_t i=0;hint[i] && i+1<sizeof(text)/sizeof(*text);++i) text[i]=(unsigned char)hint[i];
-        // On Main Menu Options -> Controller Options with experimental/cheat rows active, Back shifts down
-        // past y=437 and collides with 456.f; place the hint cleanly above the list box in that tall layout.
-        const float hintY = (y >= 385.f) ? 76.f : 456.f;
+        // The front end uses the bottom of the viewport for Back, even when the selected row is high.
+        const float hintY = CPauseMenu::mOptionsPage ? 8.f : 456.f;
         CMenuItem::Render(x,hintY,FALSE,0xffd7dbb0,text);
     }
     void ReceiveButtonAction(CController *from_controller,int button,float val) {
@@ -141,25 +139,20 @@ bool capture(WORD key,KeyEventType event) { return owner ? owner->key(key,event)
 }
 bool PortCeDodgeReserveFromControls(int key) {
 	if (!PortCeDodgeBindingAvailable()) return false;
-	for (auto action : {CeControlAction::Dodge, CeControlAction::TakeUnit, CeControlAction::Commander}) {
-		if (PortCeActionKey(action) == key && PortCeActionEnabled(action) && !PortCeActionConflict(action, key)) {
-			reverseOwner=action; reverseConflict=true; return true;
-		}
+	const auto action = CeControlAction::Dodge;
+	if (PortCeActionKey(action) == key && PortCeActionEnabled(action) && !PortCeActionConflict(action, key)) {
+		reverseOwner=action; reverseConflict=true; return true;
 	}
 	return false;
 }
 void PortCeDodgeControlsAdd(CMenuOptionsList *list) {
 	if (!list || !PortCeDodgeBindingAvailable()) return;
-	DodgeKeyItem *last = nullptr;
-	for (auto action : {CeControlAction::Dodge, CeControlAction::TakeUnit, CeControlAction::Commander})
-		if (action == CeControlAction::Dodge || PortCeActionEnabled(action)) {
-			last = new ((EMemoryType)0x80) DodgeKeyItem(action);
-			list->AddItem(last);
-		}
-	if (last) last->setBottomGap(6);
+	DodgeKeyItem *last = new ((EMemoryType)0x80) DodgeKeyItem(CeControlAction::Dodge);
+	list->AddItem(last);
+	last->setBottomGap(6);
 }
 bool PortCeDodgeControlsSelect(CMenuItem *item) {
-	if (!item || item->mId < bindingId || item->mId > bindingId+2) return false;
+	if (!item || item->mId != bindingId) return false;
 	static_cast<DodgeKeyItem*>(item)->begin(); return true;
 }
 #endif

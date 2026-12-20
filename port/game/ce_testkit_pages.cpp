@@ -171,11 +171,7 @@ bool	StateLevel(char *out, size_t size)
 // default-build file must not include it)
 bool	StateBuildNetwork(char *out, size_t size)
 {
-#ifdef CE_NETWORK_OFF
 	snprintf(out, size, "no");
-#else
-	snprintf(out, size, "yes");
-#endif
 	return true;
 }
 bool	StateFrontEndPage(char *out, size_t size)

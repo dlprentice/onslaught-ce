@@ -16,7 +16,7 @@ The commit of this repository your branch started from (`git rev-parse HEAD` bef
 
 **Checks run**
 
-Exact commands and results, for example `python3 port/tools/build_tests.py`. Say what ran before the change and after it.
+Exact commands and results, for example `python3 port/tools/ce_static_lint.py`. Say what ran before the change and after it.
 
 **Checks not run**
 

@@ -1167,22 +1167,20 @@ std::string ScrubText(const std::string &in)
 }
 
 // Strict allowlist filter for ce.ini in shareable companion bug-clip reports (matching ce_launch.c's
-// filter_ce_ini_for_tape): keeps only gameplay/UI/graphics/experimental switches; drops paths (gamedir,
-// music_dir, career_backup_folder), endpoints/network keys (lobby_url, signaling_url, turn_*, online_*,
-// net_port), mods, unknown keys, and any value containing '/', '\', '://', or drive-letter paths.
+// filter_ce_ini_for_tape): keeps only live gameplay/UI/graphics switches; drops paths (gamedir,
+// music_dir, career_backup_folder), endpoints/network keys, retired experimental mode keys,
+// unknown keys, and any value containing '/', '\', '://', or drive-letter paths.
 static bool CeIniKeySafeForReport(const char *key, size_t len)
 {
 	static const char *const kSafeKeys[] = {
 		"aniso", "anisotropic_filtering", "catalogue",
 		"cheat_aurore", "cheat_latete", "cheat_maladim", "cheat_malloy", "cheat_turkey", "cheat_v3r5iof", "cheats",
-		"commander", "commander_key", "commander_tactical_map", "console_theme",
+		"console_theme",
 		"debrief_stats", "dev_stats", "dodge_button", "dodge_key", "dynamic_shadow_res",
-		"extra_graphics", "extras", "factory_exercise", "full_models", "full_tree_models", "full_unit_models",
-		"god_mode", "hud_anchor", "hud_scale",
-		"map_editor", "mods_menu", "msaa", "multi_be", "multi_be_cam", "multi_be_campaign", "multi_be_hud_slot",
-		"museum", "music_playtype", "muspell",
-		"network_game", "play_side", "play_unit", "rumble",
-		"sandbox_telemetry", "sharp_ui", "solo_skirmish", "take_unit_key",
+		"extra_graphics", "extras", "full_models", "full_tree_models", "full_unit_models",
+		"god_mode", "graphics_defaults_version", "hud_anchor", "hud_scale",
+		"msaa", "music_playtype", "rumble",
+		"sharp_ui",
 		"terrain_detail", "terrain_detail_distance", "vsync",
 		"water_reflection_res", "wide_mode_h", "wide_mode_w", "widescreen", "windowed"
 	};

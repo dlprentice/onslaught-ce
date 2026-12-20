@@ -8,13 +8,18 @@
 #include "../platform/common/portlog.h"
 #endif
 #include "ce_graphics_policy.h"
-extern "C" int PortCeRecordFeaturesAllowed(void) __attribute__((weak));
+#ifdef BEA_GRAPHICS_POLICY_TEST
+#include "ce_record_mode.h"
+#else
+#include "../platform/common/ce_record_mode.h"
+#endif
 #include <stdlib.h>
 #include <errno.h>
 
 extern CTweakSLONG GEFORCE_FX_POWER, EXTRA_GEFORCE_FX_FEATURES, R32F_WORKS, MY_READABLE_Z_BUFFER;
 bool PortCeLayer();
 extern "C" int CE_SettingGetBool(const char *, int);
+extern "C" int CE_SettingHasKey(const char *);
 extern "C" int CE_SettingGetText(const char *, char *, int);
 extern "C" int CE_SettingSet(const char *, int);
 extern "C" int CE_FullUnitModelsRequest(int);	// platform/common/model_quality.cpp
@@ -29,7 +34,7 @@ int PortUserFileState(const char *rel);	// port/platform/<target>: 1 the writabl
 
 namespace
 {
-bool initialized, requested, capable, freshOptionsPending;
+bool initialized, requested, capable, freshOptionsPending, existingProfileKnown;
 unsigned seenResources, failedResources;
 PortCeDetailPresetStager detailPresetStager;
 
@@ -147,16 +152,8 @@ void Report(const char *event)
 bool PortCeGraphicsPolicyActive()
 {
 #ifdef CE_VERSION
-    if (!(PortCeRecordFeaturesAllowed && PortCeRecordFeaturesAllowed()))
-    {
-        const char *names[] = {"BEA_PORT_CLOCK", "BEA_PORT_TAPE", "BEA_PORT_PROBES", "BEA_PORT_RECORD"};
-        for (const char *name : names)
-        {
-            const char *value = getenv(name);
-            if (value && *value) return false;
-        }
-    }
-    return PortCeLayer();
+    const CeRunContext ctx = ce_run_context_eval();
+    return PortCeLayer() && (!ctx.fenced || ctx.record_ce_allowed) && !ctx.hard_blocked;
 #else
     return false;
 #endif
@@ -238,7 +235,9 @@ void PortCeGraphicsOptionsOpened(bool opened, int error)
     // only the profile's own copy counts as saved options: absent when nothing opened (ENOENT) or when the open was served by
     // the game folder (the profile has none). An unreadable file, an unknown state and every other error keep the profile as it is.
     // The name is the game's DEFAULT_OPTIONS_NAME; ce_graphics_defaults_tests.py checks they stay equal.
-    freshOptionsPending = opened ? PortUserFileState("defaultoptions.bea") == 0 : error == ENOENT;
+    const int userFileState = opened ? PortUserFileState("defaultoptions.bea") : -1;
+    freshOptionsPending = opened ? userFileState == 0 : error == ENOENT;
+    existingProfileKnown = opened && userFileState == 1;
 }
 
 bool PortCeGraphicsTakeFreshDefaults()
@@ -272,14 +271,21 @@ void PortCeGraphicsBeginDevice(unsigned pixelVersion, unsigned vertexVersion, bo
     if (!PortCeGraphicsPolicyActive()) return;
     if (!initialized)
     {
-        // A valid extra_graphics line is the player's saved choice. With none, only a new profile asks for the extra paths: a profile that
-        // already has options of its own keeps them off until the player chooses Yes, as it was before this row could be offered. The game's
-        // own tweak is no evidence either way (it starts set, the options file does not hold it, and the game clears it only after the first
-        // device exists). The options file does not hold the row, so the new profile's choice is written once, like the rows above, or its
-        // next start would find saved options and no line; an unwritable ce.ini leaves the choice for this session only.
+        // A valid extra_graphics line is the player's saved choice and is always preserved (including explicit
+        // extra_graphics=0 opt-outs). If extra_graphics is already present in ce.ini (even duplicated/malformed)
+        // or ce.ini could not be read cleanly, keep the conservative opt-out (0) and never overwrite the file.
+        // Only when extra_graphics is genuinely absent does a fresh profile or an older known existing profile
+        // that has not yet run graphics_defaults_version migration enable extra_graphics=1 once and stamp
+        // graphics_defaults_version=1.
         const int saved = CE_SettingGetBool("extra_graphics", -1);
-        requested = saved >= 0 ? saved != 0 : freshOptionsPending;
-        if (saved < 0 && freshOptionsPending) CE_SettingSet("extra_graphics", 1);
+        const int keyPresent = saved >= 0 ? 1 : CE_SettingHasKey("extra_graphics");
+        const int savedDefaultsVersion = (saved < 0 && keyPresent == 0) ? SavedIntSetting("graphics_defaults_version") : 0;
+        const int effectiveSaved = saved >= 0 ? saved : (keyPresent == 0 ? -1 : 0);
+        const CeExtraGraphicsDecision decision = CeEvaluateExtraGraphicsPolicy(
+            effectiveSaved, savedDefaultsVersion >= 0 ? savedDefaultsVersion : 0, freshOptionsPending, existingProfileKnown);
+        requested = decision.requested;
+        if (decision.writeExtraGraphics) CE_SettingSet("extra_graphics", decision.extraGraphicsValue);
+        if (decision.writeDefaultsVersion) CE_SettingSet("graphics_defaults_version", decision.defaultsVersionValue);
         initialized = true;
     }
     // These are the shader models used by the existing optional shaders; format support is queried on the

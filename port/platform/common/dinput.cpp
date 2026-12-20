@@ -1,6 +1,3 @@
-#ifndef CE_NETWORK_OFF
-#include "../../game/ce_network_chat_ui.h"
-#endif
 // SPDX-License-Identifier: GPL-3.0-only
 // port/platform/common/dinput.cpp: the DirectInput 8 objects the game uses (ltshell.cpp, Controller.cpp,
 // PCController.cpp), over SDL3, on both targets: the system keyboard and mouse, and game controllers as DIJOYSTATE2.
@@ -15,9 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#ifndef CE_NETWORK_OFF
 #include <limits.h>
-#endif
 #ifdef CE_VERSION
 #include <cmath>
 #include <limits>
@@ -26,15 +21,10 @@
 
 #include "platform.h"
 #include "feel.h"
-#ifndef CE_NETWORK_OFF
 #include "input_activity.h"
-#endif
 #include "ce_tutorial_pad.h"
 
 bool PortCeLayer();
-#ifdef CE_VERSION
-extern "C" void PortCePlayUnitMouse(long dx, long dy) __attribute__((weak));	// ce_playunit.cpp: the look camera of a driven unit
-#endif
 
 // ---- data formats (the SDK's c_dfDI* tables; only their identity and sizes matter to this implementation) ---------------
 extern "C" {
@@ -157,20 +147,7 @@ LONG CeMouseDelta(float delta, float &remainder)
 // unplugged until the first attach. BEA_PORT_FAKE_PAD=1 attaches the gamepad with no script. BEA_PORT_FAKE_PAD2 scripts a
 // second gamepad the same way (no kind or late switch). The gamepad logs every
 // rumble it is asked for (FakePadRumble).
-#ifndef CE_NETWORK_OFF
-// BEA_PORT_FAKE_PAD_GAME optionally replaces pad 0's flight-stick script when a genuine
-// lockstep session starts. Its Presents are relative to that transition, so a
-// slow connection cannot consume the exercise. It runs once per process and
-// releases every control on entry and departure; it never starts a session.
-// BEA_PORT_FAKE_PAD_END then optionally scripts the same pad from the session's end (the
-// end screen each player answers alone), its Presents relative to that end.
-#endif
 extern "C" unsigned PortPresentCount(void);	// d3d9hooks.cpp
-#ifndef CE_NETWORK_OFF
-#ifdef CE_VERSION
-extern "C" int CE_LockstepTicking(void) __attribute__((weak));
-#endif
-#endif
 // Two test pads: BEA_PORT_FAKE_PAD and BEA_PORT_FAKE_PAD2 (always a gamepad), attached in that order, so the second is
 // the game's pad 1 (player 2 in a local two-player game).
 struct FakePad
@@ -178,12 +155,6 @@ struct FakePad
 	SDL_Joystick	*pad;
 	SDL_JoystickID	id;
 	const char		*script;
-#ifndef CE_NETWORK_OFF
-	const char		*game_script, *end_script;
-	unsigned		game_present, end_present;
-	bool			game_started, game_stopped;
-	int				axes, buttons, hats;
-#endif
 };
 FakePad gFakePads[2];
 
@@ -230,9 +201,6 @@ void FakePadPlug(int n)
 		descriptor.Rumble = FakePadRumble;
 	}
 	FakePad &f = gFakePads[n];
-#ifndef CE_NETWORK_OFF
-	f.axes = descriptor.naxes; f.buttons = descriptor.nbuttons; f.hats = descriptor.nhats;
-#endif
 	f.id = SDL_AttachVirtualJoystick(&descriptor);
 	f.pad = f.id ? SDL_OpenJoystick(f.id) : NULL;
 	fprintf(stderr, PORT_LOG_PREFIX "test: virtual %s%s %s\n", kind && !strcmp(kind, "stick") ? "flight stick" : "gamepad",
@@ -249,62 +217,17 @@ void FakePadAttach()
 		if (!script || !*script || f.pad || f.script)
 			continue;
 		f.script = strcmp(script, "1") ? script : "";	// "1": a pad that sends nothing (rumble runs)
-#ifndef CE_NETWORK_OFF
-		const char *kind = n ? NULL : getenv("BEA_PORT_FAKE_PAD_KIND");
-		f.game_script = kind && !strcmp(kind, "stick") ? getenv("BEA_PORT_FAKE_PAD_GAME") : NULL;
-		f.end_script = f.game_script ? getenv("BEA_PORT_FAKE_PAD_END") : NULL;
-#endif
 		const char *late = n ? NULL : getenv("BEA_PORT_FAKE_PAD_LATE");
 		if (!(late && *late == '1'))
 			FakePadPlug(n);
 	}
 }
 
-#ifndef CE_NETWORK_OFF
-// CE_FAKE_PAD_GAME_BEGIN: exact transition logic is compiled by the focused checks.
-void FakePadNeutral(FakePad &f)
-{
-	if (!f.pad) return;
-	for (int i = 0; i < f.axes; ++i) SDL_SetJoystickVirtualAxis(f.pad, i, 0);
-	for (int i = 0; i < f.buttons; ++i) SDL_SetJoystickVirtualButton(f.pad, i, false);
-	for (int i = 0; i < f.hats; ++i) SDL_SetJoystickVirtualHat(f.pad, i, 0);
-	SDL_UpdateJoysticks();
-}
-
-unsigned FakePadPresent(FakePad &f, unsigned present)
-{
-	if (!f.game_script || !*f.game_script) return present;
-	bool running = false;
-#ifdef CE_VERSION
-	running = CE_LockstepTicking && CE_LockstepTicking();
-#endif
-	if (!f.game_started)
-	{
-		if (!running || !f.pad) return present;
-		FakePadNeutral(f);
-		f.game_present = present; f.game_started = true; f.script = f.game_script;
-		fprintf(stderr, PORT_LOG_PREFIX "test: gameplay pad script begins at Present %u\n", present);
-	}
-	else if (!running && !f.game_stopped)
-	{
-		FakePadNeutral(f);
-		f.game_stopped = true; f.script = f.end_script ? f.end_script : ""; f.end_present = present;
-		fprintf(stderr, PORT_LOG_PREFIX "test: gameplay pad script ended\n");
-	}
-	if (f.game_stopped) return present - f.end_present;
-	return present - f.game_present;
-}
-// CE_FAKE_PAD_GAME_END
-
-#endif
 void FakePadStep()
 {
 	for (int n = 0; n < 2; n++)
 	{
 		FakePad &f = gFakePads[n];
-#ifndef CE_NETWORK_OFF
-		unsigned now = FakePadPresent(f, PortPresentCount());
-#endif
 		while (f.script && *f.script)
 		{
 			unsigned present = 0;
@@ -314,23 +237,10 @@ void FakePadStep()
 			char word[8] = "";
 			if (sscanf(f.script, "%u:%6[a-z]", &present, word) == 2 && (!strcmp(word, "attach") || !strcmp(word, "detach")))
 			{
-#ifndef CE_NETWORK_OFF
-				if (now < present)
-#else
 				if (PortPresentCount() < present)
-#endif
 					break;
 				if (!strcmp(word, "attach") && !f.pad)
-#ifndef CE_NETWORK_OFF
-				{
 					FakePadPlug(n);
-					const bool was_started = f.game_started;
-					now = FakePadPresent(f, PortPresentCount());
-					if (!was_started && f.game_started) continue;	// consume the new script, not a leftover menu press
-				}
-#else
-					FakePadPlug(n);
-#endif
 				else if (!strcmp(word, "detach") && f.pad)
 				{
 					SDL_CloseJoystick(f.pad);
@@ -343,31 +253,19 @@ void FakePadStep()
 				break;
 			else if (sscanf(f.script, "%u:b%d:%c", &present, &which, &change) == 3)
 			{
-#ifndef CE_NETWORK_OFF
-				if (now < present)
-#else
 				if (PortPresentCount() < present)
-#endif
 					break;
 				SDL_SetJoystickVirtualButton(f.pad, which, change == 'd');
 			}
 			else if (sscanf(f.script, "%u:a%d:%f", &present, &which, &value) == 3)
 			{
-#ifndef CE_NETWORK_OFF
-				if (now < present)
-#else
 				if (PortPresentCount() < present)
-#endif
 					break;
 				SDL_SetJoystickVirtualAxis(f.pad, which, (Sint16)value);
 			}
 			else if (sscanf(f.script, "%u:h%d:%f", &present, &which, &value) == 3)
 			{
-#ifndef CE_NETWORK_OFF
-				if (now < present)
-#else
 				if (PortPresentCount() < present)
-#endif
 					break;
 				SDL_SetJoystickVirtualHat(f.pad, which, (Uint8)value);
 			}
@@ -477,7 +375,6 @@ Uint64 gWheelAcquiredAt;
 bool gWheelFocused, gWheelMinimized;
 unsigned gWheelFocusVersion;
 
-#ifndef CE_NETWORK_OFF
 // Only window.cpp's explicitly authored BEA_PORT_FAKE_KEYS b/m events feed this sampler. SDL_PushEvent alone
 // does not change SDL's device cache. Keep physical SDL state authoritative and add bounded diagnostic input.
 int gDiagnosticX, gDiagnosticY;
@@ -541,22 +438,17 @@ void DiagnosticMousePoll(SDL_Window *source, LONG *dx, LONG *dy, SDL_MouseButton
 	if (log) fprintf(stderr, PORT_LOG_PREFIX "diagnostic mouse fixture failed: relative accumulation overflow\n");
 }
 
-#endif
 void ResetWheel(SDL_Window *w)
 {
 	Uint64 acquiredAt = w ? SDL_GetTicksNS() : 0;
 	SDL_WindowID id = w ? SDL_GetWindowID(w) : 0;
 	SDL_LockSpinlock(&gWheelLock);
 	gWheel = 0;
-#ifndef CE_NETWORK_OFF
 	ClearDiagnosticMouse();
-#endif
 	gWheelWindow = id;
 	gWheelAcquiredAt = acquiredAt;
-#ifndef CE_NETWORK_OFF
 	gDiagnosticSince = acquiredAt;
 	gDiagnosticDestroyed = false;
-#endif
 	gWheelFocused = false;
 	gWheelMinimized = false;
 	unsigned version = gWheelFocusVersion;
@@ -592,19 +484,15 @@ bool SDLCALL WheelWatch(void *, SDL_Event *e)
 				gWheelFocused = e->type == SDL_EVENT_WINDOW_FOCUS_GAINED;
 			else
 				gWheelMinimized = e->type == SDL_EVENT_WINDOW_MINIMIZED;
-#ifndef CE_NETWORK_OFF
 			if (e->common.timestamp > gDiagnosticSince) gDiagnosticSince = e->common.timestamp;
 			ClearDiagnosticMouse();
-#endif
 			gWheel = 0;
 		}
-#ifndef CE_NETWORK_OFF
 		if (e->type == SDL_EVENT_WINDOW_DESTROYED && e->window.windowID == gWheelWindow)
 		{
 			gDiagnosticDestroyed = true;
 			ClearDiagnosticMouse();
 		}
-#endif
 		if (e->type == SDL_EVENT_MOUSE_WHEEL && gWheelFocused && !gWheelMinimized && e->wheel.timestamp >= gWheelAcquiredAt &&
 			(!e->wheel.windowID || e->wheel.windowID == gWheelWindow))
 			gWheel += e->wheel.y;
@@ -780,9 +668,7 @@ struct Device final : public IDirectInputDevice8A
 #endif
 			PortSessionLog(PORT_SESSION_WINDOW, false, "mouse acquired cooperative=%08lx relative_mode=requested", (unsigned long)cooperative);
 			gMouseWindow = window;
-#ifndef CE_NETWORK_OFF
 			PortInputActivity::Acquired(true);
-#endif
 			if (SDL_Window *w = PortSdlWindow(window))
 			{
 				if (!SDL_SetWindowRelativeMouseMode(w, true))
@@ -819,9 +705,7 @@ struct Device final : public IDirectInputDevice8A
 #endif
 			PortSessionLog(PORT_SESSION_WINDOW, false, "mouse unacquired");
 			gMouseWindow = NULL;
-#ifndef CE_NETWORK_OFF
 			PortInputActivity::Acquired(false);
-#endif
 			if (SDL_Window *w = PortSdlWindow(window))
 				SDL_SetWindowRelativeMouseMode(w, false);
 		}
@@ -841,47 +725,12 @@ struct Device final : public IDirectInputDevice8A
 	HRESULT STDMETHODCALLTYPE GetDeviceState(DWORD size, LPVOID data) override
 	{
 		if (!acquired)
-#ifndef CE_NETWORK_OFF
 		{
 			if (kind == MOUSE) PortInputActivity::Count(PortInputActivity::UNACQUIRED_POLL);
-#endif
 			return DIERR_NOTACQUIRED;
-#ifndef CE_NETWORK_OFF
 		}
-#endif
 		memset(data, 0, size);
 		PortPumpInput();
-#ifndef CE_NETWORK_OFF
-#if defined(CE_NETWORK_TEXT)
-        if (PortCeChatCapturingInput()) {
-            if (kind == MOUSE) {
-                float ignored_x = 0, ignored_y = 0;
-                SDL_GetRelativeMouseState(&ignored_x, &ignored_y);
-                SDL_LockSpinlock(&gWheelLock);
-                gWheel = 0;
-                ClearDiagnosticMouse();
-                SDL_UnlockSpinlock(&gWheelLock);
-#ifdef CE_VERSION
-                ceMouseRemainderX = ceMouseRemainderY = 0;
-#endif
-            } else if (kind == JOYSTICK) {
-                triggerDown[0] = triggerDown[1] = false;
-#ifdef CE_VERSION
-                ceButtons.Reset();
-                ceInputSince = SDL_GetTicksNS();
-#endif
-                if (size >= sizeof(DIJOYSTATE)) {
-                    DIJOYSTATE2 *j = (DIJOYSTATE2 *)data;
-                    LONG centre = rangeMin + (rangeMax - rangeMin) / 2;
-                    j->lX = j->lY = j->lZ = j->lRx = j->lRy = j->lRz = centre;
-                    for (int i = 0; i < 4; ++i) j->rgdwPOV[i] = 0xFFFFFFFF;
-                }
-            }
-            return DI_OK;
-        }
-#endif
-
-#endif
 		if (kind == JOYSTICK)
 		{
 			FakePadStep();
@@ -967,19 +816,15 @@ struct Device final : public IDirectInputDevice8A
 		}
 		else if (kind == MOUSE)
 		{
-#ifndef CE_NETWORK_OFF
 			PortInputActivity::Count(PortInputActivity::POLL);
-#endif
 			DIMOUSESTATE2 *m = (DIMOUSESTATE2 *)data;
 			long tx, ty, tz;
 			int tb;
 			if (PortReplayMouse(&tx, &ty, &tz, &tb))
 			{
-#ifndef CE_NETWORK_OFF
 				SDL_LockSpinlock(&gWheelLock);
 				ClearDiagnosticMouse();
 				SDL_UnlockSpinlock(&gWheelLock);
-#endif
 				// A tape plays the mouse (replay.cpp): its movement once, its buttons as a level; SDL's is ignored.
 				m->lX = tx;
 				m->lY = ty;
@@ -1007,11 +852,9 @@ struct Device final : public IDirectInputDevice8A
 				ceMouseFocusVersion = focusVersion;
 				ceMouseWasFocused = false;
 #endif
-#ifndef CE_NETWORK_OFF
 				LONG ignoredX = 0, ignoredY = 0;
 				SDL_MouseButtonFlags ignoredButtons = 0;
 				DiagnosticMousePoll(mouseWindow, &ignoredX, &ignoredY, &ignoredButtons);
-#endif
 				if (PORT_FEEL_ON())
 				{
 					long ax = 0, ay = 0;
@@ -1042,9 +885,7 @@ struct Device final : public IDirectInputDevice8A
 				m->lX = (LONG)dx;
 				m->lY = (LONG)dy;
 			}
-#ifndef CE_NETWORK_OFF
 			DiagnosticMousePoll(mouseWindow, &m->lX, &m->lY, &b);
-#endif
 			m->lZ = (LONG)(wheel * WHEEL_DELTA);
 			m->rgbButtons[0] = (b & SDL_BUTTON_LMASK) ? 0x80 : 0;
 			m->rgbButtons[1] = (b & SDL_BUTTON_RMASK) ? 0x80 : 0;
@@ -1075,10 +916,6 @@ struct Device final : public IDirectInputDevice8A
 				m->lY += ky;
 				for (int i = 0; i < 3; ++i) if (held & (1u << i)) m->rgbButtons[i] = 0x80;
 			}
-#ifdef CE_VERSION
-			// Play as a unit's look camera reads the same movement the game is given (ce_playunit.cpp; it acts only while a unit is driven). A tape's mouse returned above.
-			if (PortCePlayUnitMouse) PortCePlayUnitMouse(m->lX, m->lY);
-#endif
 			if (PORT_FEEL_ON())
 				PortFeelMousePoll(m->lX, m->lY, (m->rgbButtons[0] ? 1u : 0u) | (m->rgbButtons[1] ? 2u : 0u) | (m->rgbButtons[2] ? 4u : 0u));
 			if (size >= sizeof(DIMOUSESTATE2))
@@ -1089,9 +926,7 @@ struct Device final : public IDirectInputDevice8A
 			if (m->lX || m->lY || m->lZ || m->rgbButtons[0] || m->rgbButtons[1] || m->rgbButtons[2] ||
 			    (size >= sizeof(DIMOUSESTATE2) && (m->rgbButtons[3] || m->rgbButtons[4])))
 				++gMouseActivitySeq;
-#ifndef CE_NETWORK_OFF
 			if (m->lX || m->lY || m->lZ || b) PortInputActivity::Count(PortInputActivity::NONZERO_POLL);
-#endif
 		}
 		else if (joy && size >= sizeof(DIJOYSTATE))
 		{
@@ -1316,12 +1151,6 @@ void DrainPadEvents()
 				continue;
 			}
 			if (!d->ceFocused || d->ceMinimized || !d->ceButtons.active) continue;
-#if !defined(CE_NETWORK_OFF) && defined(CE_NETWORK_TEXT)
-			if (PortCeChatCapturingInput()) {
-				d->ceButtons.Reset();
-				continue;
-			}
-#endif
 			unsigned button;
 			bool down;
 			if ((v.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN || v.type == SDL_EVENT_GAMEPAD_BUTTON_UP) && d->pad)
@@ -1657,11 +1486,7 @@ int PortCePadNext(void *device, bool rotate, unsigned *out)
 		}
 	}
 	bool connected = (d->pad && SDL_GamepadConnected(d->pad)) || (d->joy && SDL_JoystickConnected(d->joy));
-	bool chatCapturing = false;
-#if !defined(CE_NETWORK_OFF) && defined(CE_NETWORK_TEXT)
-	chatCapturing = PortCeChatCapturingInput() != 0;
-#endif
-	if (!sampled || !d->ceFocused || d->ceMinimized || !connected || chatCapturing)
+	if (!sampled || !d->ceFocused || d->ceMinimized || !connected)
 	{
 		d->ceButtons.Reset();
 		*out = 0;
@@ -1722,7 +1547,6 @@ bool PortDinputOwnsMouseEvent(Uint64 timestamp)
 	return gMouseWindow != NULL || (timestamp && timestamp <= gMouseReleasedAt);
 }
 
-#ifndef CE_NETWORK_OFF
 // Called only by window.cpp's authored b/m diagnostic branches after queue admission (or to cancel a failed push).
 // A window-destroy notification revokes diagnostic ownership before SDL frees the window. No SDL queries run under
 // the lock: the event watch can revoke focus concurrently with these main-thread calls or with an acquired poll.
@@ -1799,7 +1623,6 @@ void PortDinputDiagnosticMouseEnd(SDL_Window *source)
 	if (log) fprintf(stderr, PORT_LOG_PREFIX "diagnostic mouse fixture failed: unmatched press at end\n");
 }
 
-#endif
 // Each frame (window.cpp's pump): while the game holds the mouse and its window has keyboard focus, relative mode must be on.
 // A compositor can refuse it (the window not yet focused at acquire) or drop it (a focus change); without it the pointer
 // stops at the screen's edges and the battle engine stops turning or pitching (recorded play, 2026-10-16).

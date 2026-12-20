@@ -1,11 +1,6 @@
 // weapon.cpp: reconstructed from weapon.obj (00505d10..0050a2ae); neither this file nor weapon.h was released.
 // Some member names survive in Stuart's BattleEngine/part callers; other labels are reconstruction names.
 #include "common.h"
-#ifndef BEA_SEALED /* ce: 0129 */
-#ifndef CE_NETWORK_OFF
-#include "ce_network_lockstep.h"
-#endif
-#endif /* ce */
 #include "weapon.h"				// FUNCTION: 0x00505d10 init:ZERO_FVECTOR
 #include "unit.h"				// FUNCTION: 0x00505d30 init:ID_FMATRIX
 #include "eventmanager.h"
@@ -57,11 +52,6 @@ CWeapon::CWeapon(CWeaponData *data, SINT type)	// FUNCTION: 0x00505e00
 // scheduling tie-break (CPDTimeline 004c2640 in ParticleDescriptor.cpp loses its match).
 inline CUnit *CEquipment::GetAttachedTo() { return mAttachedTo; }
 
-#ifndef BEA_SEALED /* ce: 0373 */
-#ifdef CE_VERSION
-extern "C" int PortCeBattleEngineIsLocalHuman(const void *be) __attribute__((weak));
-#endif
-#endif /* ce */
 //******************************************************************************************
 // The two IsA tests read the unit through GetAttachedTo(): two offered sites after the GetWeaponMode walks, which is
 // what VC6's budget needs to call GenericSPtrSet::First out of line in both walks as retail does (each walk's body
@@ -90,16 +80,7 @@ BOOL CWeapon::Fire()	// FUNCTION: 0x00506010
 	{
 		if (mMode->mSoundA && mMode->mSoundPerBurst)
 		{
-#ifndef BEA_SEALED /* ce: 0373 */
-#ifdef CE_VERSION
-			if (GetAttachedTo()->IsA(THING_TYPE_BATTLE_ENGINE) &&
-				(!PortCeBattleEngineIsLocalHuman || PortCeBattleEngineIsLocalHuman(GetAttachedTo())))
-#else
 			if (GetAttachedTo()->IsA(THING_TYPE_BATTLE_ENGINE))
-#endif
-#else
-			if (GetAttachedTo()->IsA(THING_TYPE_BATTLE_ENGINE))
-#endif /* ce */
 				SOUND.PlayEffect(mMode->mSoundA, NULL, 0.5f, ST_NOTRACKING);
 			else
 				SOUND.PlayEffect(mMode->mSoundA, mAttachedTo, 0.5f, ST_FOLLOWDONTDIE);
@@ -448,16 +429,7 @@ BOOL CWeapon::SpawnRound()	// FUNCTION: 0x005069f0
 	{
 		if (WeaponMode_mSoundA(WeaponModeOf(this)) && !mode->mSoundPerBurst)
 		{
-#ifndef BEA_SEALED /* ce: 0373 */
-#ifdef CE_VERSION
-			if (mAttachedTo->IsA(THING_TYPE_BATTLE_ENGINE) &&
-				(!PortCeBattleEngineIsLocalHuman || PortCeBattleEngineIsLocalHuman(mAttachedTo)))
-#else
 			if (mAttachedTo->IsA(THING_TYPE_BATTLE_ENGINE))
-#endif
-#else
-			if (mAttachedTo->IsA(THING_TYPE_BATTLE_ENGINE))
-#endif /* ce */
 				SOUND.PlayEffect(WeaponMode_mSoundA(mode), NULL, 0.5f, ST_NOTRACKING);
 			else
 				SOUND.PlayEffect(WeaponMode_mSoundA(mode), mAttachedTo, 0.5f, ST_FOLLOWDONTDIE);
@@ -650,14 +622,6 @@ SINT CWeaponModeData::GetLaunchSequence(SINT index)	// FUNCTION: 0x005078b0
 //******************************************************************************************
 void CWeapon::MoveEmitter(BOOL orientate)	// FUNCTION: 0x005078f0
 {
-#ifndef BEA_SEALED /* ce: 0129 */
-#ifndef CE_NETWORK_OFF
-	// port (lockstep co-op): placing a live muzzle effect evaluates the launch pose; done mid-tick it would stamp that
-	// pose's frame cache only on a peer whose effect is still alive, so a lockstep tick places it after the update
-	if (CE_LockstepDeferEmitter(this, orientate))
-		return;
-#endif
-#endif /* ce */
 	CWeaponModeData *mode = mMode;
 	if (mode)
 	{
@@ -1227,6 +1191,93 @@ void CWeapon::Unknown509140(SINT a, SINT b)	// FUNCTION: 0x00509140
 				lo = WeaponRelativeMaxPitch(WeaponModeOf(this), vel);
 			}
 			float	best = 9999999.0f;
+#ifndef BEA_SEALED /* ce: 0410 */
+#ifdef CE_VERSION
+			extern bool PortCeSimulationAllowed();
+			if (PortCeSimulationAllowed())
+			{
+				bool	ceFound = false;
+				for (float p = lo; p < hi; p += 0.02f)
+				{
+					float	vh = (float)cos(p) * v;
+					float	vv = (float)sin(p) * v;
+					float	disc = vv * vv + g * dz * 2;
+					if (disc < 0.0f || g == 0.0f)
+						continue;
+					float	root = sqrtf(disc);
+					float	r = (root - vv) / g * vh;
+					if (r > 0)
+					{
+						float	err = (float)fabs(r - dist);
+						if (err < best)
+						{
+							best = err;
+							pitch = p;
+							ceFound = true;
+						}
+					}
+					r = (-vv - root) / g * vh;
+					if (r > 0)
+					{
+						float	err = (float)fabs(r - dist);
+						if (err < best)
+						{
+							best = err;
+							pitch = p;
+							ceFound = true;
+						}
+					}
+				}
+				if (!ceFound)
+				{
+					// Target exceeds ballistic apex/reach: clamp attainable elevation instead of passing dz/NaN.
+					float	fallback = -0.78539816f;
+					float	elev = d.Elevation();
+					if (elev == elev && elev < fallback)
+						fallback = elev;
+					if (lo <= hi)
+					{
+						if (fallback < lo) fallback = lo;
+						if (fallback > hi) fallback = hi;
+					}
+					else
+					{
+						fallback = 0.5f * (lo + hi);
+					}
+					pitch = (fallback == fallback) ? fallback : 0.0f;
+				}
+			}
+			else
+#endif
+			{
+				for (float p = lo; p < hi; p += 0.02f)
+				{
+					float	vh = (float)cos(p) * v;
+					float	vv = (float)sin(p) * v;
+					float	root = sqrtf(vv * vv + g * dz * 2);
+					float	r = (root - vv) / g * vh;
+					if (r > 0)
+					{
+						float	err = (float)fabs(r - dist);
+						if (err < best)
+						{
+							best = err;
+							pitch = p;
+						}
+					}
+					r = (-vv - root) / g * vh;
+					if (r > 0)
+					{
+						float	err = (float)fabs(r - dist);
+						if (err < best)
+						{
+							best = err;
+							pitch = p;
+						}
+					}
+				}
+			}
+#else
 			// The measured VC6 allocation shares dead dz with pitch. Native's no-winner
 			// path reads the height word from this home; the C++ result is uninitialized.
 			for (float p = lo; p < hi; p += 0.02f)
@@ -1255,6 +1306,7 @@ void CWeapon::Unknown509140(SINT a, SINT b)	// FUNCTION: 0x00509140
 					}
 				}
 			}
+#endif /* ce */
 #ifndef BEA_SEALED /* ce: 0324 */
 			{ volatile float az = d.Azimuth(); mOrientation = FMatrix(az, pitch, 0); }	// Port: retail rounds the azimuth to a float (005093a7)
 #else

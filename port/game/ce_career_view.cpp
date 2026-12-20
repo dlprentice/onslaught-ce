@@ -24,7 +24,6 @@
 #include <string.h>
 
 bool	PortCeMenus();								// ce_frontend.cpp
-bool	PortCeProjectCareerAllowed() noexcept;		// ce_project.cpp: false while an editor, museum, project or network session has the card closed
 
 namespace
 {
@@ -126,7 +125,7 @@ const char	*Disagreement(const unsigned char *bytes, const SCeCareerView &view)
 // The careers the memory card lists, or -1 when careers cannot be read now (the card is closed, or the CE menus are off).
 int	PortCeCareerCount()
 {
-	if (!PortCeMenus() || !PortCeProjectCareerAllowed())
+	if (!PortCeMenus())
 		return -1;
 	int count = 0;
 	if (MEMORYCARD.GetNumSaves(FRONTEND.GetMemoryCardNumber(), &count) != MCE_SUCCESS)
@@ -138,7 +137,7 @@ int	PortCeCareerCount()
 bool	PortCeCareerName(int index, WCHAR *name)
 {
 	name[0] = 0;
-	if (!PortCeMenus() || !PortCeProjectCareerAllowed())
+	if (!PortCeMenus())
 		return false;
 	return MEMORYCARD.GetSaveName(FRONTEND.GetMemoryCardNumber(), index, name) == MCE_SUCCESS;
 }
@@ -147,7 +146,7 @@ bool	PortCeCareerName(int index, WCHAR *name)
 static bool ReadRecord(const WCHAR *name, SCeCareerView *view, unsigned char *copy)
 {
 	memset(view, 0, sizeof(*view));
-	if (!PortCeMenus() || !PortCeProjectCareerAllowed())
+	if (!PortCeMenus())
 		return false;
 	if (CCareer::SizeOfSaveGame() != CE_CAREER_SIZE)
 	{

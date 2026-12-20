@@ -1,9 +1,4 @@
 #include "common.h"
-#ifndef BEA_SEALED /* ce: 0206 */
-#ifdef CE_VERSION
-#include "ce_editor.h"
-#endif
-#endif /* ce */
 #include "map.h"
 #include "actor.h"
 #include "debuglog.h"
@@ -304,17 +299,6 @@ float CActor::GetFractionTime()	// FUNCTION: 0x00401b50
 
 FVector CActor::GetRenderPos()	// FUNCTION: 0x00401be0
 {
-#ifndef BEA_SEALED /* ce: 0206 */
-#ifdef CE_VERSION
-	// CE_EDITOR_CURRENT_TRANSLATION_BEGIN
-	{
-		FVector ceEditorPosition;
-		if (PortCeEditorDrawPosition(this, &ceEditorPosition))
-			return ceEditorPosition;
-	}
-	// CE_EDITOR_CURRENT_TRANSLATION_END
-#endif
-#endif /* ce */
 	return mOldPos+((mPos-mOldPos) * GAME.GetFrameRenderFraction()) ;
 }
 

@@ -7,7 +7,6 @@
 #ifndef BEA_SEALED /* ce: 0393 */
 #ifdef CE_VERSION
 #include "ce_hooks.h"	// Port: the CE hook points (port/game/ce_hooks.h)
-#include "ce_world_provider.h"
 #endif
 #endif /* ce */
 #include "ResourceAccumulator.h"
